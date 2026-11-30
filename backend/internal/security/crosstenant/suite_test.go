@@ -41,9 +41,18 @@ func TestCrossTenant_Seeds(t *testing.T) {
 func TestCrossTenant(t *testing.T) {
 	h := newHarness(t)
 	h.seedBoth(t)
-	h.runProbes(t, without(allProbes(), surfaceProbes))
+	h.runProbes(t, without(allProbes(), complianceProbes, surfaceProbes))
 	// Guard silence (the boot log has no tenantguard line) is checked by
 	// scripts/ci/cross-tenant.sh, which owns the log.
+}
+
+// TestCrossTenant_Compliance runs the control-chain probes (#1528): compliance
+// sub-resources, controls, control exceptions and a risk's control mappings, one
+// subtest per route, on a harness of its own.
+func TestCrossTenant_Compliance(t *testing.T) {
+	h := newHarness(t)
+	h.seedBoth(t)
+	h.runProbes(t, complianceProbes)
 }
 
 // TestCrossTenant_Vulnerabilities_Cti_AttackSurface runs the vulnerability,
@@ -55,11 +64,13 @@ func TestCrossTenant_Vulnerabilities_Cti_AttackSurface(t *testing.T) {
 	h.runProbes(t, surfaceProbes)
 }
 
-// without returns probes minus those in drop, by route.
-func without(probes, drop []Probe) []Probe {
+// without returns probes minus those of every table in drop, by route.
+func without(probes []Probe, drop ...[]Probe) []Probe {
 	skip := map[string]bool{}
-	for _, p := range drop {
-		skip[p.ID()] = true
+	for _, table := range drop {
+		for _, p := range table {
+			skip[p.ID()] = true
+		}
 	}
 	var out []Probe
 	for _, p := range probes {
@@ -261,6 +272,16 @@ func (h *harness) render(p Probe, ids map[Kind]string, random bool) (string, str
 
 // readPath is B's own read of the probe's target, from the last seeded kind.
 func (h *harness) readPath(p Probe, ids map[Kind]string) string {
+	if p.ReadPath != "" {
+		rp := p.ReadPath
+		for ik, id := range ids {
+			rp = strings.ReplaceAll(rp, "{"+string(ik)+"}", id)
+		}
+		if strings.Contains(rp, "{") {
+			return ""
+		}
+		return rp
+	}
 	for i := len(p.Kinds) - 1; i >= 0; i-- {
 		k := p.Kinds[i]
 		if IsLiteral(k) || k == KindUser {
