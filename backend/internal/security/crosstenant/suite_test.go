@@ -93,7 +93,12 @@ func (h *harness) runProbes(t *testing.T, probes []Probe) {
 					if err != nil {
 						t.Fatalf("suite defect: %v", err)
 					}
-					o.Allow, o.ControlAllow = p.Allow, p.ControlAllow
+					o.Allow, o.ControlAllow, o.ControlMust = p.Allow, p.ControlAllow, p.ControlMust
+					for _, k := range p.Kinds {
+						if Kinds[k].Shared {
+							o.OwnPrefix = "xt-" + h.run + "-" + h.A.name + "-"
+						}
+					}
 					// Ids A supplied in any probe so far are not a leak when a
 					// later read shows them: A named them itself, so reading
 					// them back is not B's data surfacing. Writes that named a

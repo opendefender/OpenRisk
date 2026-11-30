@@ -197,8 +197,11 @@ type Probe struct {
 	// that B's id resolved for B, because the attack must answer a different
 	// status (404) for the same id. Needs a Reason and a RegisterID.
 	ControlAllow []int
-	Reason       string
-	RegisterID   string
+	// ControlMust is the text the allowed control refusal carries (see
+	// Observation.ControlMust).
+	ControlMust string
+	Reason      string
+	RegisterID  string
 }
 
 // ID is the probe name used in failure messages and in isolation evidence.
@@ -285,8 +288,8 @@ func allow(p Probe, reason, rr string, statuses ...int) Probe {
 
 // controlAllow lets the control answer a typed refusal from past the ownership
 // check; see Probe.ControlAllow.
-func controlAllow(p Probe, reason, rr string, statuses ...int) Probe {
-	p.ControlAllow, p.Reason, p.RegisterID = statuses, reason, rr
+func controlAllow(p Probe, must, reason, rr string, statuses ...int) Probe {
+	p.ControlAllow, p.ControlMust, p.Reason, p.RegisterID = statuses, must, reason, rr
 	return p
 }
 

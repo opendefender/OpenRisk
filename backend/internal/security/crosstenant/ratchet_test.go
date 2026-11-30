@@ -247,6 +247,9 @@ func TestRatchet_ProbesAreWellFormed(t *testing.T) {
 			if strings.TrimSpace(p.Reason) == "" || p.RegisterID == "" {
 				t.Errorf("%s: ControlAllow needs a Reason and a RegisterID", id)
 			}
+			if strings.TrimSpace(p.ControlMust) == "" {
+				t.Errorf("%s: ControlAllow needs ControlMust, the refusal text past the ownership check", id)
+			}
 			if p.Collection {
 				t.Errorf("%s: a collection has no attack status to differ from, so it cannot use ControlAllow", id)
 			}

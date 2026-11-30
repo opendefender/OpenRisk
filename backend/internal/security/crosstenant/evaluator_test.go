@@ -190,12 +190,38 @@ func TestEvaluate_ShortSuppliedIdsDoNotCutLongerOnes(t *testing.T) {
 	}
 }
 
+// TestEvaluate_SharedNameOwnCanariesOnly: on a shared name, A's body may carry
+// A's own canary and nothing else, B's or another run's included.
+func TestEvaluate_SharedNameOwnCanariesOnly(t *testing.T) {
+	o := pass()
+	o.AttackStatus, o.RandomStatus, o.Allow = 200, 200, []int{200}
+	o.OwnPrefix = "xt-0a1b2c3d-a-"
+	o.AttackBody = `{"label":"xt-0a1b2c3d-a-assetschema"}`
+	if f := Evaluate(o); len(f) != 0 {
+		t.Fatalf("A's own canary must pass, got %v", f)
+	}
+	for _, body := range []string{
+		`{"label":"xt-0a1b2c3d-b-assetschema"}`,
+		`{"label":"xt-99887766-b-assetschema"}`,
+		`{"label":"xt-99887766-a-assetschema"}`,
+	} {
+		o.AttackBody = body
+		if f := Evaluate(o); !hasFailure(f, FailEcho) {
+			t.Errorf("%s: another tenant's canary must fail as an echo, got %v", body, f)
+		}
+	}
+}
+
 // TestEvaluate_ControlAllow: a typed control refusal counts only when it is a
 // listed status and differs from the attack's, and every other rule still holds.
 func TestEvaluate_ControlAllow(t *testing.T) {
-	o := pass()
-	o.ControlStatus = 400
-	o.ControlAllow = []int{400}
+	refused := func() Observation {
+		o := pass()
+		o.ControlStatus, o.ControlAllow = 400, []int{400}
+		o.ControlMust, o.ControlBody = "no base_url to test", `{"error":"Integration has no base_url to test"}`
+		return o
+	}
+	o := refused()
 	if f := Evaluate(o); len(f) != 0 {
 		t.Fatalf("an allowed 400 control against a 404 attack must pass, got %v", f)
 	}
@@ -206,8 +232,18 @@ func TestEvaluate_ControlAllow(t *testing.T) {
 		want string
 	}{
 		{"a control status not listed", func() Observation {
-			o := pass()
-			o.ControlStatus, o.ControlAllow = 422, []int{400}
+			o := refused()
+			o.ControlStatus = 422
+			return o
+		}, FailVacuous},
+		{"the allowed status without the refusal text past the ownership check", func() Observation {
+			o := refused()
+			o.ControlBody = `{"error":"tenant has no scanner licence"}`
+			return o
+		}, FailVacuous},
+		{"no ControlMust at all", func() Observation {
+			o := refused()
+			o.ControlMust = ""
 			return o
 		}, FailVacuous},
 		{"no ControlAllow at all", func() Observation {
@@ -216,29 +252,26 @@ func TestEvaluate_ControlAllow(t *testing.T) {
 			return o
 		}, FailVacuous},
 		{"the control answers what the attack answers", func() Observation {
-			o := pass()
-			o.ControlStatus, o.AttackStatus, o.RandomStatus = 400, 400, 400
-			o.ControlAllow, o.Allow = []int{400}, []int{400}
+			o := refused()
+			o.AttackStatus, o.RandomStatus, o.Allow = 400, 400, []int{400}
 			return o
 		}, FailVacuous},
 		{"a collection cannot use it", func() Observation {
-			return Observation{Collection: true, ControlStatus: 400, AttackStatus: 200, ControlAllow: []int{400}}
+			return Observation{Collection: true, ControlStatus: 400, AttackStatus: 200, ControlAllow: []int{400},
+				ControlMust: "x", ControlBody: "x"}
 		}, FailVacuous},
 		{"the attack still leaks", func() Observation {
-			o := pass()
-			o.ControlStatus, o.ControlAllow = 400, []int{400}
+			o := refused()
 			o.AttackStatus, o.RandomStatus = 200, 200
 			return o
 		}, FailLeak},
 		{"the attack still answers differently from a random id", func() Observation {
-			o := pass()
-			o.ControlStatus, o.ControlAllow = 400, []int{400}
+			o := refused()
 			o.RandomStatus = 403
 			return o
 		}, FailOracle},
 		{"B's object still changed", func() Observation {
-			o := pass()
-			o.ControlStatus, o.ControlAllow = 400, []int{400}
+			o := refused()
 			o.AfterHash = "changed"
 			return o
 		}, FailMutation},

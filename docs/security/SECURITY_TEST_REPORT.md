@@ -34,8 +34,9 @@ a per-run canary. Tenant A's token is then pointed at B's ids.
 - B's own token gets 2xx on the same route and body: the positive control. A
   failed control fails the probe as vacuous; it is never skipped. Two routes stop
   at an external system the suite cannot reach once they have loaded B's object;
-  there the control may answer a typed 400 instead, and only when the attack
-  answered something else for the same id (RR-17, `TestEvaluate_ControlAllow`).
+  there the control may answer a typed 400 instead, only when its body carries
+  the refusal given past the ownership check and the attack answered something
+  else for the same id (RR-17, `TestEvaluate_ControlAllow`).
 - The boot log holds no `tenantguard` line.
 
 Any 2xx, 5xx, 401 or 429 fails. A 400 or 422 fails unless that probe allows it,
@@ -45,8 +46,8 @@ responses to the checker and requires each one to be rejected.
 A few values are not B's object but a name every tenant addresses the same way:
 an asset category, a CVE of the deployment-wide catalogue. Each tenant holds its
 own row under that name, so A's request answers 2xx on A's own row. For those
-(RR-16) the probe checks that B's own row, read by B, is unchanged and that no A
-body carries B's canary.
+(RR-16) the probe checks that B's own row, read by B, is unchanged and that every
+canary in A's body is A's own (`TestEvaluate_SharedNameOwnCanariesOnly`).
 
 **Coverage gate.** A ratchet (`ratchet_test.go`, runs in unit CI) reads the route
 table from `cmd/server/main.go` and fails when a route has neither a probe nor a
@@ -92,10 +93,10 @@ is required by the summary job.
 **Result.** Three consecutive local runs of `make test-cross-tenant` on a fresh
 database after #1529, each with exit 0 and no `tenantguard` line in the boot log:
 ```
---- PASS: TestCrossTenant_Seeds (1.18s)
---- PASS: TestCrossTenant (3.67s)
---- PASS: TestCrossTenant_Vulnerabilities_Cti_AttackSurface (1.15s)
-ok  	github.com/opendefender/openrisk/internal/security/crosstenant	6.000s
+--- PASS: TestCrossTenant_Seeds (1.14s)
+--- PASS: TestCrossTenant (3.64s)
+--- PASS: TestCrossTenant_Vulnerabilities_Cti_AttackSurface (1.18s)
+ok  	github.com/opendefender/openrisk/internal/security/crosstenant	5.960s
 ```
 `TestCrossTenant_Vulnerabilities_Cti_AttackSurface` holds the vulnerability, CTI,
 attack-surface, integration and vendor-link probes, one subtest per route. Every
@@ -116,7 +117,7 @@ script exits 1. Ten probes fail, and the guard logs two refused queries.
 | F4 | Incident update and delete answered 500 and 204 for a foreign id; no data reached | low | Fixed in #1319: typed `ErrNotFound`, 404 |
 | F5 | Five mitigation routes answered 400 with the typed error text for a foreign id; no data reached | low | Fixed in #1319: one 404 body |
 | F6 | Cross-tenant read and write of scoring configurations | critical (policy) · CVSS medium | Fixed in #1319, GHSA-m6gp-q4m7-27c6 |
-| F7 | One run in eight echoed a B canary in A's response on `POST /score-engine/configs`. Not reproduced in 12 later runs, and no path from the config store to that response was traced. Leading hypothesis: fasthttp aliasing (Fiber returns views of the request buffer, and F6's store kept such a string as a map key) | high (unconfirmed) → checker false positive | Hardened in #1319: `Immutable: true` in `fiber.Config` makes Fiber's accessors (`c.Params`, `c.Query`, `c.Get`, `c.Body`, ...) return copies (D-129). Raw fasthttp calls are not covered; the two in the code copy or hash at once (`asset_handler.go:100`, `pkg/cache/decoration.go:118`). A test pins the setting. **Explained by #1529:** a run on 2026-11-30 reproduced it with the hardening in place, and the body named only the id A had put in its own query (`{"ID":"xt-…-b-scoreconfig-8d56d3",…}`). The checker removes the ids A supplied before it searches for B's data, and it had first removed an earlier integer incident id (`8`), which cut the longer id and left B's canary prefix. The checker now ignores supplied values under 8 characters and removes the longest first (`TestEvaluate_ShortSuppliedIdsDoNotCutLongerOnes`); 3 runs since are clean |
+| F7 | One run in eight echoed a B canary in A's response on `POST /score-engine/configs`. Not reproduced in 12 later runs, and no path from the config store to that response was traced. Leading hypothesis: fasthttp aliasing (Fiber returns views of the request buffer, and F6's store kept such a string as a map key) | high (unconfirmed) → most likely a checker false positive | Hardened in #1319: `Immutable: true` in `fiber.Config` makes Fiber's accessors (`c.Params`, `c.Query`, `c.Get`, `c.Body`, ...) return copies (D-129). Raw fasthttp calls are not covered; the two in the code copy or hash at once (`asset_handler.go:100`, `pkg/cache/decoration.go:118`). A test pins the setting. **Explained by #1529:** a run on 2026-11-30 reproduced it with the hardening in place, and the body named only the id A had put in its own query (`{"ID":"xt-…-b-scoreconfig-8d56d3",…}`). The checker removes the ids A supplied before it searches for B's data, and it had first removed an earlier integer incident id (`8`), which cut the longer id and left B's canary prefix. The checker now ignores supplied values under 8 characters and removes the longest first (`TestEvaluate_ShortSuppliedIdsDoNotCutLongerOnes`); 3 runs since are clean. The body of the original #1319 occurrence was not kept, so that one is attributed to this cause by mechanism, not by evidence |
 | F8 | Found in security review, not by the suite. A workflow step's `approver_user_ids` are stored unchecked, and the approval notifier loaded those users across tenants: it e-mailed and notified another tenant's user an attacker-titled request | medium | Fixed in #1319: the notifier resolves only active members of the request's tenant, test `approval_notifier_tenant_test.go` |
 
 `SECURITY.md` treats any flaw that lets one tenant read or change another tenant's
@@ -191,7 +192,7 @@ lands, or the stated reason. The owner signed this register on 2026-11-27 (D-130
 
 | Id | Risk | Severity | Owner | Decision |
 |---|---|---|---|---|
-| RR-01 | 41 routes and 3 groups have no seed or no successful control call yet (compliance sub-resources, notifications, automation runs, bulk operations, report jobs, control exceptions). Their isolation rests on the recorded decision in `isolation/registry.go`, not on a test. #1529 removed the vulnerability, CTI, attack-surface, vendor-link and `integrations` entries | medium | #1521 | Accept until #1521 |
+| RR-01 | 41 routes and 2 groups (`controls`, `control-exceptions`; `ai` is RR-05) have no seed or no successful control call yet (compliance sub-resources, notifications, automation runs, bulk operations, report jobs, control exceptions). Their isolation rests on the recorded decision in `isolation/registry.go`, not on a test. #1529 removed the vulnerability, CTI, attack-surface, vendor-link and `integrations` entries | medium | #1521 | Accept until #1521 |
 | RR-02 | Closed. Seven routes used to answer 200 with an empty body, or touched nothing, for a foreign parent or user id instead of 404: five list routes, and `DELETE /rbac/users/:user_id` and `PATCH /rbac/users/:user_id/role` (added to this row by #1518). Each now answers 404, with one body for a foreign and an unknown id (proof below) | low | #1520 | Closed by #1520 |
 | RR-03 | Closed by #1518. 17 `/rbac` routes were unprobed because registration wrote no `tenants` row and no `user_tenants` row, so a new root got 403 there. Registration now writes both in its transaction (the root as Admin, no restart). Of the 17: 15 are live probes (4 of them allowed, under RR-15; the 2 that were allowed under RR-02 now answer 404, #1520; `POST /rbac/users` is a plain probe: it now answers 404 for a user outside the caller's organisation), `POST /rbac/roles` is exempt as having no id to name, and `DELETE /rbac/tenants/:tenant_id` is exempt under RR-15 | medium | #1518 | Closed |
 | RR-04 | 3 routes fail for every caller on Postgres, so no control exists (`/audit-logs`, `/rbac/users/stats`). The two dashboard routes it also listed, `GET /dashboard/complete` and `GET /dashboard/top-risks`, were removed by #1169 | medium | #1519 | Accept until fixed |
@@ -205,9 +206,9 @@ lands, or the stated reason. The owner signed this register on 2026-11-27 (D-130
 | RR-13 | Scoring config ids are chosen by the caller. A write, compute or classify naming another tenant's id acts on the caller's own copy or on the default. B's config was verified unchanged; the unit tests pin the rest | low | devsecops (GHSA-m6gp-q4m7-27c6) | Accept: by design after F6. Revisit if configs move to the database |
 | RR-14 | Telemetry consent is one row for the whole deployment, and any tenant's admin can change it | medium | #1522 | Accept until #1522 |
 | RR-15 | `/rbac/tenants/:tenant_id` routes ignore the path id and act on the caller's own tenant: 4 probed routes answer 200 for a foreign id exactly as for a random one, and `DELETE` would delete the caller's own tenant, so it is exempt. Nothing of another tenant is read or changed. The path parameter is decorative | low | #1526 | Accept until fixed |
-| RR-16 | 4 routes address a per-tenant row by a name every tenant shares, not an id: an asset category's schema (read, replace, reset) and the dismissal of a catalogue CVE. A gets 2xx on its own row. B's row was verified unchanged and no A body carried B's canary | low | #1529 | Accept: by design |
+| RR-16 | 4 routes address a per-tenant row by a name every tenant shares, not an id: an asset category's schema (read, replace, reset) and the dismissal of a catalogue CVE. A gets 2xx on its own row. B's row was verified unchanged and every canary in A's body was A's own. No random-id comparison applies: the twin addresses the same name | low | #1529 | Accept: by design |
 | RR-17 | 2 routes stop at an external system once they have loaded the owner's object (`POST /integrations/:id/test`, `POST /vulnerabilities/:id/ticket`). B's control answers a typed 400, A gets 404 as for a random id. The success path is not run live | low | #1529 | Accept |
-| RR-18 | 2 writes skip a foreign body id instead of refusing it: `POST /vulnerabilities/ingest` ignores a foreign `default_asset_id` (201, finding unassigned), and the draft-risk review answers 200 with the id under failed. Same answer for a random id, B's object unchanged. It departs from the 404 rule of #1520 for body ids | low | #1529 | Accept; align with #1520 when either route is next changed |
+| RR-18 | 2 writes skip a foreign body id instead of refusing it: `POST /vulnerabilities/ingest` ignores a foreign `default_asset_id` (201, finding unassigned), and the draft-risk review answers 200 with the id under failed. Same answer for a random id, B's object unchanged; the unit test `TestIngest_ForeignDefaultAssetIsIgnored` pins that the finding is attached to nothing, which the live suite cannot see. It departs from the 404 rule of #1520 for body ids | low | #1529 | Accept; align with #1520 when either route is next changed |
 | RR-19 | 1 route, `POST /vulnerabilities/integrations/:id/pull`, is not probed: its control records the pull outcome through an update with no tenant filter, which the tenant guard refuses. The lookup before it filters by tenant, so no other tenant's row is written | medium | #1561 | Accept until #1561 |
 | RR-SCA-1 | GO-2026-6859 and GO-2026-6809, reachable, in the Go standard library | high | #1207 (widened to both on 2026-11-26) | Fix: bump to go1.26.11 |
 | RR-SCA-2 | 5 frontend development-only advisories (`nanoid`, vitest) | low | Dependabot | Accept: not shipped |

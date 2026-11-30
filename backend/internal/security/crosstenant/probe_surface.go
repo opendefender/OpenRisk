@@ -33,7 +33,7 @@ var surfaceProbes = []Probe{
 
 	// The connection test stops at the integration's endpoint, which the suite
 	// cannot reach; B's control is refused past the lookup (RR-17).
-	controlAllow(post("/api/v1/integrations/:id/test", `{}`, KindVulnIntegration),
+	controlAllow(post("/api/v1/integrations/:id/test", `{}`, KindVulnIntegration), "no base_url to test",
 		"the owner's control answers 400 'no base_url to test' after loading the integration; a real test needs a reachable endpoint", "RR-17", 400),
 
 	del("/api/v1/vendors/:id/assets/:linkId", KindVendor, KindVendorLink),
@@ -42,7 +42,7 @@ var surfaceProbes = []Probe{
 	get("/api/v1/vulnerabilities/:id/match-candidates", KindVulnerability),
 	patch("/api/v1/vulnerabilities/:id/status", `{"status":"triaged"}`, KindVulnerability),
 	put("/api/v1/vulnerabilities/:id/asset", `{"asset_id":"{{assetpeer}}"}`, KindVulnerability),
-	controlAllow(post("/api/v1/vulnerabilities/:id/ticket", `{}`, KindVulnerability),
+	controlAllow(post("/api/v1/vulnerabilities/:id/ticket", `{}`, KindVulnerability), "ticketing is not configured",
 		"the owner's control answers 400 'ticketing is not configured' after loading the finding; a real ticket needs a reachable ITSM", "RR-17", 400),
 	del("/api/v1/vulnerabilities/:id", KindVulnerability),
 
