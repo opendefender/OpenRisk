@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"sync"
@@ -37,30 +38,37 @@ func TestCrossTenant_Artefacts(t *testing.T) {
 	h.runProbes(t, artefactProbes)
 
 	// POST /ai/assistant/query names no id: it searches the caller's register
-	// for the question's words. Asked for B's canaries, A's answer must hold
-	// none of B's data, while B's own answer does (the control).
+	// for the question's words. Each tenant gets a risk titled with its canary
+	// and a shared search word; the question is that word alone, so the strip of
+	// supplied values never hides a canary. B's answer and A's answer must each
+	// cite their own tenant's risk (the controls: the search works), and A's must
+	// hold nothing of B's.
 	t.Run("ai/assistant-query", func(t *testing.T) {
-		q := jb(map[string]any{"question": h.canary(h.B, KindRisk)})
+		word := "zebra" + randHex(4)
+		for _, p := range []*principal{h.A, h.B} {
+			c := h.canary(p, KindRisk)
+			if h.create(p, "/api/v1/risks", jb(map[string]any{
+				"title": c + " " + word, "description": c + " " + word, "impact": 6, "probability": 0.4,
+			})) == "" {
+				t.Fatalf("cannot seed the assistant's risk for tenant %s", p.name)
+			}
+		}
+		q := jb(map[string]any{"question": word})
 		status, body := h.do(h.B, "POST", "/api/v1/ai/assistant/query", q)
 		if status != 200 || !strings.Contains(body, "xt-"+h.run+"-b-") {
 			t.Fatalf("VACUOUS: B's assistant answered %d and cites none of B's records: %.300q", status, body)
 		}
 		status, body = h.do(h.A, "POST", "/api/v1/ai/assistant/query", q)
+		if status != 200 || !strings.Contains(body, "xt-"+h.run+"-a-") {
+			t.Fatalf("VACUOUS: A's assistant answered %d and cites none of A's own records: %.300q", status, body)
+		}
 		o := Observation{Collection: true, Aggregate: true, ControlStatus: 200, AttackStatus: status, AttackBody: body,
-			Foreign: h.B.foreign(h.run), Supplied: []string{h.canary(h.B, KindRisk)}}
+			Foreign: h.B.foreign(h.run), Supplied: []string{word}}
 		for _, f := range Evaluate(o) {
 			t.Errorf("POST /api/v1/ai/assistant/query: %s", f)
+			t.Logf("evidence: %.700q", body)
 		}
 	})
-}
-
-func containsAny(body string, needles []string) bool {
-	for _, n := range needles {
-		if len(n) >= 8 && strings.Contains(body, n) {
-			return true
-		}
-	}
-	return false
 }
 
 // sseWindow is how long one subscription is read. The issue's bound: the first
@@ -98,19 +106,28 @@ func queryTokenVariant(h *harness, p *principal, path string) *http.Request {
 // sseRead opens req, calls trigger once the first bytes arrived (the
 // subscription is live), reads until sseWindow has passed since the open, and
 // closes the connection. It returns the status and what was read.
-func sseRead(t *testing.T, req *http.Request, trigger func()) (int, string, time.Duration) {
+// trigger returns the value that the emitted event carries (an id or a marker),
+// which sseRead hands back as proof.
+func sseRead(t *testing.T, req *http.Request, trigger func() string) (int, string, time.Duration, string) {
 	t.Helper()
 	start := time.Now()
 	ctx, cancel := context.WithTimeout(context.Background(), sseWindow)
 	defer cancel()
 	resp, err := http.DefaultClient.Do(req.WithContext(ctx))
 	if err != nil {
+		// A *url.Error repeats the whole URL, query token included: keep only
+		// the cause, so no access token reaches the CI log.
+		var ue *url.Error
+		if errors.As(err, &ue) {
+			err = ue.Err
+		}
 		t.Fatalf("open %s: %v", req.URL.Path, err)
 	}
 	var (
-		mu  sync.Mutex
-		buf bytes.Buffer
-		wg  sync.WaitGroup
+		mu    sync.Mutex
+		buf   bytes.Buffer
+		wg    sync.WaitGroup
+		proof string
 	)
 	chunk := make([]byte, 4096)
 	triggered := false
@@ -122,7 +139,13 @@ func sseRead(t *testing.T, req *http.Request, trigger func()) (int, string, time
 		if n > 0 && !triggered && trigger != nil && resp.StatusCode == 200 {
 			triggered = true
 			wg.Add(1)
-			go func() { defer wg.Done(); trigger() }()
+			go func() {
+				defer wg.Done()
+				v := trigger()
+				mu.Lock()
+				proof = v
+				mu.Unlock()
+			}()
 		}
 		if err != nil {
 			if !errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, context.Canceled) && err.Error() != "EOF" &&
@@ -137,7 +160,7 @@ func sseRead(t *testing.T, req *http.Request, trigger func()) (int, string, time
 	wg.Wait()
 	mu.Lock()
 	defer mu.Unlock()
-	return resp.StatusCode, buf.String(), elapsed
+	return resp.StatusCode, buf.String(), elapsed, proof
 }
 
 // TestCrossTenant_SSE_Bounded subscribes A to each event stream while B's
@@ -166,8 +189,8 @@ func TestCrossTenant_SSE_Bounded(t *testing.T) {
 			// scanner, so the trigger publishes a mitigation.auto_completed event
 			// of B's tenant on the channel the server listens to; the payload
 			// carries B's canary, and the handler must drop it for A.
-			trigger := func(marker string) func() {
-				return func() {
+			trigger := func(marker string) func() string {
+				return func() string {
 					payload, _ := json.Marshal(map[string]any{
 						"tenant_id": h.B.tenantID, "plan_id": uuid.NewString(), "sub_action_id": uuid.NewString(),
 						"scanner_job_id": marker, "evidence": marker,
@@ -175,11 +198,12 @@ func TestCrossTenant_SSE_Bounded(t *testing.T) {
 					if err := rdb.Publish(context.Background(), "mitigation.auto_completed", string(payload)).Err(); err != nil {
 						t.Errorf("publish to redis: %v", err)
 					}
+					return marker
 				}
 			}
 			h.checkStream(t, "/api/v1/mitigations/events", sseVariant{"query-token", queryTokenVariant}, trigger)
 			// A session cookie alone is not a credential this stream accepts.
-			status, _, _ := sseRead(t, cookieVariant(h, h.A, "/api/v1/mitigations/events"), nil)
+			status, _, _, _ := sseRead(t, cookieVariant(h, h.A, "/api/v1/mitigations/events"), nil)
 			if status != 401 {
 				t.Errorf("cookie-only subscription answered %d, want 401", status)
 			}
@@ -188,15 +212,17 @@ func TestCrossTenant_SSE_Bounded(t *testing.T) {
 			// last_event_id=1 asks for a replay too, so B's earlier events are on
 			// offer to a stream that does not filter by tenant. The live trigger
 			// is a risk created in B's tenant.
-			trigger := func(marker string) func() {
-				return func() {
-					if st, body := h.do(h.B, "POST", "/api/v1/risks", jb(map[string]any{
+			// The event names the risk by id, not by title: the id is the proof.
+			trigger := func(marker string) func() string {
+				return func() string {
+					st, body := h.do(h.B, "POST", "/api/v1/risks", jb(map[string]any{
 						"title": marker, "description": marker, "impact": 5, "probability": 0.3,
-					})); st != 201 {
+					}))
+					if st != 201 {
 						t.Errorf("trigger: B's risk create answered %d %.200s", st, body)
-					} else {
-						h.idOf(h.B, body)
+						return ""
 					}
+					return h.idOf(h.B, body)
 				}
 			}
 			for _, v := range []sseVariant{{"session-cookie", cookieVariant}, {"bearer", bearerVariant}} {
@@ -218,26 +244,29 @@ func TestCrossTenant_SSE_Bounded(t *testing.T) {
 // checkStream runs the attack (A) and the control (B) on one stream and one
 // authentication variant. trigger(marker) returns the action that makes B's
 // tenant emit an event carrying marker.
-func (h *harness) checkStream(t *testing.T, path string, v sseVariant, trigger func(marker string) func()) {
+func (h *harness) checkStream(t *testing.T, path string, v sseVariant, trigger func(marker string) func() string) {
 	t.Run(v.name, func(t *testing.T) {
 		attackMarker := h.canary(h.B, "sse-attack-"+Kind(randHex(3)))
-		status, body, elapsed := sseRead(t, v.open(h, h.A, path), trigger(attackMarker))
+		status, body, elapsed, attackProof := sseRead(t, v.open(h, h.A, path), trigger(attackMarker))
 		if status != 200 {
 			t.Errorf("A's subscription answered %d, not 200 %.200q", status, body)
 		}
 		if elapsed > sseWindow+time.Second {
 			t.Errorf("A's read took %s, over the %s window", elapsed.Round(time.Millisecond), sseWindow)
 		}
-		foreign := append(h.B.foreign(h.run), attackMarker)
+		foreign := append(h.B.foreign(h.run), attackMarker, attackProof)
 		if hits := echoes(body, foreign, nil); len(hits) > 0 {
 			t.Errorf("LEAK: A's stream carried B's data: %s", strings.Join(hits, ", "))
 			t.Logf("evidence: %.700q", body)
 		}
 
 		controlMarker := h.canary(h.B, "sse-control-"+Kind(randHex(3)))
-		status, body, _ = sseRead(t, v.open(h, h.B, path), trigger(controlMarker))
-		if status != 200 || !strings.Contains(body, controlMarker) && !containsAny(body, h.B.foreign(h.run)) {
-			t.Errorf("VACUOUS: B's own subscription answered %d and carried none of B's events in %s: %.300q", status, sseWindow, body)
+		// The control must carry the event its own trigger emitted, live: B's
+		// replayed history alone would not prove the live path delivers.
+		status, body, _, controlProof := sseRead(t, v.open(h, h.B, path), trigger(controlMarker))
+		if status != 200 || controlProof == "" || !strings.Contains(body, controlProof) {
+			t.Errorf("VACUOUS: B's own subscription answered %d and did not carry the event B emitted (%q) within %s: %.300q",
+				status, controlProof, sseWindow, body)
 		}
 	})
 }

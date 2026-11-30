@@ -129,9 +129,14 @@ func TestHarness_DetectsLeak(t *testing.T) {
 		}, FailHarness},
 		{"rate limited", func() Observation {
 			o := pass()
-			o.AttackStatus = 429
+			o.AttackStatus, o.RandomStatus = 429, 429
 			return o
 		}, FailLimit},
+		{"a throttle only for B's id is an oracle, not an invalid run", func() Observation {
+			o := pass()
+			o.AttackStatus, o.RandomStatus = 429, 404
+			return o
+		}, FailOracle},
 		{"an Allow does not excuse the oracle", func() Observation {
 			o := pass()
 			o.AttackStatus, o.RandomStatus = 400, 404

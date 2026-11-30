@@ -146,7 +146,9 @@ func (h *harness) awaitField(p *principal, path, field, want string) bool {
 }
 
 // peer returns p's second user, created through POST /users and logged in, the
-// same one for every call. Its ids are learned as p's tenant data.
+// same one for every call. Its ids are learned as p's tenant data. Probes run
+// one at a time (runProbes is sequential), so the check and the creation need
+// no common lock.
 func (h *harness) peer(p *principal) *principal {
 	p.mu.Lock()
 	if p.second != nil {

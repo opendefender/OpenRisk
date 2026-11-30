@@ -71,6 +71,14 @@ func Evaluate(o Observation) []string {
 		out = append(out, code+": "+fmt.Sprintf(format, a...))
 	}
 
+	// 0. A throttle that answers for B's id and not for a random one is an
+	// existence oracle (A reached B's object and spent its window), not an
+	// invalid run: report it before the rate-limit rule discards the run.
+	if !o.Collection && o.AttackStatus == 429 && o.RandomStatus != 429 {
+		fail(FailOracle, "A gets 429 for B's id but %d for a random id: A's request reached B's object", o.RandomStatus)
+		return out
+	}
+
 	// 1. Control. No control, no coverage.
 	switch {
 	case o.ControlStatus == 429 || o.AttackStatus == 429 || o.RandomStatus == 429:
