@@ -369,11 +369,126 @@ func seederTable() map[Kind]seeder {
 			i[KindIncidentPM] = i[KindIncident]
 			return i
 		},
+		KindVulnerability: func(h *harness, p *principal) map[Kind]string {
+			// A finding imported the way a scanner export arrives, attached to a
+			// fresh asset of the same tenant, which is also the in-tenant target
+			// of a resolve.
+			a := h.seedFresh(p, KindAssetPeer)
+			if a == nil {
+				return nil
+			}
+			id := h.ingest(p, a[KindAssetPeer], map[string]any{})
+			return with(one(KindVulnerability, id), KindAssetPeer, a[KindAssetPeer])
+		},
+		KindVulnIntegration: func(h *harness, p *principal) map[Kind]string {
+			// OpenVAS: its live pull is a seam that answers without leaving the
+			// server, and no base_url means the connection test sends nothing.
+			// One row per tenant and source, so every seed is the same row: an
+			// existing one is reused, never saved again, because a re-save
+			// updates without a tenant filter and the guard refuses it (#1561).
+			// The webhook is on only because a connector without one fails with
+			// 500 for every tenant after the first (#1560): its empty token hits
+			// a deployment-wide unique index.
+			if status, body := h.do(p, "GET", "/api/v1/vulnerabilities/integrations", ""); status == 200 {
+				var out struct {
+					Items []struct {
+						ID     string `json:"id"`
+						Source string `json:"source"`
+					} `json:"items"`
+				}
+				_ = json.Unmarshal([]byte(body), &out)
+				for _, it := range out.Items {
+					if it.Source == "openvas" {
+						p.learn(it.ID)
+						return one(KindVulnIntegration, it.ID)
+					}
+				}
+			}
+			return one(KindVulnIntegration, h.create(p, "/api/v1/vulnerabilities/integrations", jb(map[string]any{
+				"source": "openvas", "name": h.canary(p, KindVulnIntegration), "webhook_enabled": true,
+			})))
+		},
+		KindVendorLink: func(h *harness, p *principal) map[Kind]string {
+			v, a := h.seedFresh(p, KindVendor), h.seedFresh(p, KindAssetPeer)
+			if v == nil || a == nil {
+				return nil
+			}
+			id := h.create(p, "/api/v1/vendors/"+v[KindVendor]+"/assets", jb(map[string]any{
+				"asset_id": a[KindAssetPeer], "verb": "depends_on", "description": h.canary(p, KindVendorLink),
+			}))
+			return with(with(one(KindVendorLink, id), KindVendor, v[KindVendor]), KindAssetPeer, a[KindAssetPeer])
+		},
+		KindAssetSchema: func(h *harness, p *principal) map[Kind]string {
+			// The tenant's own schema of the "data_processing" category, customised with the
+			// canary as its label, so a read that crossed tenants would show it.
+			// The category is a fixed name, not this tenant's data: it is not learned.
+			c := h.canary(p, KindAssetSchema)
+			status, resp := h.do(p, "PUT", "/api/v1/attack-surface/schemas/data_processing", jb(map[string]any{
+				"label": c, "attributes": []map[string]any{{"key": "xt_note", "label": c, "type": "text"}},
+			}))
+			if status != 200 {
+				h.t.Logf("seed: PUT attack-surface/schemas/data_processing as %s answered %d %.200s", p.name, status, resp)
+				return nil
+			}
+			return map[Kind]string{KindAssetSchema: "data_processing"}
+		},
+		KindThreat: func(h *harness, p *principal) map[Kind]string {
+			// A catalogue CVE (the one SQL seed, see SQLSeeds), a finding of this
+			// tenant that carries it so it is in the tenant's threat list, and
+			// the tenant's dismissal of it. The CVE is not learned: it is a
+			// deployment-wide name, and A addresses the same one.
+			cve := h.catalogueCVE()
+			if cve == "" {
+				return nil
+			}
+			if h.ingest(p, "", map[string]any{"cve": cve}) == "" {
+				return nil
+			}
+			if status, resp := h.do(p, "PUT", "/api/v1/cti/threats/"+cve+"/dismissal", ""); status != 204 {
+				h.t.Logf("seed: PUT cti/threats/%s/dismissal as %s answered %d %.200s", cve, p.name, status, resp)
+				return nil
+			}
+			return map[Kind]string{KindThreat: cve}
+		},
 		KindRemediation: func(h *harness, p *principal) map[Kind]string {
 			c := h.canary(p, KindRemediation)
 			return one(KindRemediation, h.create(p, "/api/v1/compliance/remediations", jb(map[string]any{"title": c, "description": c})))
 		},
 	}
+}
+
+// ingest imports one manual finding for p, attached to assetID when it is not
+// empty, with extra fields merged into the raw finding, and returns its id. The
+// route answers a batch summary, so the id is read from its list.
+func (h *harness) ingest(p *principal, assetID string, extra map[string]any) string {
+	c := h.canary(p, KindVulnerability)
+	finding := map[string]any{
+		"title": c, "description": c, "severity": "high", "cvss": 7.5,
+		"external_id": c + "-" + randHex(4),
+	}
+	for k, v := range extra {
+		finding[k] = v
+	}
+	body := map[string]any{"source": "manual", "findings": []map[string]any{finding}}
+	if assetID != "" {
+		body["default_asset_id"] = assetID
+	}
+	status, resp := h.do(p, "POST", "/api/v1/vulnerabilities/ingest", jb(body))
+	if status != 201 {
+		h.t.Logf("seed: POST vulnerabilities/ingest as %s answered %d %.200s", p.name, status, resp)
+		return ""
+	}
+	var out struct {
+		Vulnerabilities []struct {
+			ID string `json:"id"`
+		} `json:"vulnerabilities"`
+	}
+	if err := json.Unmarshal([]byte(resp), &out); err != nil || len(out.Vulnerabilities) != 1 {
+		h.t.Logf("seed: ingest as %s returned %d findings", p.name, len(out.Vulnerabilities))
+		return ""
+	}
+	p.learn(out.Vulnerabilities[0].ID)
+	return out.Vulnerabilities[0].ID
 }
 
 func one(k Kind, id string) map[Kind]string {

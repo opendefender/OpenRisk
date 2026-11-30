@@ -71,6 +71,20 @@ const (
 	KindRBACUser   Kind = "rbacuser"
 	KindPermission Kind = "permission"
 
+	// Vulnerability management, CTI and the attack surface (#1529).
+	// KindVulnerability is a finding B imported through POST /vulnerabilities/
+	// ingest, attached to a fresh asset of B's (KindAssetPeer) so a resolve has
+	// an in-tenant target. KindVulnIntegration is a scanner connector config
+	// (OpenVAS, whose live pull is a seam that never leaves the server).
+	// KindVendorLink is an asset link of a vendor. KindAssetSchema and
+	// KindThreat are Shared (see KindSpec): an asset category name and a
+	// catalogue CVE that every tenant addresses by the same value.
+	KindVulnerability   Kind = "vulnerability"
+	KindVulnIntegration Kind = "vulnintegration"
+	KindVendorLink      Kind = "vendorlink"
+	KindAssetSchema     Kind = "assetschema"
+	KindThreat          Kind = "ctithreat"
+
 	// Setup variants: the same object after the state a route requires.
 	KindMitigationInReview Kind = "mitigationreview" // status REVIEW, for validate
 	KindSubActionDone      Kind = "subactiondone"    // completed, for revert
@@ -86,6 +100,14 @@ type KindSpec struct {
 	// IntID marks sequential integer ids (incidents): the random comparison id is
 	// then a large integer, not a UUID.
 	IntID bool
+	// Shared marks a value that is not B's object but a name every tenant
+	// addresses identically: a fixed asset category, a CVE of the deployment-wide
+	// catalogue. Each tenant holds its own row under that name, so A's request
+	// acts on A's own copy. There is no existence to hide, so the oracle twin
+	// repeats the value instead of drawing a random one, and the value is neither
+	// recorded as B's data nor as an id A supplied. What the probe proves is that
+	// B's own copy, read by B, is unchanged and that no A body carries B's canary.
+	Shared bool
 }
 
 // Kinds is the read side of every seed kind.
@@ -127,6 +149,14 @@ var Kinds = map[Kind]KindSpec{
 	KindAssetDep:   {},
 	KindControl:    {ReadPath: "/api/v1/compliance/controls/{control}"},
 
+	KindVulnerability:   {ReadPath: "/api/v1/vulnerabilities/{vulnerability}"},
+	KindVulnIntegration: {ReadPath: "/api/v1/vulnerabilities/integrations/{vulnintegration}"},
+	// B's chain of the vendor lists its asset links: an unlink shows there.
+	KindVendorLink:  {ReadPath: "/api/v1/vendors/{vendor}/chain"},
+	KindAssetSchema: {ReadPath: "/api/v1/attack-surface/schemas/{assetschema}", Shared: true},
+	// B's threat list carries the CVE with its dismissed_at, from B's finding.
+	KindThreat: {ReadPath: "/api/v1/cti/threats", Shared: true},
+
 	KindMitigationInReview: {ReadPath: "/api/v1/mitigations/{mitigationreview}"},
 	KindSubActionDone:      {ReadPath: "/api/v1/mitigations/{mitigation}"},
 	KindIncidentPM:         {ReadPath: "/api/v1/incidents/{incidentpm}", IntID: true},
@@ -134,8 +164,13 @@ var Kinds = map[Kind]KindSpec{
 
 // SQLSeeds names every kind seeded by direct SQL rather than through the API,
 // and why. The brief allows SQL only for rows that no user-facing route writes.
-// Empty today: every kind in Kinds is created through its own API route.
-var SQLSeeds = map[Kind]string{}
+// Every other kind in Kinds is created through its own API route.
+var SQLSeeds = map[Kind]string{
+	KindThreat: "one synthetic row of cti_vulnerabilities, the deployment-wide CVE catalogue that only the feed sync " +
+		"(POST /cti/sync, an outbound fetch) writes. The table has no tenant column by design. The tenant data " +
+		"of the kind goes through the API: B's finding with that CVE (POST /vulnerabilities/ingest) and B's " +
+		"dismissal (PUT /cti/threats/:cve/dismissal).",
+}
 
 // Probe is one route under test.
 type Probe struct {
@@ -155,9 +190,15 @@ type Probe struct {
 	Aggregate bool
 	// Allow are extra pass statuses for the attack (for example 422); each needs
 	// a Reason and a RegisterID.
-	Allow      []int
-	Reason     string
-	RegisterID string
+	Allow []int
+	// ControlAllow are non-2xx statuses the control may answer when the route,
+	// past the ownership check, needs an external system the suite cannot reach
+	// (a scanner API, an ITSM, an integration endpoint). The control then proves
+	// that B's id resolved for B, because the attack must answer a different
+	// status (404) for the same id. Needs a Reason and a RegisterID.
+	ControlAllow []int
+	Reason       string
+	RegisterID   string
 }
 
 // ID is the probe name used in failure messages and in isolation evidence.
@@ -242,6 +283,13 @@ func allow(p Probe, reason, rr string, statuses ...int) Probe {
 	return p
 }
 
+// controlAllow lets the control answer a typed refusal from past the ownership
+// check; see Probe.ControlAllow.
+func controlAllow(p Probe, reason, rr string, statuses ...int) Probe {
+	p.ControlAllow, p.Reason, p.RegisterID = statuses, reason, rr
+	return p
+}
+
 // allProbes is the whole table. It is built from the per-group files.
 func allProbes() []Probe {
 	var out []Probe
@@ -252,5 +300,6 @@ func allProbes() []Probe {
 	out = append(out, orgProbes...)
 	out = append(out, bodyProbes...)
 	out = append(out, rbacProbes...)
+	out = append(out, surfaceProbes...)
 	return out
 }

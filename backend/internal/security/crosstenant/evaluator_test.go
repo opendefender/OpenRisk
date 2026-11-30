@@ -172,6 +172,86 @@ func TestEvaluate_AllowedStatusPasses(t *testing.T) {
 	}
 }
 
+// TestEvaluate_ShortSuppliedIdsDoNotCutLongerOnes: an integer id A supplied
+// earlier ("8") must not be cut out of a longer supplied id, which would leave a
+// stub of B's canary in the body and fail as an echo. A real echo still fails.
+func TestEvaluate_ShortSuppliedIdsDoNotCutLongerOnes(t *testing.T) {
+	o := pass()
+	o.AttackStatus, o.RandomStatus, o.Allow = 201, 201, []int{201}
+	o.Foreign = []string{"xt-run1-b-"}
+	o.AttackBody = `{"ID":"xt-run1-b-scoreconfig-8d56d3"}`
+	o.Supplied = []string{"8", "56", "xt-run1-b-scoreconfig-8d56d3"}
+	if f := Evaluate(o); len(f) != 0 {
+		t.Fatalf("a body that only repeats the supplied id must pass, got %v", f)
+	}
+	o.AttackBody = `{"ID":"xt-run1-b-scoreconfig-8d56d3","other":"xt-run1-b-risk"}`
+	if f := Evaluate(o); !hasFailure(f, FailEcho) {
+		t.Fatalf("B's canary outside the supplied id must still fail as an echo, got %v", f)
+	}
+}
+
+// TestEvaluate_ControlAllow: a typed control refusal counts only when it is a
+// listed status and differs from the attack's, and every other rule still holds.
+func TestEvaluate_ControlAllow(t *testing.T) {
+	o := pass()
+	o.ControlStatus = 400
+	o.ControlAllow = []int{400}
+	if f := Evaluate(o); len(f) != 0 {
+		t.Fatalf("an allowed 400 control against a 404 attack must pass, got %v", f)
+	}
+
+	cases := []struct {
+		name string
+		obs  func() Observation
+		want string
+	}{
+		{"a control status not listed", func() Observation {
+			o := pass()
+			o.ControlStatus, o.ControlAllow = 422, []int{400}
+			return o
+		}, FailVacuous},
+		{"no ControlAllow at all", func() Observation {
+			o := pass()
+			o.ControlStatus = 400
+			return o
+		}, FailVacuous},
+		{"the control answers what the attack answers", func() Observation {
+			o := pass()
+			o.ControlStatus, o.AttackStatus, o.RandomStatus = 400, 400, 400
+			o.ControlAllow, o.Allow = []int{400}, []int{400}
+			return o
+		}, FailVacuous},
+		{"a collection cannot use it", func() Observation {
+			return Observation{Collection: true, ControlStatus: 400, AttackStatus: 200, ControlAllow: []int{400}}
+		}, FailVacuous},
+		{"the attack still leaks", func() Observation {
+			o := pass()
+			o.ControlStatus, o.ControlAllow = 400, []int{400}
+			o.AttackStatus, o.RandomStatus = 200, 200
+			return o
+		}, FailLeak},
+		{"the attack still answers differently from a random id", func() Observation {
+			o := pass()
+			o.ControlStatus, o.ControlAllow = 400, []int{400}
+			o.RandomStatus = 403
+			return o
+		}, FailOracle},
+		{"B's object still changed", func() Observation {
+			o := pass()
+			o.ControlStatus, o.ControlAllow = 400, []int{400}
+			o.AfterHash = "changed"
+			return o
+		}, FailMutation},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if f := Evaluate(c.obs()); !hasFailure(f, c.want) {
+				t.Fatalf("want %s, got %v", c.want, f)
+			}
+		})
+	}
+}
+
 // TestEvaluate_RequestsOwnIdsAreNotAnEcho: an error that repeats the id the
 // attacker supplied is not a leak.
 func TestEvaluate_RequestsOwnIdsAreNotAnEcho(t *testing.T) {

@@ -36,14 +36,46 @@ func TestCrossTenant_Seeds(t *testing.T) {
 	}
 }
 
-// TestCrossTenant runs every probe, one subtest per route, grouped by the first
-// path segment after /api/v1.
+// TestCrossTenant runs every probe that has no test of its own, one subtest per
+// route, grouped by the first path segment after /api/v1.
 func TestCrossTenant(t *testing.T) {
 	h := newHarness(t)
 	h.seedBoth(t)
+	h.runProbes(t, without(allProbes(), surfaceProbes))
+	// Guard silence (the boot log has no tenantguard line) is checked by
+	// scripts/ci/cross-tenant.sh, which owns the log.
+}
 
+// TestCrossTenant_Vulnerabilities_Cti_AttackSurface runs the vulnerability,
+// threat-intelligence, attack-surface, integration and vendor-link probes
+// (#1529), one subtest per route, on two tenants of their own.
+func TestCrossTenant_Vulnerabilities_Cti_AttackSurface(t *testing.T) {
+	h := newHarness(t)
+	h.seedBoth(t)
+	h.runProbes(t, surfaceProbes)
+}
+
+// without returns probes minus those in drop, by route.
+func without(probes, drop []Probe) []Probe {
+	skip := map[string]bool{}
+	for _, p := range drop {
+		skip[p.ID()] = true
+	}
+	var out []Probe
+	for _, p := range probes {
+		if !skip[p.ID()] {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// runProbes evaluates probes, one subtest per route, grouped by the first path
+// segment after /api/v1, in table order inside a group.
+func (h *harness) runProbes(t *testing.T, probes []Probe) {
+	t.Helper()
 	groups := map[string][]Probe{}
-	for _, p := range allProbes() {
+	for _, p := range probes {
 		g := Group(p.Path)
 		groups[g] = append(groups[g], p)
 	}
@@ -61,7 +93,7 @@ func TestCrossTenant(t *testing.T) {
 					if err != nil {
 						t.Fatalf("suite defect: %v", err)
 					}
-					o.Allow = p.Allow
+					o.Allow, o.ControlAllow = p.Allow, p.ControlAllow
 					// Ids A supplied in any probe so far are not a leak when a
 					// later read shows them: A named them itself, so reading
 					// them back is not B's data surfacing. Writes that named a
@@ -81,8 +113,6 @@ func TestCrossTenant(t *testing.T) {
 			}
 		})
 	}
-	// Guard silence (the boot log has no tenantguard line) is checked by
-	// scripts/ci/cross-tenant.sh, which owns the log.
 }
 
 // observe runs one probe and records what happened. The order matters: B's read
@@ -177,6 +207,11 @@ func (h *harness) render(p Probe, ids map[Kind]string, random bool) (string, str
 	val := func(k Kind) string {
 		if IsLiteral(k) {
 			return strings.TrimPrefix(string(k), "=")
+		}
+		if Kinds[k].Shared {
+			// A name every tenant addresses the same way: the twin repeats it,
+			// and it is not an id A supplied (see KindSpec.Shared).
+			return ids[k]
 		}
 		if random {
 			if Kinds[k].IntID {

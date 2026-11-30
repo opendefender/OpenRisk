@@ -7,6 +7,7 @@ package crosstenant
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 )
 
@@ -44,6 +45,12 @@ type Observation struct {
 	// Allow lists extra pass statuses for the attack, granted per probe with a
 	// reason and a register row.
 	Allow []int
+	// ControlAllow lists non-2xx statuses the control may answer, granted per
+	// probe with a reason and a register row, for a route that stops at an
+	// external system once it has found the owner's object. Such a control counts
+	// only when the attack answered a different status for the same id: the
+	// difference is the proof that the id resolved for B and not for A.
+	ControlAllow []int
 	// Foreign are B's ids and canaries; no A body may contain one.
 	Foreign []string
 	// Supplied are the ids the attacker put in the request itself. An error that
@@ -72,10 +79,20 @@ func Evaluate(o Observation) []string {
 	}
 
 	// 1. Control. No control, no coverage.
+	controlAllowed := false
+	for _, s := range o.ControlAllow {
+		if s == o.ControlStatus {
+			controlAllowed = true
+		}
+	}
 	switch {
 	case o.ControlStatus == 429 || o.AttackStatus == 429 || o.RandomStatus == 429:
 		fail(FailLimit, "a request was rate limited; the run is invalid")
 		return out
+	case controlAllowed && !o.Collection && o.ControlStatus != o.AttackStatus:
+		// pass: B got past the ownership check to a typed refusal A never reached.
+	case controlAllowed:
+		fail(FailVacuous, "control answered %d, the same as the attack: it does not show that B's id resolved for B", o.ControlStatus)
 	case o.ControlStatus < 200 || o.ControlStatus > 299:
 		fail(FailVacuous, "control (B's own token) answered %d, not 2xx", o.ControlStatus)
 	case o.Collection && !o.Aggregate && !o.ControlHasB:
@@ -135,10 +152,18 @@ func Evaluate(o Observation) []string {
 // echoes returns the foreign strings found in body once the request's own
 // values are removed.
 func echoes(body string, foreign, supplied []string) []string {
+	// Longest first, and never a short value: removing a sequential integer id
+	// ("8") from the body would cut it out of a longer id too, leaving a stub of
+	// B's canary that reads as an echo. Short values are not searched for either.
+	own := make([]string, 0, len(supplied))
 	for _, s := range supplied {
-		if s != "" {
-			body = strings.ReplaceAll(body, s, "")
+		if len(s) >= 8 {
+			own = append(own, s)
 		}
+	}
+	sort.SliceStable(own, func(i, j int) bool { return len(own[i]) > len(own[j]) })
+	for _, s := range own {
+		body = strings.ReplaceAll(body, s, "")
 	}
 	var hits []string
 	for _, f := range foreign {
