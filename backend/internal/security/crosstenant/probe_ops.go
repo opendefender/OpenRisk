@@ -88,23 +88,3 @@ var opsProbes = []Probe{
 	allow(put("/api/v1/onboarding/steps/:step", `{"answers":{"goal":"xt"}}`, "=goal", KindOnboarding),
 		"the step is a literal and the state is the caller's own (tenant and user from the session): there is no foreign id to name, so the answer is 200 and the other tenant's onboarding state is verified unchanged", "RR-23", 200),
 }
-
-// opsProbeSet is the IDs of opsProbes, for TestCrossTenant to skip them.
-func opsProbeSet() map[string]bool {
-	out := make(map[string]bool, len(opsProbes))
-	for _, p := range opsProbes {
-		out[p.ID()] = true
-	}
-	return out
-}
-
-// opsKindSet are the kinds that the ops test seeds on demand. seedBoth does not
-// create them for both tenants: they have side effects (runs, jobs, approvals)
-// that no aggregate probe needs.
-func opsKindSet() map[Kind]bool {
-	return map[Kind]bool{
-		KindDryRun: true, KindExecution: true, KindBulkOp: true, KindNotification: true,
-		KindEvidenceLink: true, KindControlLink: true, KindIncidentAction: true,
-		KindAcceptedRisk: true, KindOnboarding: true,
-	}
-}

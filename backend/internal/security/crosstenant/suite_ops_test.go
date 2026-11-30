@@ -128,3 +128,23 @@ func TestCrossTenant_Automation_Bulk_Notifications_Reports(t *testing.T) {
 		}
 	})
 }
+
+// opsProbeSet is the IDs of opsProbes, for TestCrossTenant to skip them.
+func opsProbeSet() map[string]bool {
+	out := make(map[string]bool, len(opsProbes))
+	for _, p := range opsProbes {
+		out[p.ID()] = true
+	}
+	return out
+}
+
+// opsKindSet are the kinds that the ops test seeds on demand. seedBoth does not
+// create them for both tenants: they have side effects (runs, jobs, approvals)
+// that no aggregate probe needs.
+func opsKindSet() map[Kind]bool {
+	return map[Kind]bool{
+		KindDryRun: true, KindExecution: true, KindBulkOp: true, KindNotification: true,
+		KindEvidenceLink: true, KindControlLink: true, KindIncidentAction: true,
+		KindAcceptedRisk: true, KindOnboarding: true,
+	}
+}
