@@ -49,18 +49,20 @@ this file.
 
 | Route class | Total | Probed live | of which allowed (row) | Exempt (row) | Exempt, nothing to name | Auto-exempt¹ |
 |---|---|---|---|---|---|---|
-| Parameterised | 236 | 153 | 11 | 68 | 1 | 14 |
+| Parameterised | 236 | 177 | 4 | 44 | 1 | 14 |
 | Collection GET | 152 | 113 | 0 | 5 | 0 | 34 |
-| Write without an id in the path | 115 | 21 | 10 | 19 | 66 | 9 |
-| **Total** | **503** | **287** | **21** | **92** | **67** | **57** |
+| Write without an id in the path | 115 | 23 | 8 | 17 | 66 | 9 |
+| **Total** | **503** | **313** | **12** | **66** | **67** | **57** |
 
 ¹ The isolation registry records the route as public by design, machine-authenticated
 or self-scoped.
 
-The suite probes every parameterised and collection route except the 92
+The suite probes every parameterised and collection route except the 66
 exemptions listed against a register row in
-`backend/internal/security/crosstenant/exemptions.go` and the four groups
-exempted as a whole (`ai`, `controls`, `control-exceptions`, `integrations`).
+`backend/internal/security/crosstenant/exemptions.go` and the two groups
+exempted as a whole (`ai`, `integrations`). The control chain (compliance
+sub-resources, `controls`, `control-exceptions` and a risk's control mappings,
+25 routes) runs as `TestCrossTenant_Compliance` since #1528.
 It does not prove "all routes".
 
 **What a collection probe proves.** Of the 113 collection probes, 28 are lists of
@@ -171,16 +173,16 @@ lands, or the stated reason. The owner signed this register on 2026-11-27 (D-130
 
 | Id | Risk | Severity | Owner | Decision |
 |---|---|---|---|---|
-| RR-01 | 64 routes and 4 groups have no seed or no successful control call yet (compliance sub-resources, vulnerabilities, notifications, automation runs, bulk operations, report jobs, control exceptions, integrations, scanner-adjacent kinds). Their isolation rests on the recorded decision in `isolation/registry.go`, not on a test | medium | #1521 | Accept until #1521 |
+| RR-01 | 38 routes and 1 group (`integrations`) have no seed or no successful control call yet (vulnerabilities, notifications, automation runs, bulk operations, report jobs, integrations, scanner-adjacent kinds). The compliance sub-resources, controls, control exceptions and risk control mappings left this row with #1528. Their isolation rests on the recorded decision in `isolation/registry.go`, not on a test | medium | #1521 | Accept until #1521 |
 | RR-02 | Closed. Seven routes used to answer 200 with an empty body, or touched nothing, for a foreign parent or user id instead of 404: five list routes, and `DELETE /rbac/users/:user_id` and `PATCH /rbac/users/:user_id/role` (added to this row by #1518). Each now answers 404, with one body for a foreign and an unknown id (proof below) | low | #1520 | Closed by #1520 |
 | RR-03 | Closed by #1518. 17 `/rbac` routes were unprobed because registration wrote no `tenants` row and no `user_tenants` row, so a new root got 403 there. Registration now writes both in its transaction (the root as Admin, no restart). Of the 17: 15 are live probes (4 of them allowed, under RR-15; the 2 that were allowed under RR-02 now answer 404, #1520; `POST /rbac/users` is a plain probe: it now answers 404 for a user outside the caller's organisation), `POST /rbac/roles` is exempt as having no id to name, and `DELETE /rbac/tenants/:tenant_id` is exempt under RR-15 | medium | #1518 | Closed |
 | RR-04 | 3 routes fail for every caller on Postgres, so no control exists (`/audit-logs`, `/rbac/users/stats`). The two dashboard routes it also listed, `GET /dashboard/complete` and `GET /dashboard/top-risks`, were removed by #1169 | medium | #1519 | Accept until fixed |
-| RR-05 | 17 routes and the `ai` group need an artefact the harness does not create (uploaded file, rendered document, second approver, AI provider) | low | #1521 | Accept |
+| RR-05 | 18 routes and the `ai` group need an artefact the harness does not create (uploaded file, rendered document, second approver, AI provider). `POST /compliance/controls/:controlId/evidences` moved here from RR-01 with #1528: it is a multipart upload | low | #1521 | Accept |
 | RR-06 | 2 server-sent-event streams are not probed | low | #1521 | Accept |
 | RR-08 | 1 route's own throttle makes repeated control runs answer 429 | low | #1521 | Accept |
 | RR-09 | 2 dead incident-risk routes parse a UUID as an integer and answer 400 to everyone | low | #1519 | Accept until #1519 |
 | RR-10 | 2 bulk preview routes answer 200 with "missing" for a foreign id. The body is the same as for a random id, and nothing is read or written | low | #1520 | Accept |
-| RR-11 | 2 routes refuse foreign body ids with 400 rather than 404. The answer is the same for a random id, and nothing is written | low | #1520 | Accept |
+| RR-11 | 3 routes refuse foreign body ids with 400 rather than 404 (`POST /compliance/control-mappings` added by #1528: "source control not found"). The answer is the same for a random id, and nothing is written | low | #1520 | Accept |
 | RR-12 | Closed. Four writes (six with `PUT /governance/workflows/:id` and `PATCH /compliance/audits/:id`) used to store a foreign body-addressed reference as is (201). Each now answers 404 for a foreign or unknown id and stores nothing (proof below) | medium | #1520 | Closed by #1520 |
 | RR-13 | Scoring config ids are chosen by the caller. A write, compute or classify naming another tenant's id acts on the caller's own copy or on the default. B's config was verified unchanged; the unit tests pin the rest | low | devsecops (GHSA-m6gp-q4m7-27c6) | Accept: by design after F6. Revisit if configs move to the database |
 | RR-14 | Telemetry consent is one row for the whole deployment, and any tenant's admin can change it | medium | #1522 | Accept until #1522 |

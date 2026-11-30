@@ -369,10 +369,110 @@ func seederTable() map[Kind]seeder {
 			i[KindIncidentPM] = i[KindIncident]
 			return i
 		},
+		KindImplementation: func(h *harness, p *principal) map[Kind]string {
+			ic, a := h.seedFresh(p, KindInternalControl), h.seedShared(p, KindAsset)
+			if ic == nil || a == nil {
+				return nil
+			}
+			c := h.canary(p, KindImplementation)
+			id := h.create(p, "/api/v1/compliance/internal-controls/"+ic[KindInternalControl]+"/implementations", jb(map[string]any{
+				"description": c, "status": "in_place", "in_place_since": "2026-09-30",
+				"applies_to": []map[string]any{{"type": "Asset", "id": a[KindAsset]}},
+			}))
+			return with(one(KindImplementation, id), KindInternalControl, ic[KindInternalControl])
+		},
+		KindControlTest: func(h *harness, p *principal) map[Kind]string {
+			im := h.seedFresh(p, KindImplementation)
+			if im == nil {
+				return nil
+			}
+			c := h.canary(p, KindControlTest)
+			id := h.create(p, "/api/v1/compliance/implementations/"+im[KindImplementation]+"/tests", jb(map[string]any{
+				"name": c, "checks": c, "method": "manual", "procedure": c, "cadence": "P3M", "pass_criteria": c,
+			}))
+			return with(with(one(KindControlTest, id), KindImplementation, im[KindImplementation]), KindInternalControl, im[KindInternalControl])
+		},
+		KindTestResult: func(h *harness, p *principal) map[Kind]string {
+			ct := h.seedFresh(p, KindControlTest)
+			if ct == nil {
+				return nil
+			}
+			id := h.create(p, "/api/v1/compliance/tests/"+ct[KindControlTest]+"/results", jb(map[string]any{
+				"outcome": "pass", "observed_at": time.Now().UTC().Add(-time.Hour).Format(time.RFC3339), "note": h.canary(p, KindTestResult),
+			}))
+			return with(one(KindTestResult, id), KindControlTest, ct[KindControlTest])
+		},
+		KindReqLink: func(h *harness, p *principal) map[Kind]string {
+			// The requirement is a framework control (the legacy id), linked to a
+			// fresh internal control; the link itself has no id of its own.
+			ic, ctl := h.seedFresh(p, KindInternalControl), h.seedFresh(p, KindControl)
+			if ic == nil || ctl == nil {
+				return nil
+			}
+			path := "/api/v1/compliance/internal-controls/" + ic[KindInternalControl] + "/requirements/" + ctl[KindControl]
+			if status, resp := h.do(p, "POST", path, `{}`); status != 201 {
+				h.t.Logf("seed: POST requirement link as %s answered %d %.200s", p.name, status, resp)
+				return nil
+			}
+			return map[Kind]string{
+				KindReqLink: ctl[KindControl], KindControl: ctl[KindControl], KindFramework: ctl[KindFramework],
+				KindInternalControl: ic[KindInternalControl],
+			}
+		},
+		KindControlException: func(h *harness, p *principal) map[Kind]string { return h.seedException(p) },
+		KindExcControl:       func(h *harness, p *principal) map[Kind]string { return h.seedException(p) },
+		KindControlPeer: func(h *harness, p *principal) map[Kind]string {
+			ctl := h.seedFresh(p, KindControl)
+			if ctl == nil {
+				return nil
+			}
+			return map[Kind]string{KindControlPeer: ctl[KindControl]}
+		},
+		KindCrosswalk: func(h *harness, p *principal) map[Kind]string {
+			src, tgt := h.seedFresh(p, KindControl), h.seedFresh(p, KindControlPeer)
+			if src == nil || tgt == nil {
+				return nil
+			}
+			id := h.create(p, "/api/v1/compliance/control-mappings", jb(map[string]any{
+				"source_control_id": src[KindControl], "target_control_id": tgt[KindControlPeer],
+				"coverage": "full", "rationale": h.canary(p, KindCrosswalk),
+			}))
+			return with(with(one(KindCrosswalk, id), KindControl, src[KindControl]), KindControlPeer, tgt[KindControlPeer])
+		},
+		KindRiskMapping: func(h *harness, p *principal) map[Kind]string {
+			r, ctl := h.seedFresh(p, KindRisk), h.seedFresh(p, KindControl)
+			if r == nil || ctl == nil {
+				return nil
+			}
+			id := h.create(p, "/api/v1/risks/"+r[KindRisk]+"/control-mappings", jb(map[string]any{
+				"framework_id": ctl[KindFramework], "control_id": ctl[KindControl], "note": h.canary(p, KindRiskMapping),
+			}))
+			return with(one(KindRiskMapping, id), KindRisk, r[KindRisk])
+		},
 		KindRemediation: func(h *harness, p *principal) map[Kind]string {
 			c := h.canary(p, KindRemediation)
 			return one(KindRemediation, h.create(p, "/api/v1/compliance/remediations", jb(map[string]any{"title": c, "description": c})))
 		},
+	}
+}
+
+// seedException records one exception on a fresh internal control, owned by the
+// tenant's root user. It yields the control under both KindExcControl and
+// KindInternalControl, so the exception list is the read for either kind.
+func (h *harness) seedException(p *principal) map[Kind]string {
+	ic := h.seedFresh(p, KindInternalControl)
+	if ic == nil {
+		return nil
+	}
+	id := h.create(p, "/api/v1/controls/"+ic[KindInternalControl]+"/exceptions", jb(map[string]any{
+		"owner_id": p.userID, "reason": h.canary(p, KindControlException),
+		"expires_at": time.Now().UTC().AddDate(0, 0, 30).Format(time.RFC3339),
+	}))
+	if id == "" {
+		return nil
+	}
+	return map[Kind]string{
+		KindControlException: id, KindExcControl: ic[KindInternalControl], KindInternalControl: ic[KindInternalControl],
 	}
 }
 
