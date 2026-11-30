@@ -195,9 +195,9 @@ func TestUpsertIntegration_PullOutcomePersisted_Success(t *testing.T) {
 	}
 }
 
-// A tenant without a connector re-saving nothing finds nothing: the lookup is
-// tenant-filtered, so another tenant's row is never the one updated.
-func TestUpsertIntegration_OtherTenantRow_NotFound(t *testing.T) {
+// The lookup that scopes every re-save is tenant-filtered: another tenant's
+// connector is not found, so it is never the row an upsert updates.
+func TestGetIntegration_OtherTenant_NotFound(t *testing.T) {
 	for _, e := range vulnIntegEngines {
 		t.Run(e.name, func(t *testing.T) {
 			db := e.open(t)
@@ -245,7 +245,7 @@ func TestUpsertTicketing_ResaveFiltersByTenant_Success(t *testing.T) {
 	}
 }
 
-func TestUpsertTicketing_OtherTenant_NotFound(t *testing.T) {
+func TestGetTicketing_OtherTenant_NotFound(t *testing.T) {
 	for _, e := range vulnIntegEngines {
 		t.Run(e.name, func(t *testing.T) {
 			db := e.open(t)
