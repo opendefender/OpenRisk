@@ -14,7 +14,8 @@ package crosstenant
 // result yields its test, a requirement link its internal control), so both ids
 // name one chain of B's and the attack cannot fail on a mismatched pair.
 var complianceProbes = []Probe{
-	post("/api/v1/compliance/frameworks/:frameworkId/import-catalog", `{"catalog_key":"cis-v8"}`, KindFramework),
+	readAt(post("/api/v1/compliance/frameworks/:frameworkId/import-catalog", `{"catalog_key":"cis-v8"}`, KindFramework),
+		"/api/v1/compliance/frameworks/{framework}/controls"),
 
 	allow(readAt(post("/api/v1/compliance/control-mappings", `{"source_control_id":"{{control}}","target_control_id":"{{controlpeer}}","coverage":"full","rationale":"attacker"}`, KindControl, KindControlPeer),
 		"/api/v1/compliance/control-mappings?control_id={control}"),
