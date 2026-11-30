@@ -59,7 +59,10 @@ func (r *GormVulnIntegrationRepository) UpsertIntegration(ctx context.Context, i
 		in.LastPullError = existing.LastPullError
 		in.LastPullCount = existing.LastPullCount
 	}
-	return r.db.WithContext(ctx).Model(&existing).Select("*").
+	// The tenant filter is on the write itself, not only on the lookup above
+	// (#1561): the tenant guard refuses an update keyed by primary key alone.
+	return r.db.WithContext(ctx).Model(&existing).
+		Where("tenant_id = ?", in.TenantID).Select("*").
 		Omit("id", "created_at", "deleted_at").Updates(in).Error
 }
 
@@ -159,7 +162,9 @@ func (r *GormVulnIntegrationRepository) UpsertTicketing(ctx context.Context, in 
 	}
 	in.ID = existing.ID
 	in.CreatedAt = existing.CreatedAt
-	return r.db.WithContext(ctx).Model(&existing).Select("*").
+	// Tenant filter on the write, as in UpsertIntegration (#1561).
+	return r.db.WithContext(ctx).Model(&existing).
+		Where("tenant_id = ?", in.TenantID).Select("*").
 		Omit("id", "created_at", "deleted_at").Updates(in).Error
 }
 
