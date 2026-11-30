@@ -185,6 +185,11 @@ type Probe struct {
 	Collection bool
 	// Aggregate marks a collection whose body is numbers or settings.
 	Aggregate bool
+	// ReadPath, when set, replaces the last kind's read for the unchanged-body
+	// check: a write that adds a child (a link, a mapping, a test) shows in the
+	// parent's list, not in the read of the kinds it names. {kind} placeholders
+	// are filled with B's ids.
+	ReadPath string
 	// Allow are extra pass statuses for the attack (for example 422); each needs
 	// a Reason and a RegisterID.
 	Allow      []int
@@ -268,6 +273,9 @@ func agg(path string) Probe {
 }
 
 func q(p Probe, query string) Probe { p.Query = query; return p }
+
+// readAt sets the probe's own read for the unchanged-body check.
+func readAt(p Probe, path string) Probe { p.ReadPath = path; return p }
 
 func allow(p Probe, reason, rr string, statuses ...int) Probe {
 	p.Allow, p.Reason, p.RegisterID = statuses, reason, rr

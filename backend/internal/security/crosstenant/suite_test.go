@@ -246,6 +246,16 @@ func (h *harness) render(p Probe, ids map[Kind]string, random bool) (string, str
 
 // readPath is B's own read of the probe's target, from the last seeded kind.
 func (h *harness) readPath(p Probe, ids map[Kind]string) string {
+	if p.ReadPath != "" {
+		rp := p.ReadPath
+		for ik, id := range ids {
+			rp = strings.ReplaceAll(rp, "{"+string(ik)+"}", id)
+		}
+		if strings.Contains(rp, "{") {
+			return ""
+		}
+		return rp
+	}
 	for i := len(p.Kinds) - 1; i >= 0; i-- {
 		k := p.Kinds[i]
 		if IsLiteral(k) || k == KindUser {
