@@ -96,6 +96,31 @@ left it.
 
 ## Resolved
 
+### D-132 — No stub AI provider for the cross-tenant suite (#1531) · decided 2026-11-30
+**Decided (agent, 2026-11-30)** — #1531, closes RR-05, RR-06 and RR-08 of the D-130 register.
+
+**Question** — #1531 asked for a test-only stub AI provider, refused in production
+(acceptance criterion 4, `TestStubAIProvider_RefusedInProduction`), because the
+exemptions said the AI routes' control "needs a configured AI provider".
+
+**Options** — (a) add a stub provider behind a non-production knob and the test that
+refuses it in production; (b) add nothing: probe the AI routes through the provider
+the server already runs.
+
+**Choice** — (b). Run live on 2026-11-30, the five `/ai` routes answer 200 for the
+owner with no key set: `ai.NewAssistant` falls back to the deterministic
+`TemplateAssistant` (`backend/pkg/ai/assistant_factory.go`), which is the production
+behaviour without `ANTHROPIC_API_KEY`. The exemption reason was wrong, not the
+harness. A stub would be new code that can leak into a build (the risk the issue
+itself names) to solve a problem that does not exist, so criterion 4 has nothing
+to guard and is not implemented.
+
+**Also decided** — `PUT` and `DELETE /organization/logo`, `POST /ai/assistant/query`
+and `POST /ai/emerging-risks` take no id in path or body and act on the session's
+tenant, like `PUT /users/me/avatar`; they are exempt as having nothing to name rather
+than probed. The assistant query is still asked for B's canary in
+`TestCrossTenant_Artefacts`. `GET /organization/logo` is probed as a list.
+
 ### D-131 — Ownership of body-addressed references and parent-addressed reads (#1520) · decided 2026-11-27
 **Decided (agent, 2026-11-27)** — #1520, closes RR-02 and RR-12 of the D-130 register.
 

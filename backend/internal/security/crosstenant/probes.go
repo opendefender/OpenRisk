@@ -93,6 +93,23 @@ const (
 	KindMitigationInReview Kind = "mitigationreview" // status REVIEW, for validate
 	KindSubActionDone      Kind = "subactiondone"    // completed, for revert
 	KindIncidentPM         Kind = "incidentpm"       // has a post-mortem, for publish
+
+	// Artefacts (#1531): objects that exist only once a file, a rendered
+	// document or a second principal does. KindEvidenceFile is an evidence
+	// uploaded as a file on a framework control; KindAvatar is the root user's
+	// id once an avatar is uploaded; KindLogo is the tenant once its logo is;
+	// KindReportDoc a report whose document finished rendering; KindReportJob a
+	// compliance report job that succeeded; KindApprovalPeer an approval
+	// requested by a second user, so the root user may decide or defer it; and
+	// KindInvitationAged an invitation whose resend cooldown has run out by the
+	// time the control runs (see harness.notBefore).
+	KindEvidenceFile   Kind = "evidencefile"
+	KindAvatar         Kind = "avatar"
+	KindLogo           Kind = "logo"
+	KindReportDoc      Kind = "reportdoc"
+	KindReportJob      Kind = "reportjob"
+	KindApprovalPeer   Kind = "approvalpeer"
+	KindInvitationAged Kind = "invitationaged"
 )
 
 // KindSpec describes how the harness reads a seeded kind back.
@@ -162,6 +179,14 @@ var Kinds = map[Kind]KindSpec{
 	KindMitigationInReview: {ReadPath: "/api/v1/mitigations/{mitigationreview}"},
 	KindSubActionDone:      {ReadPath: "/api/v1/mitigations/{mitigation}"},
 	KindIncidentPM:         {ReadPath: "/api/v1/incidents/{incidentpm}", IntID: true},
+
+	KindEvidenceFile:   {ReadPath: "/api/v1/evidence/{evidencefile}"},
+	KindAvatar:         {ReadPath: "/api/v1/users/{avatar}/avatar"},
+	KindLogo:           {},
+	KindReportDoc:      {ReadPath: "/api/v1/reports/{reportdoc}"},
+	KindReportJob:      {ReadPath: "/api/v1/reports/jobs/{reportjob}"},
+	KindApprovalPeer:   {ReadPath: "/api/v1/governance/approvals/{approvalpeer}"},
+	KindInvitationAged: {},
 }
 
 // SQLSeeds names every kind seeded by direct SQL rather than through the API,
@@ -190,11 +215,27 @@ type Probe struct {
 	// parent's list, not in the read of the kinds it names. {kind} placeholders
 	// are filled with B's ids.
 	ReadPath string
+	// Upload, when set, sends the request as multipart/form-data: the file
+	// under Upload.Field plus every top-level string of Body as a form value.
+	Upload *Upload
+	// Shared uses the memoised seed for a write too, instead of a fresh victim:
+	// for a kind that must age before its control can succeed (a throttle
+	// window), so it is seeded once, early.
+	Shared bool
+	// Stream marks a server-sent-event route. It is not read to completion; the
+	// SSE suite (TestCrossTenant_SSE_Bounded) reads it for a bounded time.
+	Stream bool
 	// Allow are extra pass statuses for the attack (for example 422); each needs
 	// a Reason and a RegisterID.
 	Allow      []int
 	Reason     string
 	RegisterID string
+}
+
+// Upload is the file part of a multipart probe.
+type Upload struct {
+	Field, Filename string
+	Content         []byte
 }
 
 // ID is the probe name used in failure messages and in isolation evidence.
@@ -293,5 +334,7 @@ func allProbes() []Probe {
 	out = append(out, bodyProbes...)
 	out = append(out, rbacProbes...)
 	out = append(out, complianceProbes...)
+	out = append(out, artefactProbes...)
+	out = append(out, streamProbes...)
 	return out
 }

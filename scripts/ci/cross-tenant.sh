@@ -56,7 +56,9 @@ export BUILD_SCHEMA_WORKDIR="$WORK"
 STATUS=0
 (
   cd "$ROOT/backend"
+  # The SSE suite publishes one event of tenant B on the server's Redis (#1531).
   OPENRISK_BASE_URL="http://localhost:${PORT}" \
+  OPENRISK_REDIS_URL="${REDIS_URL:-redis://${REDIS_HOST:-localhost}:${REDIS_PORT:-6379}}" \
     go test -tags crosstenant ./internal/security/crosstenant/ -run 'TestCrossTenant' -count=1 -v
 ) || STATUS=$?
 
