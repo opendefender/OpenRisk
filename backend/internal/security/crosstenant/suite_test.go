@@ -36,14 +36,39 @@ func TestCrossTenant_Seeds(t *testing.T) {
 	}
 }
 
-// TestCrossTenant runs every probe, one subtest per route, grouped by the first
-// path segment after /api/v1.
+// TestCrossTenant runs every probe outside the control chain, one subtest per
+// route, grouped by the first path segment after /api/v1.
 func TestCrossTenant(t *testing.T) {
+	own := map[string]bool{}
+	for _, p := range complianceProbes {
+		own[p.ID()] = true
+	}
+	var probes []Probe
+	for _, p := range allProbes() {
+		if !own[p.ID()] {
+			probes = append(probes, p)
+		}
+	}
 	h := newHarness(t)
 	h.seedBoth(t)
+	h.runProbes(t, probes)
+}
 
+// TestCrossTenant_Compliance runs the control-chain probes (#1528): compliance
+// sub-resources, controls, control exceptions and a risk's control mappings, one
+// subtest per route, on a harness of its own.
+func TestCrossTenant_Compliance(t *testing.T) {
+	h := newHarness(t)
+	h.seedBoth(t)
+	h.runProbes(t, complianceProbes)
+}
+
+// runProbes evaluates each probe as a subtest, grouped by the first path segment
+// after /api/v1.
+func (h *harness) runProbes(t *testing.T, probes []Probe) {
+	t.Helper()
 	groups := map[string][]Probe{}
-	for _, p := range allProbes() {
+	for _, p := range probes {
 		g := Group(p.Path)
 		groups[g] = append(groups[g], p)
 	}
