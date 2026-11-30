@@ -49,15 +49,34 @@ this file.
 
 | Route class | Total | Probed live | of which allowed (row) | Exempt (row) | Exempt, nothing to name | Auto-exempt¹ |
 |---|---|---|---|---|---|---|
-| Parameterised | 236 | 177 | 4 | 44 | 1 | 14 |
+| Parameterised | 236 | 186 | 7 | 35 | 1 | 14 |
 | Collection GET | 152 | 113 | 0 | 5 | 0 | 34 |
-| Write without an id in the path | 115 | 23 | 8 | 17 | 66 | 9 |
-| **Total** | **503** | **313** | **12** | **66** | **67** | **57** |
+| Write without an id in the path | 115 | 28 | 10 | 12 | 66 | 9 |
+| **Total** | **503** | **327** | **17** | **52** | **67** | **57** |
 
 ¹ The isolation registry records the route as public by design, machine-authenticated
 or self-scoped.
 
-The suite probes every parameterised and collection route except the 66
+These counts are recomputed with the ratchet's own classifier (`needsCoverage`,
+`IsParameterised`) from `probes.go` and `exemptions.go`. Check: 327 + 52 + 67 + 57 =
+503, and 186 + 35 + 1 + 14 = 236, 113 + 5 + 0 + 34 = 152, 28 + 12 + 66 + 9 = 115.
+The 52 exemptions by row: RR-01 23, RR-05 18, RR-04 3, RR-06 2, RR-09 2, RR-08 1,
+RR-14 1, RR-15 1, RR-24 1. The 17 allowances by row: RR-15 4, RR-13 3, RR-11 3,
+RR-10 2, RR-20 2, RR-21 1, RR-22 1, RR-23 1.
+
+**Operations probes (#1530).** Automation runs, bulk operations, notifications,
+reports, evidence links, incident actions, risk acceptance and onboarding are in
+`probe_ops.go`, seeded through the API by `seed_ops_test.go` (no SQL seed) and run
+by `TestCrossTenant_Automation_Bulk_Notifications_Reports`
+(`suite_ops_test.go`), one subtest per route. `TestCrossTenant` skips these rows
+so each route runs once. Besides the shared rules, that test requires A's report
+job for B's framework to be `failed`, and checks that a bulk-operation job over
+the whole register of A, and a `/risks/bulk` list holding A's risk and B's risk,
+leave B's risks (and, for the list, A's own risk) unchanged. 14 routes moved from
+RR-01 to probed (5 of them with an allowance, RR-20 to RR-23); `POST
+/automation/dry-runs/:id/cancel` stays exempt under RR-24.
+
+The suite probes every parameterised and collection route except the 52
 exemptions listed against a register row in
 `backend/internal/security/crosstenant/exemptions.go` and the two groups
 exempted as a whole (`ai`, `integrations`). The control chain (compliance
@@ -173,7 +192,7 @@ lands, or the stated reason. The owner signed this register on 2026-11-27 (D-130
 
 | Id | Risk | Severity | Owner | Decision |
 |---|---|---|---|---|
-| RR-01 | 38 routes and 1 group (`integrations`) have no seed or no successful control call yet (vulnerabilities, notifications, automation runs, bulk operations, report jobs, integrations, scanner-adjacent kinds). The compliance sub-resources, controls, control exceptions and risk control mappings left this row with #1528. Their isolation rests on the recorded decision in `isolation/registry.go`, not on a test | medium | #1521 | Accept until #1521 |
+| RR-01 | 23 routes and 1 group (`integrations`) have no seed or no successful control call yet (vulnerabilities, CTI dismissals, attack-surface schemas, vendor links, integrations, scanner-adjacent kinds). The compliance sub-resources, controls, control exceptions and risk control mappings left this row with #1528. Their isolation rests on the recorded decision in `isolation/registry.go`, not on a test | medium | #1521 | Accept until #1521 |
 | RR-02 | Closed. Seven routes used to answer 200 with an empty body, or touched nothing, for a foreign parent or user id instead of 404: five list routes, and `DELETE /rbac/users/:user_id` and `PATCH /rbac/users/:user_id/role` (added to this row by #1518). Each now answers 404, with one body for a foreign and an unknown id (proof below) | low | #1520 | Closed by #1520 |
 | RR-03 | Closed by #1518. 17 `/rbac` routes were unprobed because registration wrote no `tenants` row and no `user_tenants` row, so a new root got 403 there. Registration now writes both in its transaction (the root as Admin, no restart). Of the 17: 15 are live probes (4 of them allowed, under RR-15; the 2 that were allowed under RR-02 now answer 404, #1520; `POST /rbac/users` is a plain probe: it now answers 404 for a user outside the caller's organisation), `POST /rbac/roles` is exempt as having no id to name, and `DELETE /rbac/tenants/:tenant_id` is exempt under RR-15 | medium | #1518 | Closed |
 | RR-04 | 3 routes fail for every caller on Postgres, so no control exists (`/audit-logs`, `/rbac/users/stats`). The two dashboard routes it also listed, `GET /dashboard/complete` and `GET /dashboard/top-risks`, were removed by #1169 | medium | #1519 | Accept until fixed |
@@ -187,6 +206,11 @@ lands, or the stated reason. The owner signed this register on 2026-11-27 (D-130
 | RR-13 | Scoring config ids are chosen by the caller. A write, compute or classify naming another tenant's id acts on the caller's own copy or on the default. B's config was verified unchanged; the unit tests pin the rest | low | devsecops (GHSA-m6gp-q4m7-27c6) | Accept: by design after F6. Revisit if configs move to the database |
 | RR-14 | Telemetry consent is one row for the whole deployment, and any tenant's admin can change it | medium | #1522 | Accept until #1522 |
 | RR-15 | `/rbac/tenants/:tenant_id` routes ignore the path id and act on the caller's own tenant: 4 probed routes answer 200 for a foreign id exactly as for a random one, and `DELETE` would delete the caller's own tenant, so it is exempt. Nothing of another tenant is read or changed. The path parameter is decorative | low | #1526 | Accept until fixed |
+| RR-20 | 2 notification writes (`PATCH /notifications/:notificationId/read`, `DELETE /notifications/:notificationId`) answer 200 for any id, foreign or random, instead of 404, because the row count is not checked. A correctness defect, not an isolation one: the statement is keyed by id, user and tenant and nothing is changed (B's inbox verified unchanged) | low | | Fix (correctness) |
+| RR-21 | Saving an automation rule is inert: `POST /automation/rules` answers 201 for a foreign and a random action target, and nothing of the other tenant is read or written by the save. The run-time resolution of action targets is a known defect, tracked privately | high | | Fix |
+| RR-22 | `POST /reports/jobs` answers 201 with a `failed` job ("framework not found") for a foreign framework id, as for a random one. The test requires the job to be failed with no file, and B's framework to be unchanged | low | #1521 | Accept |
+| RR-23 | `PUT /onboarding/steps/:step` takes a literal step and writes the caller's own onboarding state: no foreign id exists. A answers 200, and B's onboarding state reads the same before and after | low | #1521 | Accept |
+| RR-24 | `POST /automation/dry-runs/:id/cancel` cannot answer 2xx for its owner: the id is minted inside the dry-run request and returned only with the finished trace, when cancel answers 409. The registry is keyed by tenant and id (code read, not probed) | low | #1521 | Accept |
 | RR-SCA-1 | GO-2026-6859 and GO-2026-6809, reachable, in the Go standard library | high | #1207 (widened to both on 2026-11-26) | Fix: bump to go1.26.11 |
 | RR-SCA-2 | 5 frontend development-only advisories (`nanoid`, vitest) | low | Dependabot | Accept: not shipped |
 | RR-SAST-1 | Uploaded files are written 0640 and the CTI data directory 0755. Group and other read access on a shared host | low | #1521 | Accept: the image runs as one non-root user, `openrisk` (`Dockerfile:51`) |

@@ -293,5 +293,6 @@ func allProbes() []Probe {
 	out = append(out, bodyProbes...)
 	out = append(out, rbacProbes...)
 	out = append(out, complianceProbes...)
+	out = append(out, opsProbes...)
 	return out
 }
