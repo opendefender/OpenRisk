@@ -36,24 +36,44 @@ func TestCrossTenant_Seeds(t *testing.T) {
 	}
 }
 
-// TestCrossTenant runs every probe, one subtest per route, grouped by the first
-// path segment after /api/v1.
+// TestCrossTenant runs every probe outside the control chain, one subtest per
+// route, grouped by the first path segment after /api/v1.
 func TestCrossTenant(t *testing.T) {
+	own := map[string]bool{}
+	for _, p := range complianceProbes {
+		own[p.ID()] = true
+	}
+	var probes []Probe
+	for _, p := range allProbes() {
+		if !own[p.ID()] {
+			probes = append(probes, p)
+		}
+	}
 	h := newHarness(t)
 	h.seedBoth(t)
-	h.runProbes(t, nil)
+	h.runProbes(t, probes, nil)
+}
+
+// TestCrossTenant_Compliance runs the control-chain probes (#1528): compliance
+// sub-resources, controls, control exceptions and a risk's control mappings, one
+// subtest per route, on a harness of its own.
+func TestCrossTenant_Compliance(t *testing.T) {
+	h := newHarness(t)
+	h.seedBoth(t)
+	h.runProbes(t, complianceProbes, nil)
 }
 
 // answers is what one probe observed, kept to compare two runs of the suite.
 type answers struct{ attack, random, control int }
 
-// runProbes runs every probe as A against B and returns the statuses seen, by
-// probe id. skip names probes left out, with the reason a test states itself.
-func (h *harness) runProbes(t *testing.T, skip map[string]string) map[string]answers {
+// runProbes runs probes as A against B, one subtest per route grouped by the
+// first path segment after /api/v1, and returns the statuses seen, by probe id.
+// skip names probes left out, with the reason a test states itself.
+func (h *harness) runProbes(t *testing.T, probes []Probe, skip map[string]string) map[string]answers {
 	t.Helper()
 	seen := map[string]answers{}
 	groups := map[string][]Probe{}
-	for _, p := range allProbes() {
+	for _, p := range probes {
 		g := Group(p.Path)
 		groups[g] = append(groups[g], p)
 	}
@@ -80,9 +100,10 @@ func (h *harness) runProbes(t *testing.T, skip map[string]string) map[string]ans
 					seen[p.ID()] = answers{o.AttackStatus, o.RandomStatus, o.ControlStatus}
 					o.Allow = p.Allow
 					// Ids A supplied in any probe so far are not a leak when a
-					// later read shows them: that is the dangling reference
-					// RR-12 records, and it would otherwise fail every later
-					// export or timeline for the same, already-listed reason.
+					// later read shows them: A named them itself, so reading
+					// them back is not B's data surfacing. Writes that named a
+					// foreign id are refused with 404 since #1520, so this only
+					// covers ids a probe was allowed to echo.
 					h.supplied = append(h.supplied, supplied...)
 					o.Supplied = append([]string(nil), h.supplied...)
 					o.Foreign = h.B.foreign(h.run)
@@ -241,6 +262,16 @@ func (h *harness) render(p Probe, ids map[Kind]string, random bool) (string, str
 
 // readPath is B's own read of the probe's target, from the last seeded kind.
 func (h *harness) readPath(p Probe, ids map[Kind]string) string {
+	if p.ReadPath != "" {
+		rp := p.ReadPath
+		for ik, id := range ids {
+			rp = strings.ReplaceAll(rp, "{"+string(ik)+"}", id)
+		}
+		if strings.Contains(rp, "{") {
+			return ""
+		}
+		return rp
+	}
 	for i := len(p.Kinds) - 1; i >= 0; i-- {
 		k := p.Kinds[i]
 		if IsLiteral(k) || k == KindUser {

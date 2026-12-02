@@ -37,12 +37,12 @@ func TestCrossTenant_CookieSession(t *testing.T) {
 	t.Run("bearer", func(t *testing.T) {
 		hb := newHarness(t)
 		hb.seedBoth(t)
-		bearer = hb.runProbes(t, nil)
+		bearer = hb.runProbes(t, allProbes(), nil)
 	})
 	h := newHarness(t)
 	h.cookie = true
 	h.seedBoth(t)
-	t.Run("cookie", func(t *testing.T) { cookie = h.runProbes(t, nil) })
+	t.Run("cookie", func(t *testing.T) { cookie = h.runProbes(t, allProbes(), nil) })
 	h.cookie = false
 
 	if len(bearer) == 0 || len(cookie) != len(bearer) {
@@ -164,7 +164,7 @@ func TestCrossTenant_TwoTenantPrincipal(t *testing.T) {
 	// answers 200 for a member and 403 for anyone else), so this one probe cannot
 	// answer as for a random id here. It is probed in the single-membership runs.
 	skip := map[string]string{"POST /api/v1/auth/switch-org": "a member of B may switch into B"}
-	h.runProbes(t, skip)
+	h.runProbes(t, allProbes(), skip)
 
 	// The session must still be A's after the whole run.
 	h.A.mu.Lock()
@@ -344,7 +344,7 @@ func TestCrossTenant_MFABranches(t *testing.T) {
 			t.Fatalf("a fresh root must hold a session at once inside the grace period: token=%v mfa_token=%v", tok, mfa)
 		}
 		h.seedBoth(t)
-		h.runProbes(t, nil)
+		h.runProbes(t, allProbes(), nil)
 	})
 	t.Run("enrolled", func(t *testing.T) {
 		h := newHarness(t)
@@ -356,6 +356,6 @@ func TestCrossTenant_MFABranches(t *testing.T) {
 		h.login(h.A)
 		h.login(h.B)
 		h.seedBoth(t)
-		h.runProbes(t, nil)
+		h.runProbes(t, allProbes(), nil)
 	})
 }

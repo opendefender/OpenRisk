@@ -371,14 +371,14 @@ func TestRatchet_OwnBodyProbesAreWellFormed(t *testing.T) {
 var closingRRs = []string{"RR-01", "RR-03", "RR-04", "RR-05", "RR-06", "RR-08", "RR-09"}
 
 // openRRRemaining is what is still exempt under a closing row, routes and
-// groups together, as of origin/develop 75128506 (2026-11-27). It may only
+// groups together, as of origin/develop 45a00c55 (2026-12-02). It may only
 // shrink: each child issue lowers its row in the same PR that adds the probes,
 // and deletes the row when it reaches zero. AC5 of #1521 is met when this map
 // is empty, and then TestRatchet_NoOpenRRRows asserts zero for every row.
 var openRRRemaining = map[string]int{
-	"RR-01": 67, // #1528, #1529, #1530: 64 routes + 3 groups
-	"RR-04": 5,  // #1532
-	"RR-05": 18, // #1531: 17 routes + the ai group
+	"RR-01": 39, // #1529, #1530: 38 routes + the integrations group (#1528 merged)
+	"RR-04": 3,  // #1519 (the 2 dashboard routes were removed by #1169)
+	"RR-05": 19, // #1531: 18 routes + the ai group (#1528 moved the evidences upload here from RR-01)
 	"RR-06": 2,  // #1531
 	"RR-08": 1,  // #1531
 	"RR-09": 2,  // #1532

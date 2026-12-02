@@ -48,25 +48,27 @@ exemptions still carried by RR-01, RR-03, RR-04, RR-05, RR-06, RR-08 and RR-09
 may only go down. Each child issue (#1528 to #1532) lowers its count in
 `openRRRemaining` in the PR that adds its probes. The test fails if an exemption
 is re-added under one of these rows, or if a row shrinks without its count being
-lowered. On 2026-11-27, 95 exemptions remain: RR-01 67, RR-04 5, RR-05 18, RR-06 2,
+lowered. On 2026-12-02, 66 exemptions remain: RR-01 39, RR-04 3, RR-05 19, RR-06 2,
 RR-08 1, RR-09 2. RR-03 is at 0.
 
-**Coverage** (505 routes in 60 groups, counted by the ratchet's own classifier):
+**Coverage** (503 routes in 60 groups, counted by the ratchet's own classifier):
 
 | Route class | Total | Probed live | of which allowed (row) | Exempt (row) | Exempt, nothing to name | Auto-exempt¹ |
 |---|---|---|---|---|---|---|
-| Parameterised | 236 | 153 | 11 | 68 | 1 | 14 |
-| Collection GET | 154 | 113 | 0 | 7 | 0 | 34 |
-| Write without an id in the path | 115 | 21 | 10 | 19 | 66 | 9 |
-| **Total** | **505** | **287** | **21** | **94** | **67** | **57** |
+| Parameterised | 236 | 177 | 4 | 44 | 1 | 14 |
+| Collection GET | 152 | 113 | 0 | 5 | 0 | 34 |
+| Write without an id in the path | 115 | 23 | 8 | 17 | 66 | 9 |
+| **Total** | **503** | **313** | **12** | **66** | **67** | **57** |
 
 ¹ The isolation registry records the route as public by design, machine-authenticated
 or self-scoped.
 
-The suite probes every parameterised and collection route except the 94
+The suite probes every parameterised and collection route except the 66
 exemptions listed against a register row in
-`backend/internal/security/crosstenant/exemptions.go` and the four groups
-exempted as a whole (`ai`, `controls`, `control-exceptions`, `integrations`).
+`backend/internal/security/crosstenant/exemptions.go` and the two groups
+exempted as a whole (`ai`, `integrations`). The control chain (compliance
+sub-resources, `controls`, `control-exceptions` and a risk's control mappings,
+25 routes) runs as `TestCrossTenant_Compliance` since #1528.
 It does not prove "all routes".
 
 **What a collection probe proves.** Of the 113 collection probes, 28 are lists of
@@ -192,17 +194,17 @@ lands, or the stated reason. The owner signed this register on 2026-11-27 (D-130
 
 | Id | Risk | Severity | Owner | Decision |
 |---|---|---|---|---|
-| RR-01 | 64 routes and 3 groups (`controls`, `control-exceptions`, `integrations`; the fourth whole-group exemption, `ai`, is RR-05) have no seed or no successful control call yet (compliance sub-resources, vulnerabilities, notifications, automation runs, bulk operations, report jobs, control exceptions, integrations, scanner-adjacent kinds). Their isolation rests on the recorded decision in `isolation/registry.go`, not on a test. 67 exemptions on 2026-11-27, counted by `TestRatchet_NoOpenRRRows` | medium | #1528, #1529, #1530 (children of #1521) | Accept until the children merge |
-| RR-02 | Seven routes answer 200 with an empty body, or touch nothing, for a foreign parent or user id instead of 404. No foreign data is returned, and a random id gets the same answer | low | #1520 | Accept until #1520 |
-| RR-03 | Closed by #1518. 17 `/rbac` routes were unprobed because registration wrote no `tenants` row and no `user_tenants` row, so a new root got 403 there. Registration now writes both in its transaction (the root as Admin, no restart). Of the 17: 15 are live probes (6 of them allowed, under RR-02 or RR-15; `POST /rbac/users` is a plain probe: it now answers 404 for a user outside the caller's organisation), `POST /rbac/roles` is exempt as having no id to name, and `DELETE /rbac/tenants/:tenant_id` is exempt under RR-15 | medium | #1518 | Closed |
-| RR-04 | 5 routes fail for every caller on Postgres, so no control exists (dashboard queries, `/audit-logs`, `/rbac/users/stats`) | medium | #1532 (blocked on #1169, #1519) | Accept until fixed |
-| RR-05 | 17 routes and the `ai` group need an artefact the harness does not create (uploaded file, rendered document, second approver, AI provider) | low | #1531 (child of #1521) | Accept until #1531 |
+| RR-01 | 38 routes and 1 group (`integrations`) have no seed or no successful control call yet (vulnerabilities, notifications, automation runs, bulk operations, report jobs, integrations, scanner-adjacent kinds). The compliance sub-resources, controls, control exceptions and risk control mappings left this row with #1528. Their isolation rests on the recorded decision in `isolation/registry.go`, not on a test. 39 exemptions on 2026-12-02, counted by `TestRatchet_NoOpenRRRows` | medium | #1529, #1530 (children of #1521) | Accept until the children merge |
+| RR-02 | Closed. Seven routes used to answer 200 with an empty body, or touched nothing, for a foreign parent or user id instead of 404: five list routes, and `DELETE /rbac/users/:user_id` and `PATCH /rbac/users/:user_id/role` (added to this row by #1518). Each now answers 404, with one body for a foreign and an unknown id (proof below) | low | #1520 | Closed by #1520 |
+| RR-03 | Closed by #1518. 17 `/rbac` routes were unprobed because registration wrote no `tenants` row and no `user_tenants` row, so a new root got 403 there. Registration now writes both in its transaction (the root as Admin, no restart). Of the 17: 15 are live probes (4 of them allowed, under RR-15; the 2 that were allowed under RR-02 now answer 404, #1520; `POST /rbac/users` is a plain probe: it now answers 404 for a user outside the caller's organisation), `POST /rbac/roles` is exempt as having no id to name, and `DELETE /rbac/tenants/:tenant_id` is exempt under RR-15 | medium | #1518 | Closed |
+| RR-04 | 3 routes fail for every caller on Postgres, so no control exists (`/audit-logs`, `/rbac/users/stats`). The two dashboard routes it also listed, `GET /dashboard/complete` and `GET /dashboard/top-risks`, were removed by #1169 | medium | #1519 | Accept until fixed |
+| RR-05 | 18 routes and the `ai` group need an artefact the harness does not create (uploaded file, rendered document, second approver, AI provider). `POST /compliance/controls/:controlId/evidences` moved here from RR-01 with #1528: it is a multipart upload | low | #1531 (child of #1521) | Accept until #1531 |
 | RR-06 | 2 server-sent-event streams are not probed | low | #1531 (child of #1521) | Accept until #1531 |
 | RR-08 | 1 route's own throttle makes repeated control runs answer 429 | low | #1531 (child of #1521) | Accept until #1531 |
-| RR-09 | 2 dead incident-risk routes parse a UUID as an integer and answer 400 to everyone | low | #1532 (blocked on #1519) | Accept until #1532 |
+| RR-09 | 2 dead incident-risk routes parse a UUID as an integer and answer 400 to everyone | low | #1519 | Accept until #1519 |
 | RR-10 | 2 bulk preview routes answer 200 with "missing" for a foreign id. The body is the same as for a random id, and nothing is read or written | low | #1520 | Accept |
-| RR-11 | 2 routes refuse foreign body ids with 400 rather than 404. The answer is the same for a random id, and nothing is written | low | #1520 | Accept |
-| RR-12 | 4 writes store a foreign body-addressed reference as is (201). It is never read back, because reads filter by tenant, and the approval notifier tells only active members of the tenant (F8) | medium | #1520 | Accept until #1520 |
+| RR-11 | 3 routes refuse foreign body ids with 400 rather than 404 (`POST /compliance/control-mappings` added by #1528: "source control not found"). The answer is the same for a random id, and nothing is written | low | #1520 | Accept |
+| RR-12 | Closed. Four writes (six with `PUT /governance/workflows/:id` and `PATCH /compliance/audits/:id`) used to store a foreign body-addressed reference as is (201). Each now answers 404 for a foreign or unknown id and stores nothing (proof below) | medium | #1520 | Closed by #1520 |
 | RR-13 | Scoring config ids are chosen by the caller. A write, compute or classify naming another tenant's id acts on the caller's own copy or on the default. B's config was verified unchanged; the unit tests pin the rest | low | devsecops (GHSA-m6gp-q4m7-27c6) | Accept: by design after F6. Revisit if configs move to the database |
 | RR-14 | Telemetry consent is one row for the whole deployment, and any tenant's admin can change it | medium | #1522 | Accept until #1522 |
 | RR-15 | `/rbac/tenants/:tenant_id` routes ignore the path id and act on the caller's own tenant: 4 probed routes answer 200 for a foreign id exactly as for a random one, and `DELETE` would delete the caller's own tenant, so it is exempt. Nothing of another tenant is read or changed. The path parameter is decorative | low | #1526 | Accept until fixed |
@@ -212,6 +214,63 @@ lands, or the stated reason. The owner signed this register on 2026-11-27 (D-130
 | RR-SAST-2 | 21 low gosec issues not triaged one by one | low | #1521 | Accept |
 | RR-DAST-1 | DAST is passive only, and it covers only the routes documented in `docs/openapi.yaml`. No active scan (injection, fuzzing) was run against a live stack | medium | #1121 (documentation); active scan not planned | Accept for v1.0: the cross-tenant suite and the input-validation audit (#1316) cover the active classes that matter most |
 | RR-SCOPE-1 | Closed by #1521. The suite now also runs: with a cookie session (`or_access` and double-submit CSRF, the same answers as Bearer, `TestCrossTenant_CookieSession`); with a user who is a member of both tenants and holds a token scoped to A (`TestCrossTenant_TwoTenantPrincipal`); with A's own object carrying B's id in the body on 5 routes (`TestCrossTenant_OwnObjectForeignBodyID`). A sixth probe, `PATCH /risks/:id` `asset_ids`, is written: the route drops a foreign id without an error, so it passes on 200 only if the control links A's own asset and a query on `risk_assets` (gated through the tenant of the parent risk) finds no link to B's asset. A's own read cannot show such a link, because it filters assets by tenant. That probe is skipped while #1517 stays open, because the route answers 500 for every caller, A's own asset included; and for a root in its MFA grace period and an enrolled one (`TestCrossTenant_MFABranches`) | — | #1521 | Closed |
+
+### RR-02 and RR-12: closure proof (#1520)
+
+Rule for every row: a foreign id and an unknown id give the same status and the
+same body (`{"error":"<resource> not found"}`, the id is not echoed), and the
+caller's own object keeps its previous answer. Each parent lookup is the
+tenant-scoped finder (`tenant_id = ?` from the token), never a query by id alone.
+The live suite no longer allows any of these answers: no `allow(` and no exemption
+carries RR-02 or RR-12 (`backend/internal/security/crosstenant/`), so a 200 or 201
+for a foreign id fails the run.
+
+RR-12, body-addressed writes (404, nothing written):
+
+| Route | Check | Unit tests |
+|---|---|---|
+| `POST /compliance/audits` (`framework_id`) | `complianceaudit.CreateAuditUseCase`, `frameworks.GetFrameworkByID(id, tenant)`; absent `framework_id` stays accepted | `create_audit_test.go`: `TestCreateAudit_Success`, `_NotFound_ForeignAndUnknownAlike`, `_Unauthorized` |
+| `PATCH /compliance/audits/:id` (`framework_id` in the body) | `complianceaudit.UpdateAuditUseCase`, same `frameworks.GetFrameworkByID(id, tenant)` as the create path, before any field is assigned; an absent `framework_id` or an empty `framework_id` (clears it) needs no lookup | `update_audit_test.go`: `TestUpdateAudit_Success`, `_NotFound`, `_Unauthorized` |
+| `POST /governance/approvals` (`entity_id`) | `governance.SubmitApprovalRequestUseCase`, `checkEntity`, through `approvalEntityOwnership` (`cmd/server/approval_entities.go`); empty `entity_id` stays accepted | `approval_ownership_test.go`: `TestSubmitApproval_OwnEntities_Success`, `_NotFound_ForeignAndUnknownAlike`, `_Unauthorized_NoTenantOrNoLookup` |
+| `POST /incidents` (`risk_ids`) | `service.IncidentService.checkRiskIDs`: one query `tenant_id = ? AND id IN ?`, before `db.Create`; a non-UUID entry is 400 | `service/incident_risk_ownership_test.go`: `TestCreateIncident_RiskIDs_Success`, `_NotFound_ForeignAndUnknownAlike`, `_Unauthorized`; route: `handler/incident_risk_ids_test.go` |
+| `POST /governance/workflows` (`steps[].approver_user_ids`) | `governance.checkApprovers`: `MemberLookup.GetMember(tenant, user)`, no member row is 404, a deactivated member is 400 | `approval_ownership_test.go`: `TestCreateWorkflow_Approvers_Success`, `_NotFound_ForeignAndUnknownAlike`, `_Unauthorized` |
+| `PUT /governance/workflows/:id` (same field; added so a clean workflow cannot be edited to name a foreign approver) | same `checkApprovers`, only when the call supplies `steps` | `TestUpdateWorkflow_Approvers_Success`, `TestUpdateWorkflow_NotFound_ForeignAndUnknownApproverAlike`, `TestUpdateWorkflow_Unauthorized` |
+
+Live suite probes: `probe_body.go` (audits, approvals, incidents), `probe_org.go`
+(`POST /governance/workflows`, new). There is no live `PUT` approver probe: the probe
+language puts B's id in every slot, so the workflow lookup (also B's id) answers 404 before
+the approver is read. The unit tests above pin the `PUT` check.
+
+`entity_id` of an approval request, per entity type (`domain/approval_engine.go`):
+
+| Entity type | Validated | Reason |
+|---|---|---|
+| `risk_acceptance` | yes, against the tenant's risks (`RiskRepository.GetByID`) | maps to `risks`; the risk lifecycle reads the approval |
+| `compliance_control` | yes, against the tenant's controls (`GetControlByID`) | maps to `compliance_controls` |
+| `security_exception`, `policy`, `access_request`, `vendor` | no, kept as an opaque label | no owning table or domain entity exists for these types, and no code reads `ApprovalRequest.EntityID` to join anything (it is only displayed and journaled), so a foreign value cannot be dereferenced |
+
+If one of those four types later gets an owning table, it must be added to
+`checkEntity` in the same change.
+
+RR-02, parent-addressed reads (404 for a foreign or unknown parent):
+
+| Route | Parent lookup | Unit tests |
+|---|---|---|
+| `GET /assets/:id/inventories` | `inventory.ListAssetInventoriesUseCase`, `AssetRepository.GetByID(id, tenant)`; an own asset with none answers 200 `[]` | `inventory/list_asset_inventories_test.go` |
+| `GET /automation/rules/:id/executions` | `automation.ExecutionService.ListByRule`, rule repository `GetByID(id, tenant)`; the handler now maps a typed error to its status | `automation/executions_test.go` |
+| `GET /compliance/frameworks/:frameworkId/progress` | `compliance.GetComplianceProgressUseCase`, `GetFrameworkByID(id, tenant)`; the id is no longer echoed | `compliance/progress_test.go`: `TestGetComplianceProgressUseCase_NotFound`, `_Unauthorized` |
+| `GET /audit-logs/user/:user_id` | `service.AuditService.EnsureUserInTenant`: a membership row in the caller's organisation (any status) or an audit row already recorded for that user in the caller's tenant (a removed member keeps their history, 200). A non-UUID `user_id` keeps today's empty 200. The 403 for a non-admin is evaluated first | `service/audit_user_in_tenant_test.go`; route: `handler/audit_log_user_ownership_test.go` |
+| `GET /risks/:id/control-mappings` | `risk.ControlMappingUseCase.ListForRisk`, `RiskRepository.GetByID(id, tenant)` | `risk/control_mapping_list_test.go` |
+
+Live suite probes: `probe_assets.go`, `probe_governance.go`, `probe_org.go`, `probe_risks.go`.
+
+Not covered, noted for follow-up (decision D-131):
+- Risk ids already stored by earlier versions on an incident may be foreign. They are not
+  rewritten here. `application/incident/postmortem.go` reads the first stored risk id
+  (`firstRiskID`) toward a mitigation, which is a possible read of a stored foreign id
+  and is mitigated, not closed, by the write check above.
+- `asset_ids` and `impacted_assets` on `POST /incidents` are not checked (they were never
+  part of RR-12).
 
 ## Appendix: how to reproduce
 
