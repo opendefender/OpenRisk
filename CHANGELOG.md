@@ -38,6 +38,20 @@ Git tags use the `vMAJOR.MINOR.PATCH[-rc.N]` convention; see [docs/VERSIONING.md
   re-encrypted at boot. Credentials that decrypt with neither key are left as they
   are and counted in an `ERROR` log line.
 
+### Removed
+- **The three legacy server-sent-event endpoints are gone (#527).** Deprecated by #347
+  with an RFC 8594 `Sunset` of 2026-12-02, they now answer 404:
+  - `GET /mitigations/events` → `GET /realtime/events?aggregates=mitigation`. It took the
+    access token as a query parameter; no route left in the API accepts a session or
+    access token in the URL.
+  - `GET /scanner/events` → `GET /scanner/jobs` (polling; the realtime hub has no `scan.*`
+    events).
+  - `GET /reports/{reportId}/progress` → `GET /reports/{reportId}` (polling; no `report.*`
+    events).
+
+  `GET /scanner/agent/stream`, the Agent's job channel, is unchanged. Nothing in this
+  repository called the three. See `docs/API_REFERENCE.md#deprecated-endpoints`.
+
 ### Planned
 - Board Report mensuel (IA, human-in-the-loop, FCFA) — the second half of M4
 - Mobile app (React Native)

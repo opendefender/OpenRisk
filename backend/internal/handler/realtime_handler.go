@@ -38,7 +38,7 @@ import (
 //
 // AUTHENTICATION. The route sits behind the ordinary session gate: the browser
 // sends its HttpOnly cookie, other callers send a bearer token. There is
-// deliberately NO `?token=` fallback, unlike the older mitigation stream — a
+// deliberately NO `?token=` fallback, unlike the removed mitigation stream (#527) — a
 // credential in a URL lands in access logs, proxy logs, browser history and any
 // Referer that leaks. Cookie sessions arrived with W0-03 and make that fallback
 // unnecessary.
