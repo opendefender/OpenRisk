@@ -71,6 +71,24 @@ const (
 	KindRBACUser   Kind = "rbacuser"
 	KindPermission Kind = "permission"
 
+	// The control chain (#1528). KindImplementation is an implementation of an
+	// internal control on one asset, KindControlTest a test definition on it and
+	// KindTestResult a recorded result of that test. KindReqLink is a legacy
+	// framework control (a requirement) linked to an internal control, so the
+	// unlink and the requirement-side read have a link to name. KindExcControl is
+	// an internal control that carries one exception and KindControlException that
+	// exception. KindControlPeer is a second framework control, the other end of a
+	// crosswalk (KindCrosswalk). KindRiskMapping maps a risk to a framework control.
+	KindImplementation   Kind = "implementation"
+	KindControlTest      Kind = "controltest"
+	KindTestResult       Kind = "testresult"
+	KindReqLink          Kind = "reqlink"
+	KindExcControl       Kind = "exccontrol"
+	KindControlException Kind = "controlexception"
+	KindControlPeer      Kind = "controlpeer"
+	KindCrosswalk        Kind = "crosswalk"
+	KindRiskMapping      Kind = "riskmapping"
+
 	// Setup variants: the same object after the state a route requires.
 	KindMitigationInReview Kind = "mitigationreview" // status REVIEW, for validate
 	KindSubActionDone      Kind = "subactiondone"    // completed, for revert
@@ -127,6 +145,20 @@ var Kinds = map[Kind]KindSpec{
 	KindAssetDep:   {},
 	KindControl:    {ReadPath: "/api/v1/compliance/controls/{control}"},
 
+	KindImplementation: {ReadPath: "/api/v1/compliance/implementations/{implementation}"},
+	KindControlTest:    {ReadPath: "/api/v1/compliance/tests/{controltest}"},
+	// A result is append-only and has no read of its own: B's list of the
+	// test's results shows a result added, changed or removed.
+	KindTestResult: {ReadPath: "/api/v1/compliance/tests/{controltest}/results"},
+	// B's list of the internal control's requirements shows a link removed.
+	KindReqLink: {ReadPath: "/api/v1/compliance/internal-controls/{internalcontrol}/requirements"},
+	// B's list of the control's exceptions shows one added or revoked.
+	KindExcControl:       {ReadPath: "/api/v1/controls/{exccontrol}/exceptions"},
+	KindControlException: {ReadPath: "/api/v1/controls/{exccontrol}/exceptions"},
+	KindControlPeer:      {ReadPath: "/api/v1/compliance/controls/{controlpeer}"},
+	KindCrosswalk:        {ReadPath: "/api/v1/compliance/control-mappings?control_id={control}"},
+	KindRiskMapping:      {ReadPath: "/api/v1/risks/{risk}/control-mappings"},
+
 	KindMitigationInReview: {ReadPath: "/api/v1/mitigations/{mitigationreview}"},
 	KindSubActionDone:      {ReadPath: "/api/v1/mitigations/{mitigation}"},
 	KindIncidentPM:         {ReadPath: "/api/v1/incidents/{incidentpm}", IntID: true},
@@ -153,6 +185,11 @@ type Probe struct {
 	Collection bool
 	// Aggregate marks a collection whose body is numbers or settings.
 	Aggregate bool
+	// ReadPath, when set, replaces the last kind's read for the unchanged-body
+	// check: a write that adds a child (a link, a mapping, a test) shows in the
+	// parent's list, not in the read of the kinds it names. {kind} placeholders
+	// are filled with B's ids.
+	ReadPath string
 	// Allow are extra pass statuses for the attack (for example 422); each needs
 	// a Reason and a RegisterID.
 	Allow      []int
@@ -237,6 +274,9 @@ func agg(path string) Probe {
 
 func q(p Probe, query string) Probe { p.Query = query; return p }
 
+// readAt sets the probe's own read for the unchanged-body check.
+func readAt(p Probe, path string) Probe { p.ReadPath = path; return p }
+
 func allow(p Probe, reason, rr string, statuses ...int) Probe {
 	p.Allow, p.Reason, p.RegisterID = statuses, reason, rr
 	return p
@@ -252,5 +292,6 @@ func allProbes() []Probe {
 	out = append(out, orgProbes...)
 	out = append(out, bodyProbes...)
 	out = append(out, rbacProbes...)
+	out = append(out, complianceProbes...)
 	return out
 }
