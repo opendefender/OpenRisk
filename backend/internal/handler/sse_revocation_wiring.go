@@ -89,10 +89,9 @@ func sseSessionRevoked(jti string) bool {
 	return sseRevokedWith(currentSSERevocationChecker(), jti)
 }
 
-// sseRevokedWith is the same decision for a handler that already holds its own
-// blacklist predicate — mitigation_events validates the token itself and has one
-// injected. Both entry points go through this so the fail-open posture and the
-// empty-jti rule cannot drift apart between endpoints.
+// sseRevokedWith is the decision itself, for a given blacklist predicate. Its
+// only caller since the mitigation stream was removed (#527) is sseSessionRevoked;
+// it keeps the fail-open posture and the empty-jti rule in one place.
 func sseRevokedWith(check SSERevocationChecker, jti string) bool {
 	if check == nil || jti == "" {
 		return false

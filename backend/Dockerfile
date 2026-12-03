@@ -11,7 +11,7 @@
 # Float to the latest 1.26.x patch so the built binary's stdlib picks up Go
 # security fixes (Trivy flags stdlib CVEs pinned to an exact patch, e.g. the
 # crypto/tls + net/url advisories fixed across 1.25.5–1.25.11).
-FROM golang:1.26-alpine AS builder
+FROM golang:1.27-alpine AS builder
 WORKDIR /app
 COPY backend/go.mod backend/go.sum ./
 RUN go mod download
@@ -26,10 +26,16 @@ RUN CGO_ENABLED=0 go build \
     -o /openrisk ./cmd/server
 
 # 2. Final stage
-FROM alpine:latest
+# Pinned to the same Alpine release as the root Dockerfile, so every build of
+# this image starts from a known base and the CI scan covers the base the
+# customer runs (#1573). Dependabot (.github/dependabot.yml) proposes the bump.
+FROM alpine:3.24
 WORKDIR /app
+# Upgrade the base packages first: a base image tag can lag behind a security
+# fix that is already in the alpine repository (busybox 1.37.0-r31 -> r32,
+# CVE-2026-140044, #1570). The root Dockerfile does the same.
 # Installe les certificats pour les appels HTTPS (si besoin)
-RUN apk --no-cache add ca-certificates openssl
+RUN apk upgrade --no-cache && apk --no-cache add ca-certificates openssl
 COPY --from=builder /openrisk /usr/local/bin/openrisk
 COPY backend/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 RUN chmod +x /usr/local/bin/docker-entrypoint.sh
