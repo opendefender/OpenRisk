@@ -28,8 +28,11 @@ RUN CGO_ENABLED=0 go build \
 # 2. Final stage
 FROM alpine:latest
 WORKDIR /app
+# Upgrade the base packages first: a base image tag can lag behind a security
+# fix that is already in the alpine repository (busybox 1.37.0-r31 -> r32,
+# CVE-2026-140044, #1570). The root Dockerfile does the same.
 # Installe les certificats pour les appels HTTPS (si besoin)
-RUN apk --no-cache add ca-certificates openssl
+RUN apk upgrade --no-cache && apk --no-cache add ca-certificates openssl
 COPY --from=builder /openrisk /usr/local/bin/openrisk
 COPY backend/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 RUN chmod +x /usr/local/bin/docker-entrypoint.sh
