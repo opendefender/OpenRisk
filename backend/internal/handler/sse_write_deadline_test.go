@@ -25,8 +25,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	apprealtime "github.com/opendefender/openrisk/internal/application/realtime"
-	appreport "github.com/opendefender/openrisk/internal/application/report"
-	"github.com/opendefender/openrisk/internal/domain"
 	redisinfra "github.com/opendefender/openrisk/internal/infrastructure/redis"
 	"github.com/opendefender/openrisk/internal/middleware"
 	authpkg "github.com/opendefender/openrisk/pkg/auth"
@@ -208,59 +206,6 @@ func testSigningKeys(t *testing.T) *authpkg.RSAKeys {
 	return &authpkg.RSAKeys{PrivateKey: pk, PublicKey: &pk.PublicKey}
 }
 
-// mitigationStreamServer serves MitigationEventsHandler.Stream and returns the
-// stream URL carrying a token for a fresh tenant that expires after ttl.
-func mitigationStreamServer(t *testing.T, ttl, lifetime time.Duration) string {
-	t.Helper()
-
-	keys := testSigningKeys(t)
-	h := &MitigationEventsHandler{
-		redis:     testRedisClient(t),
-		rsaKeys:   keys,
-		keepalive: deadlineTestKeepalive,
-		lifetime:  lifetime,
-	}
-	token, _, err := authpkg.GenerateAccessToken(keys, uuid.New(), uuid.New(), nil, nil, nil, ttl)
-	require.NoError(t, err)
-	base := serveSSE(t, nil, func(app *fiber.App) { app.Get("/mitigations/events", h.Stream) })
-	return base + "/mitigations/events?token=" + token
-}
-
-// streamReportRepo holds one report that is still rendering, so the progress
-// stream stays open and waits for events.
-type streamReportRepo struct {
-	domain.ReportRepository
-	report domain.Report
-}
-
-func (r *streamReportRepo) GetByID(_ context.Context, tenantID, id uuid.UUID) (*domain.Report, error) {
-	if tenantID != r.report.TenantID || id != r.report.ID {
-		return nil, domain.ErrNotFound
-	}
-	rep := r.report
-	return &rep, nil
-}
-
-func (r *streamReportRepo) ListComments(context.Context, uuid.UUID, uuid.UUID) ([]domain.ReportComment, error) {
-	return nil, nil
-}
-
-// reportProgressServer serves ReportHandler.Progress for a running report and
-// returns its progress URL.
-func reportProgressServer(t *testing.T) string {
-	t.Helper()
-
-	tenant := uuid.New()
-	repo := &streamReportRepo{report: domain.Report{ID: uuid.New(), TenantID: tenant, RunState: domain.ReportRunRunning}}
-	h := &ReportHandler{
-		svc:       appreport.NewService(repo, appreport.Sources{}),
-		redis:     testRedisClient(t),
-		keepalive: deadlineTestKeepalive,
-	}
-	base := serveSSE(t, &tenant, func(app *fiber.App) { app.Get("/reports/:reportId/progress", h.Progress) })
-	return base + "/reports/" + repo.report.ID.String() + "/progress"
-}
-
 func realtimeDeadlineServer(t *testing.T) (*streamTestEnv, string) {
 	t.Helper()
 	e := newStreamTestEnvWith(t, apprealtime.HubOptions{}, streamServerOptions{
@@ -286,19 +231,6 @@ func TestSSEWriteDeadline_StreamSurvivesWriteTimeout(t *testing.T) {
 		assert.False(t, got.closed, "the server closed the stream inside the window")
 		assert.GreaterOrEqual(t, got.keepalives, 10)
 	})
-	t.Run("mitigation", func(t *testing.T) {
-		url := mitigationStreamServer(t, time.Hour, 0)
-		got := readKeepalives(t, url, nil, deadlineTestWindow)
-		assert.False(t, got.closed, "the server closed the stream inside the window")
-		assert.GreaterOrEqual(t, got.keepalives, 10)
-	})
-
-	t.Run("report", func(t *testing.T) {
-		url := reportProgressServer(t)
-		got := readKeepalives(t, url, nil, deadlineTestWindow)
-		assert.False(t, got.closed, "the server closed the stream inside the window")
-		assert.GreaterOrEqual(t, got.keepalives, 10)
-	})
 }
 
 // The control: the same streams with the helper disabled must be cut by the
@@ -317,19 +249,6 @@ func TestSSEWriteDeadline_ControlWithoutHelperIsCut(t *testing.T) {
 
 	t.Run("streamChannel", func(t *testing.T) {
 		url := streamChannelServer(t)
-		got := readKeepalives(t, url, nil, deadlineTestWindow)
-		assert.True(t, got.closed, "without the helper the stream should be cut at WriteTimeout")
-		assert.Less(t, got.keepalives, 10)
-	})
-	t.Run("mitigation", func(t *testing.T) {
-		url := mitigationStreamServer(t, time.Hour, 0)
-		got := readKeepalives(t, url, nil, deadlineTestWindow)
-		assert.True(t, got.closed, "without the helper the stream should be cut at WriteTimeout")
-		assert.Less(t, got.keepalives, 10)
-	})
-
-	t.Run("report", func(t *testing.T) {
-		url := reportProgressServer(t)
 		got := readKeepalives(t, url, nil, deadlineTestWindow)
 		assert.True(t, got.closed, "without the helper the stream should be cut at WriteTimeout")
 		assert.Less(t, got.keepalives, 10)

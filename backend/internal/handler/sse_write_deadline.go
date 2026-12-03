@@ -31,8 +31,8 @@ import (
 // so one stream write gets exactly the budget an ordinary response gets.
 const sseDefaultWriteTimeout = 10 * time.Second
 
-// sseKeepaliveInterval is the production keepalive of the scanner, mitigation
-// and report streams. The realtime stream keeps its own setting.
+// sseKeepaliveInterval is the production keepalive of the scanner agent
+// stream. The realtime stream keeps its own setting.
 const sseKeepaliveInterval = 20 * time.Second
 
 // sseKeepaliveOr returns d, or the production interval when d is zero. The
@@ -42,22 +42,6 @@ func sseKeepaliveOr(d time.Duration) time.Duration {
 		return d
 	}
 	return sseKeepaliveInterval
-}
-
-// sseDeprecatedStreamLifetime caps the deprecated scanner events and mitigation
-// streams (#347). The absolute WriteTimeout used to end them within seconds;
-// with the rolling deadline a client that keeps reading could hold one forever,
-// so they get the ceiling the realtime and report streams already had (#962).
-const sseDeprecatedStreamLifetime = 30 * time.Minute
-
-// sseDeprecatedLifetimeOr returns d, or sseDeprecatedStreamLifetime when d is
-// zero. The override exists so a test can watch the ceiling end a stream in
-// seconds (#962).
-func sseDeprecatedLifetimeOr(d time.Duration) time.Duration {
-	if d > 0 {
-		return d
-	}
-	return sseDeprecatedStreamLifetime
 }
 
 // sseWriteTimeout is the per-write budget. Atomic because stream goroutines read

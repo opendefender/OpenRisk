@@ -59,9 +59,6 @@ type ScannerHandler struct {
 	// keepalive overrides the stream keepalive interval; zero keeps
 	// sseKeepaliveInterval. Only a test sets it (#962).
 	keepalive time.Duration
-	// deprecatedLifetime overrides the deprecated scan events stream's
-	// ceiling; zero keeps sseDeprecatedStreamLifetime. Only a test sets it (#962).
-	deprecatedLifetime time.Duration
 }
 
 // WithHeartbeatLimiter wires the per-agent throttle on the heartbeat route
@@ -322,24 +319,6 @@ func (h *ScannerHandler) IgnorePreview(c *fiber.Ctx) error {
 		return writeAppError(c, err)
 	}
 	return c.SendStatus(204)
-}
-
-// StreamScanEvents GET /scanner/events — browser SSE for live scan events
-// (preview ready, scan failed). Tenant-scoped by the subscription channel.
-func (h *ScannerHandler) StreamScanEvents(c *fiber.Ctx) error {
-	tid := tenantID(c)
-	if tid == uuid.Nil {
-		return c.Status(401).JSON(fiber.Map{"error": "missing tenant"})
-	}
-	// DEPRECATED (#347). No browser ever consumed this: it requires a Bearer
-	// header EventSource cannot send. There is NO streaming replacement — the
-	// realtime catalog has no scan.* events — so the successor named here is the
-	// polling endpoint the console actually uses. The agent's own stream,
-	// /scanner/agent/stream, is a different endpoint and is NOT deprecated.
-	markSSEDeprecated(c, "/api/v1/scanner/jobs")
-
-	h.streamChannel(c, scanpkg.SSEChannel(tid), channelStream{maxLifetime: sseDeprecatedLifetimeOr(h.deprecatedLifetime)})
-	return nil
 }
 
 // channelStream configures one streamChannel loop.
