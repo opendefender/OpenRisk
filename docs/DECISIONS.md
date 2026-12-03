@@ -96,6 +96,28 @@ left it.
 
 ## Resolved
 
+### D-133 — Remove the legacy SSE endpoints in the next release, not "1.2.0" (#527) · decided 2026-12-02
+**Decided (agent, 2026-12-02)** — #527.
+
+**Question** — #347 announced the removal of `/mitigations/events`, `/scanner/events` and
+`/reports/{id}/progress` "in 1.2.0" in `docs/API_REFERENCE.md`, while the endpoints put
+`Sunset: Wed, 02 Dec 2026` on the wire. The date has come, but the next planned release is
+1.1.0 stable (D-125), not 1.2.0. Remove now, or wait for a 1.2.0?
+
+**Options** — (a) remove now, so the first release after the sunset date drops them;
+(b) keep them until a 1.2.0 is cut.
+
+**Choice** — (a). RFC 8594 makes the `Sunset` header the machine-readable promise, and it
+named a date, not a version; "1.2.0" was the release expected on that date. Only
+pre-releases (1.1.0-rc.4 to rc.9) ever served the endpoints, and no stable release
+did. No consumer was reported on #347, and none exists in the repository.
+`/mitigations/events` is the only route that took an access token in a URL; keeping
+it past its own sunset keeps that exposure for nothing. The scan and report successors
+are polling. Push for those would come from `scan.*` and `report.*` realtime events, not
+from restoring the routes.
+
+**Overturn by** — reverting the #527 PR before 1.1.0 is tagged.
+
 ### D-131 — Ownership of body-addressed references and parent-addressed reads (#1520) · decided 2026-11-27
 **Decided (agent, 2026-11-27)** — #1520, closes RR-02 and RR-12 of the D-130 register.
 
