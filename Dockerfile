@@ -3,7 +3,7 @@
 # Stage 1: Build backend
 # Float to the latest 1.26.x patch so the binary's standard library carries Go
 # security fixes; go.mod's `go` line sets the floor.
-FROM golang:1.26-alpine AS backend-builder
+FROM golang:1.27-alpine AS backend-builder
 WORKDIR /app
 RUN apk add --no-cache git make
 
