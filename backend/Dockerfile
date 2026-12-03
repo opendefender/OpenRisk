@@ -26,7 +26,10 @@ RUN CGO_ENABLED=0 go build \
     -o /openrisk ./cmd/server
 
 # 2. Final stage
-FROM alpine:latest
+# Pinned to the same Alpine release as the root Dockerfile, so every build of
+# this image starts from a known base and the CI scan covers the base the
+# customer runs (#1573). Dependabot (.github/dependabot.yml) proposes the bump.
+FROM alpine:3.24
 WORKDIR /app
 # Upgrade the base packages first: a base image tag can lag behind a security
 # fix that is already in the alpine repository (busybox 1.37.0-r31 -> r32,
