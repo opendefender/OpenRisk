@@ -11,7 +11,7 @@
 # Float to the latest 1.26.x patch so the built binary's stdlib picks up Go
 # security fixes (Trivy flags stdlib CVEs pinned to an exact patch, e.g. the
 # crypto/tls + net/url advisories fixed across 1.25.5–1.25.11).
-FROM golang:1.26-alpine AS builder
+FROM golang:1.27-alpine AS builder
 WORKDIR /app
 COPY backend/go.mod backend/go.sum ./
 RUN go mod download
