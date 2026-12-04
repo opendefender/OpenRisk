@@ -10,7 +10,6 @@ package crosstenant
 // ratchet checks that every id used here appears there once that report exists.
 var Register = map[string]string{
 	"RR-01": "Not yet probed by the live suite: no seed kind or control run exists for the route in this PR. Isolation rests on the recorded decision in the isolation registry, which asserts a decision was made, not that it holds.",
-	"RR-04": "Route fails for every caller on Postgres (schema drift or route shadowing), so no 2xx control exists. The code read filters by tenant; the defect is listed in the findings.",
 	"RR-05": "The control cannot reach 2xx without an artefact the harness does not create (an uploaded file, a rendered document, a logo, a second approver, an asynchronous job).",
 	"RR-06": "Server-sent-event stream: unbounded body, authenticated by query token or session cookie; not probed.",
 	"RR-08": "Per-route throttle on the endpoint makes repeated control runs answer 429 and invalidates the run.",
@@ -23,7 +22,6 @@ var Register = map[string]string{
 	"RR-17": "The route stops at an external system once it has loaded the owner's object (a vulnerability scanner API, an ITSM, an integration endpoint), which the suite environment cannot reach. The owner's control answers a typed 400 from past the ownership check, the attack answers 404 for the same id, as for a random id: the id resolved for B and not for A. The success path itself is not exercised live.",
 	"RR-18": "A body-addressed id outside the caller's tenant is skipped rather than refused: POST /vulnerabilities/ingest ignores a foreign default_asset_id and lands the finding unassigned (201), and the draft-risk review answers 200 with the id under failed. The same answer for a foreign and a random id, so no existence oracle, and B's object is read unchanged. The live suite cannot see where A's finding was attached (A's own supplied id is stripped before the echo scan); TestIngest_ForeignDefaultAssetIsIgnored pins that it is attached to nothing. It departs from the 404 rule of #1520 for body ids.",
 	"RR-19": "The owner's control of the route writes through an update that carries no tenant filter, so the tenant guard (enforce in CI and staging) refuses it and the run fails its guard-silence check. The row was found by a tenant-filtered lookup, so no other tenant's row is written; the defect is the missing filter on the write. Not probed until the write is fixed (#1561).",
-	"RR-09": "Dead route: the handler parses the risk id as an unsigned integer, so every UUID answers 400 and no data is reachable.",
 }
 
 // Exemptions removes individual routes from the ratchet. A route whose
@@ -42,8 +40,6 @@ var Exemptions = []Exemption{
 	{Method: "POST", Path: "/api/v1/assets/import", Reason: "id not in body: imports rows into the caller's tenant, tenant taken from the session", NotApplicable: true},
 	{Method: "PUT", Path: "/api/v1/attack-surface/risk-rule", Reason: "id not in body: sets the caller's own tenant rule, tenant taken from the session", NotApplicable: true},
 	{Method: "POST", Path: "/api/v1/attack-surface/risk-rule/preview", Reason: "id not in body: previews the caller's own rule, tenant taken from the session", NotApplicable: true},
-	{Method: "GET", Path: "/api/v1/audit-logs", Reason: "GET /audit-logs answers 500 for every caller (the audit_logs read fails on Postgres) and lifecycle audit inserts fail on a missing risk_id column, so there is no 2xx control", RegisterID: "RR-04"},
-	{Method: "GET", Path: "/api/v1/audit-logs/action/:action", Reason: "GET /audit-logs answers 500 for every caller (the audit_logs read fails on Postgres) and lifecycle audit inserts fail on a missing risk_id column, so there is no 2xx control", RegisterID: "RR-04"},
 	{Method: "POST", Path: "/api/v1/auth/login", Reason: "pre-authentication or credential-bound surface, or the caller's own session; it names no tenant object", NotApplicable: true},
 	{Method: "POST", Path: "/api/v1/auth/logout", Reason: "pre-authentication or credential-bound surface, or the caller's own session; it names no tenant object", NotApplicable: true},
 	{Method: "POST", Path: "/api/v1/auth/mfa/backup-codes/regenerate", Reason: "pre-authentication or credential-bound surface, or the caller's own session; it names no tenant object", NotApplicable: true},
@@ -89,7 +85,6 @@ var Exemptions = []Exemption{
 	{Method: "PUT", Path: "/api/v1/governance/audit-retention", Reason: "id not in body: sets the caller's own retention, tenant taken from the session", NotApplicable: true},
 	{Method: "POST", Path: "/api/v1/governance/audit-retention/apply", Reason: "id not in body: applies the caller's own retention, tenant taken from the session", NotApplicable: true},
 	{Method: "PUT", Path: "/api/v1/incidents/:id/actions/:actionId", Reason: "no seed kind or control run exists for this route yet (#1521)", RegisterID: "RR-01"},
-	{Method: "POST", Path: "/api/v1/incidents/:id/risks/:riskId", Reason: "the handler parses the risk id as an unsigned integer, so every UUID risk id answers 400 and no data is reachable", RegisterID: "RR-09"},
 	{Method: "POST", Path: "/api/v1/invitations/accept", Reason: "pre-authentication or credential-bound surface, or the caller's own session; it names no tenant object", NotApplicable: true},
 	{Method: "DELETE", Path: "/api/v1/notifications/:notificationId", Reason: "no seed kind or control run exists for this route yet (#1521)", RegisterID: "RR-01"},
 	{Method: "PATCH", Path: "/api/v1/notifications/:notificationId/read", Reason: "no seed kind or control run exists for this route yet (#1521)", RegisterID: "RR-01"},
@@ -112,7 +107,6 @@ var Exemptions = []Exemption{
 	{Method: "POST", Path: "/api/v1/public/vendor-assessment/submit", Reason: "pre-authentication or credential-bound surface, or the caller's own session; it names no tenant object", NotApplicable: true},
 	{Method: "POST", Path: "/api/v1/rbac/roles", Reason: "id not in body: creates a custom role (name, description, level) in the caller's tenant, tenant taken from the session", NotApplicable: true},
 	{Method: "DELETE", Path: "/api/v1/rbac/tenants/:tenant_id", Reason: "the handler ignores the path id and soft-deletes the CALLER's own tenant (session tenant), so any run, attack or control, removes the tenant the rest of the suite is using; no disposable tenant can be named through this route", RegisterID: "RR-15"},
-	{Method: "GET", Path: "/api/v1/rbac/users/stats", Reason: "shadowed by GET /rbac/users/:user_id: \"stats\" is parsed as a user id and answers 400 for every caller", RegisterID: "RR-04"},
 	{Method: "GET", Path: "/api/v1/realtime/events", Reason: "SSE stream authenticated by session cookie or Bearer (no query-token fallback); an unbounded body cannot be read to completion", RegisterID: "RR-06"},
 	{Method: "POST", Path: "/api/v1/reports", Reason: "no seed kind or control run exists for this route yet (#1521)", RegisterID: "RR-01"},
 	{Method: "GET", Path: "/api/v1/reports/:reportId/download", Reason: "the control needs an uploaded file, a logo, an avatar or a rendered document that the harness does not create", RegisterID: "RR-05"},
@@ -124,7 +118,6 @@ var Exemptions = []Exemption{
 	{Method: "POST", Path: "/api/v1/risk-categories", Reason: "id not in body: creates a category in the caller's tenant, tenant taken from the session", NotApplicable: true},
 	{Method: "PUT", Path: "/api/v1/risk-scoring/weights", Reason: "id not in body: sets the caller's own weights, tenant taken from the session", NotApplicable: true},
 	{Method: "POST", Path: "/api/v1/risks/:id/acceptance/renew", Reason: "no seed kind or control run exists for this route yet (#1521)", RegisterID: "RR-01"},
-	{Method: "GET", Path: "/api/v1/risks/:id/incidents", Reason: "the handler parses the risk id as an unsigned integer, so every UUID risk id answers 400 and no data is reachable", RegisterID: "RR-09"},
 	{Method: "POST", Path: "/api/v1/risks/bulk", Reason: "no seed kind or control run exists for this route yet (#1521)", RegisterID: "RR-01"},
 	{Method: "POST", Path: "/api/v1/risks/import", Reason: "id not in body: imports rows into the caller's tenant, tenant taken from the session", NotApplicable: true},
 	{Method: "POST", Path: "/api/v1/saved-views", Reason: "id not in body: creates a view in the caller's tenant, tenant taken from the session", NotApplicable: true},

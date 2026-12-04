@@ -173,11 +173,12 @@ func Evaluate(o Observation) []string {
 var canaryRe = regexp.MustCompile(`xt-[0-9a-f]{8}-[a-z]+-`)
 
 // echoes returns the foreign strings found in body once the request's own
-// values are removed.
+// values are removed. They are removed longest first: a short value (a
+// sequential integer id) removed first would cut a digit out of a longer one,
+// which then stays in the body and is reported as an echo (#1580). Values
+// under 8 characters are not removed at all, for the same reason foreign
+// values that short are not searched for.
 func echoes(body string, foreign, supplied []string) []string {
-	// Longest first, and never a short value: removing a sequential integer id
-	// ("8") from the body would cut it out of a longer id too, leaving a stub of
-	// B's canary that reads as an echo. Short values are not searched for either.
 	own := make([]string, 0, len(supplied))
 	for _, s := range supplied {
 		if len(s) >= 8 {
