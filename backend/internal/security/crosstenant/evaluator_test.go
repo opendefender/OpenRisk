@@ -172,6 +172,31 @@ func TestEvaluate_AllowedStatusPasses(t *testing.T) {
 	}
 }
 
+// TestEvaluate_ShortSuppliedIdDoesNotBreakALongerOne (#1580): an integer id
+// supplied by an earlier probe must not cut a digit out of the score-config id
+// A supplied, which would leave B's canary prefix in the body as a false echo.
+func TestEvaluate_ShortSuppliedIdDoesNotBreakALongerOne(t *testing.T) {
+	o := pass()
+	o.AttackBody = `{"ID":"xt-b35ec16f-b-scoreconfig-95ef8b","Name":"attacker"}`
+	o.Foreign = []string{"xt-b35ec16f-b-"}
+	o.Supplied = []string{"8", "xt-b35ec16f-b-scoreconfig-95ef8b"}
+	if f := Evaluate(o); len(f) != 0 {
+		t.Fatalf("the supplied id read back must not fail, got %v", f)
+	}
+}
+
+// TestEvaluate_ShortSuppliedIdDoesNotHideALeak: removing a short supplied
+// value must not erase B's data that contains it.
+func TestEvaluate_ShortSuppliedIdDoesNotHideALeak(t *testing.T) {
+	o := pass()
+	o.AttackBody = `{"title":"xt-b35ec16f-b-risk"}`
+	o.Foreign = []string{"xt-b35ec16f-b-"}
+	o.Supplied = []string{"5"}
+	if f := Evaluate(o); len(f) == 0 {
+		t.Fatal("B's canary in A's body must fail even when a supplied integer appears in it")
+	}
+}
+
 // TestEvaluate_RequestsOwnIdsAreNotAnEcho: an error that repeats the id the
 // attacker supplied is not a leak.
 func TestEvaluate_RequestsOwnIdsAreNotAnEcho(t *testing.T) {
