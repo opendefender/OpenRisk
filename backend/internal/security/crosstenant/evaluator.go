@@ -7,6 +7,7 @@ package crosstenant
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 )
 
@@ -133,12 +134,21 @@ func Evaluate(o Observation) []string {
 }
 
 // echoes returns the foreign strings found in body once the request's own
-// values are removed.
+// values are removed. They are removed longest first: a short value (a
+// sequential integer id) removed first would cut a digit out of a longer one,
+// which then stays in the body and is reported as an echo (#1580). Values
+// under 8 characters are not removed at all, for the same reason foreign
+// values that short are not searched for.
 func echoes(body string, foreign, supplied []string) []string {
+	own := make([]string, 0, len(supplied))
 	for _, s := range supplied {
-		if s != "" {
-			body = strings.ReplaceAll(body, s, "")
+		if len(s) >= 8 {
+			own = append(own, s)
 		}
+	}
+	sort.SliceStable(own, func(i, j int) bool { return len(own[i]) > len(own[j]) })
+	for _, s := range own {
+		body = strings.ReplaceAll(body, s, "")
 	}
 	var hits []string
 	for _, f := range foreign {
