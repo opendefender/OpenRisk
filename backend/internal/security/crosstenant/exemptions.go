@@ -102,7 +102,6 @@ var Exemptions = []Exemption{
 	{Method: "POST", Path: "/api/v1/rbac/roles", Reason: "id not in body: creates a custom role (name, description, level) in the caller's tenant, tenant taken from the session", NotApplicable: true},
 	{Method: "DELETE", Path: "/api/v1/rbac/tenants/:tenant_id", Reason: "the handler ignores the path id and soft-deletes the CALLER's own tenant (session tenant), so any run, attack or control, removes the tenant the rest of the suite is using; no disposable tenant can be named through this route", RegisterID: "RR-15"},
 	{Method: "GET", Path: "/api/v1/rbac/users/stats", Reason: "shadowed by GET /rbac/users/:user_id: \"stats\" is parsed as a user id and answers 400 for every caller", RegisterID: "RR-04"},
-	{Method: "GET", Path: "/api/v1/realtime/events", Reason: "SSE stream authenticated by session cookie or Bearer (no query-token fallback); an unbounded body cannot be read to completion", RegisterID: "RR-06"},
 	{Method: "POST", Path: "/api/v1/reports", Reason: "no seed kind or control run exists for this route yet (#1521)", RegisterID: "RR-01"},
 	{Method: "POST", Path: "/api/v1/reports/board", Reason: "id not in body: creates a report from the caller's own data, tenant taken from the session", NotApplicable: true},
 	{Method: "POST", Path: "/api/v1/reports/jobs", Reason: "no seed kind or control run exists for this route yet (#1521)", RegisterID: "RR-01"},

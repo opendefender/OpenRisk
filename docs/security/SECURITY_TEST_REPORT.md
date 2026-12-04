@@ -45,14 +45,14 @@ written exemption, when a group has no passing probe, when a probe names a route
 that no longer exists, or when an exemption cites a register row that is not in
 this file.
 
-**Coverage** (503 routes in 60 groups, counted by the ratchet's own classifier):
+**Coverage** (502 routes in 60 groups, counted by the ratchet's own classifier):
 
 | Route class | Total | Probed live | of which allowed (row) | Exempt (row) | Exempt, nothing to name | Auto-exempt¹ |
 |---|---|---|---|---|---|---|
 | Parameterised | 236 | 191 | 4 | 30 | 1 | 14 |
-| Collection GET | 152 | 116 | 0 | 2 | 0 | 34 |
+| Collection GET | 151 | 115 | 0 | 2 | 0 | 34 |
 | Write without an id in the path | 115 | 23 | 8 | 13 | 70 | 9 |
-| **Total** | **503** | **330** | **12** | **45** | **71** | **57** |
+| **Total** | **502** | **329** | **12** | **45** | **71** | **57** |
 
 ¹ The isolation registry records the route as public by design, machine-authenticated
 or self-scoped.
@@ -73,22 +73,21 @@ the deterministic template assistant that production uses without an
 `ANTHROPIC_API_KEY`; no provider is stubbed. `POST /ai/assistant/query` names no id:
 each tenant gets a risk titled with its canary and a shared search word, both ask
 for that word, each answer must cite its own tenant's risk, and A's must hold
-none of B's data. The two event streams run as
-`TestCrossTenant_SSE_Bounded`: A subscribes (query token on
-`/mitigations/events`, session cookie and Bearer on `/realtime/events` with a
-replay cursor), B's tenant emits an event while A listens (a risk created
-through the API; for the mitigation stream, whose only producer is the scanner, a
-`mitigation.auto_completed` event of B's tenant published on the server's Redis),
-and the read stops after 2 s and the client closes the connection (the test does
-not observe the server side releasing it). A's stream must carry nothing of B's;
-B's own subscription with the same trigger must carry, live, the event that
-trigger emitted (the created risk's id, or the published marker).
-The test fails when it takes over 60 s (checked at its end). A cookie alone is refused (401) on the mitigation stream.
+none of B's data. The event stream runs as
+`TestCrossTenant_SSE_Bounded`: A subscribes to `/realtime/events` (session
+cookie and Bearer, with a replay cursor), B's tenant emits an event while A
+listens (a risk created through the API), and the read stops after 2 s and the
+client closes the connection (the test does not observe the server side
+releasing it). A's stream must carry nothing of B's; B's own subscription with
+the same trigger must carry, live, the event that trigger emitted (the created
+risk's id). The test fails when it takes over 60 s (checked at its end). A token
+in the query string alone is refused (401): #527 removed that fallback, and
+`/mitigations/events` with it.
 It does not prove "all routes".
 
-**What a collection probe proves.** Of the 116 collection probes, 29 are lists of
-a seeded kind, 85 are aggregates (dashboards, stats, counts) and 2 are the event
-streams above. An aggregate probe
+**What a collection probe proves.** Of the 115 collection probes, 29 are lists of
+a seeded kind, 85 are aggregates (dashboards, stats, counts) and 1 is the event
+stream above. An aggregate probe
 proves that B gets a 2xx and that A's body holds no B id and no B canary. It cannot
 see a numeric leak: a count or an average that includes B's rows. F1 was such a
 leak; the evaluator did not see it, and the tenant guard log did. For aggregates,
@@ -199,9 +198,9 @@ lands, or the stated reason. The owner signed this register on 2026-11-27 (D-130
 | RR-02 | Closed. Seven routes used to answer 200 with an empty body, or touched nothing, for a foreign parent or user id instead of 404: five list routes, and `DELETE /rbac/users/:user_id` and `PATCH /rbac/users/:user_id/role` (added to this row by #1518). Each now answers 404, with one body for a foreign and an unknown id (proof below) | low | #1520 | Closed by #1520 |
 | RR-03 | Closed by #1518. 17 `/rbac` routes were unprobed because registration wrote no `tenants` row and no `user_tenants` row, so a new root got 403 there. Registration now writes both in its transaction (the root as Admin, no restart). Of the 17: 15 are live probes (4 of them allowed, under RR-15; the 2 that were allowed under RR-02 now answer 404, #1520; `POST /rbac/users` is a plain probe: it now answers 404 for a user outside the caller's organisation), `POST /rbac/roles` is exempt as having no id to name, and `DELETE /rbac/tenants/:tenant_id` is exempt under RR-15 | medium | #1518 | Closed |
 | RR-04 | 3 routes fail for every caller on Postgres, so no control exists (`/audit-logs`, `/rbac/users/stats`). The two dashboard routes it also listed, `GET /dashboard/complete` and `GET /dashboard/top-risks`, were removed by #1169 | medium | #1519 | Accept until fixed |
-| RR-05 | 18 routes and the `ai` group need an artefact the harness does not create (uploaded file, rendered document, second approver, AI provider). `POST /compliance/controls/:controlId/evidences` moved here from RR-01 with #1528: it is a multipart upload | low | #1521 | Accept |
-| RR-06 | 1 server-sent-event stream (`/realtime/events`) is not probed; `/mitigations/events` was removed by #527 | low | #1521 | Accept |
-| RR-08 | 1 route's own throttle makes repeated control runs answer 429 | low | #1521 | Accept |
+| RR-05 | Closed by #1531. 18 routes and the `ai` group needed an artefact the harness did not create. 14 are live probes in `TestCrossTenant_Artefacts`; `PUT` and `DELETE /organization/logo`, `POST /ai/assistant/query` and `POST /ai/emerging-risks` name no id and are exempt as having nothing to name (the assistant query is also asked for B's canary, see section 1). No AI provider was missing: the template assistant answers | low | #1531 | Closed |
+| RR-06 | Closed by #1531. The server-sent-event stream `/realtime/events` is read for 2 s per variant in `TestCrossTenant_SSE_Bounded`; `/mitigations/events` was removed by #527 | low | #1531 | Closed |
+| RR-08 | Closed by #1531. The invitation resend's control runs once, after the 60 s cooldown | low | #1531 | Closed |
 | RR-09 | 2 dead incident-risk routes parse a UUID as an integer and answer 400 to everyone | low | #1519 | Accept until #1519 |
 | RR-10 | 2 bulk preview routes answer 200 with "missing" for a foreign id. The body is the same as for a random id, and nothing is read or written | low | #1520 | Accept |
 | RR-11 | 3 routes refuse foreign body ids with 400 rather than 404 (`POST /compliance/control-mappings` added by #1528: "source control not found"). The answer is the same for a random id, and nothing is written | low | #1520 | Accept |
@@ -214,7 +213,7 @@ lands, or the stated reason. The owner signed this register on 2026-11-27 (D-130
 | RR-SAST-1 | Uploaded files are written 0640 and the CTI data directory 0755. Group and other read access on a shared host | low | #1521 | Accept: the image runs as one non-root user, `openrisk` (`Dockerfile:51`) |
 | RR-SAST-2 | 21 low gosec issues not triaged one by one | low | #1521 | Accept |
 | RR-DAST-1 | DAST is passive only, and it covers only the routes documented in `docs/openapi.yaml`. No active scan (injection, fuzzing) was run against a live stack | medium | #1121 (documentation); active scan not planned | Accept for v1.0: the cross-tenant suite and the input-validation audit (#1316) cover the active classes that matter most |
-| RR-SCOPE-1 | Not covered by the suite: cookie sessions (Bearer only, except `/realtime/events`, probed with the session cookie and Bearer, and `/mitigations/events`, probed with its query token, since #1531), a principal in both tenants, the attacker's own object carrying B's id in the body, and the MFA enrolment branch (a new root is in its 7-day grace period) | medium | #1521 | Accept until #1521 |
+| RR-SCOPE-1 | Not covered by the suite: cookie sessions (Bearer only, except `/realtime/events`, probed with the session cookie and Bearer since #1531), a principal in both tenants, the attacker's own object carrying B's id in the body, and the MFA enrolment branch (a new root is in its 7-day grace period) | medium | #1521 | Accept until #1521 |
 
 ### RR-02 and RR-12: closure proof (#1520)
 

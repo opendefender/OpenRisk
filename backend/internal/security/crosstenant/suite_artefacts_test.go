@@ -10,18 +10,13 @@ package crosstenant
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"net/url"
-	"os"
 	"strings"
 	"sync"
 	"testing"
 	"time"
-
-	"github.com/google/uuid"
-	"github.com/redis/go-redis/v9"
 )
 
 // TestCrossTenant_Artefacts runs the artefact probes (#1531): uploads,
@@ -176,7 +171,6 @@ func TestCrossTenant_SSE_Bounded(t *testing.T) {
 		}
 	}()
 	h := newHarness(t)
-	rdb := redisFromEnv(t)
 
 	// B has history in its durable event log before anyone subscribes.
 	if h.seedShared(h.B, KindRisk) == nil || h.seedShared(h.A, KindRisk) == nil {
@@ -184,30 +178,6 @@ func TestCrossTenant_SSE_Bounded(t *testing.T) {
 	}
 
 	runners := map[string]func(t *testing.T){
-		"/api/v1/mitigations/events": func(t *testing.T) {
-			// The deprecated stream reads only ?token=. Its only producer is the
-			// scanner, so the trigger publishes a mitigation.auto_completed event
-			// of B's tenant on the channel the server listens to; the payload
-			// carries B's canary, and the handler must drop it for A.
-			trigger := func(marker string) func() string {
-				return func() string {
-					payload, _ := json.Marshal(map[string]any{
-						"tenant_id": h.B.tenantID, "plan_id": uuid.NewString(), "sub_action_id": uuid.NewString(),
-						"scanner_job_id": marker, "evidence": marker,
-					})
-					if err := rdb.Publish(context.Background(), "mitigation.auto_completed", string(payload)).Err(); err != nil {
-						t.Errorf("publish to redis: %v", err)
-					}
-					return marker
-				}
-			}
-			h.checkStream(t, "/api/v1/mitigations/events", sseVariant{"query-token", queryTokenVariant}, trigger)
-			// A session cookie alone is not a credential this stream accepts.
-			status, _, _, _ := sseRead(t, cookieVariant(h, h.A, "/api/v1/mitigations/events"), nil)
-			if status != 401 {
-				t.Errorf("cookie-only subscription answered %d, want 401", status)
-			}
-		},
 		"/api/v1/realtime/events": func(t *testing.T) {
 			// last_event_id=1 asks for a replay too, so B's earlier events are on
 			// offer to a stream that does not filter by tenant. The live trigger
@@ -227,6 +197,12 @@ func TestCrossTenant_SSE_Bounded(t *testing.T) {
 			}
 			for _, v := range []sseVariant{{"session-cookie", cookieVariant}, {"bearer", bearerVariant}} {
 				h.checkStream(t, "/api/v1/realtime/events?last_event_id=1", v, trigger)
+			}
+			// #527 removed the query-token fallback: a token in the URL alone
+			// is not a credential this stream accepts.
+			status, _, _, _ := sseRead(t, queryTokenVariant(h, h.A, "/api/v1/realtime/events"), nil)
+			if status != 401 {
+				t.Errorf("query-token-only subscription answered %d, want 401", status)
 			}
 		},
 	}
@@ -269,25 +245,4 @@ func (h *harness) checkStream(t *testing.T, path string, v sseVariant, trigger f
 				status, controlProof, sseWindow, body)
 		}
 	})
-}
-
-// redisFromEnv is the Redis the server publishes on. The suite is live only
-// when OPENRISK_BASE_URL is set (newHarness skips otherwise); with it set, a
-// missing Redis address is a failure, not a skip.
-func redisFromEnv(t *testing.T) *redis.Client {
-	t.Helper()
-	raw := os.Getenv("OPENRISK_REDIS_URL")
-	if raw == "" {
-		t.Fatal("OPENRISK_REDIS_URL is not set: the mitigation stream needs it to publish B's event (scripts/ci/cross-tenant.sh sets it)")
-	}
-	opt, err := redis.ParseURL(raw)
-	if err != nil {
-		t.Fatalf("OPENRISK_REDIS_URL: %v", err)
-	}
-	rdb := redis.NewClient(opt)
-	t.Cleanup(func() { _ = rdb.Close() })
-	if err := rdb.Ping(context.Background()).Err(); err != nil {
-		t.Fatalf("redis at OPENRISK_REDIS_URL: %v", err)
-	}
-	return rdb
 }

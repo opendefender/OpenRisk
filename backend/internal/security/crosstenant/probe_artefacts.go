@@ -45,7 +45,6 @@ var artefactProbes = []Probe{
 // streamProbes are the server-sent-event routes. TestCrossTenant_SSE_Bounded
 // reads each for a bounded time; the generic runner never opens them.
 var streamProbes = []Probe{
-	stream("/api/v1/mitigations/events"),
 	stream("/api/v1/realtime/events"),
 }
 
