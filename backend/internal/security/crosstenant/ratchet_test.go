@@ -379,7 +379,7 @@ var openRRRemaining = map[string]int{
 	"RR-01": 39, // #1529, #1530: 38 routes + the integrations group (#1528 merged)
 	"RR-04": 3,  // #1519 (the 2 dashboard routes were removed by #1169)
 	"RR-05": 19, // #1531: 18 routes + the ai group (#1528 moved the evidences upload here from RR-01)
-	"RR-06": 2,  // #1531
+	"RR-06": 1,  // #1531 (#527 removed /mitigations/events)
 	"RR-08": 1,  // #1531
 	"RR-09": 2,  // #1532
 }
