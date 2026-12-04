@@ -1123,12 +1123,6 @@ func main() {
 	app.Post("/api/v1/scanner/agent/inventory", func(c *fiber.Ctx) error { return scannerHandler.AgentInventory(c) })
 	app.Post("/api/v1/scanner/agent/heartbeat", func(c *fiber.Ctx) error { return scannerHandler.AgentHeartbeat(c) })
 
-	// Mitigation SSE stream — mounted here (before the /api/v1 user middleware) so it
-	// escapes the JWT gate: native EventSource can't send a Bearer header, so the
-	// token is validated from ?token= inside the handler. Assigned in §5.7.
-	var mitigationEventsHandler *handlers.MitigationEventsHandler
-	app.Get("/api/v1/mitigations/events", func(c *fiber.Ctx) error { return mitigationEventsHandler.Stream(c) })
-
 	// Invitation preview / acceptance — mounted on `app` BEFORE the /api/v1 JWT
 	// gate, for the same reason as the scanner agent routes: `api.Use(Protected)`
 	// below is registered on the /api/v1 PREFIX and therefore wraps every route
@@ -2686,11 +2680,12 @@ func main() {
 		Quantifier: riskQuantifier,
 	}
 	reportService := appreport.NewService(reportRepo, reportSources).WithUserLookup(userRepo)
-	reportHandler := handlers.NewReportHandler(reportService, redisClientInstance)
+	reportHandler := handlers.NewReportHandler(reportService)
 
-	// The worker renders queued reports and publishes progress; the SSE endpoint
-	// forwards it. Without Redis the client falls back to polling, which the
-	// progress endpoint handles by sending the current state and closing.
+	// The worker renders queued reports and publishes progress on Redis. Since
+	// the progress SSE endpoint was removed (#527) nothing subscribes: clients
+	// poll GET /reports/:reportId. The publisher stays so report.* events can be
+	// added to the realtime hub without touching the worker.
 	reportWorker := workers.NewReportWorker(reportRepo, reportSources, zeroLogger).
 		WithOrgLookup(func(ctx context.Context, tenantID uuid.UUID) string {
 			if org, err := orgRepo.GetByID(ctx, tenantID); err == nil && org != nil {
@@ -2723,7 +2718,6 @@ func main() {
 	protected.Delete("/reports/:reportId", complianceControlRead, reportHandler.Delete)
 	protected.Get("/reports/:reportId/download", complianceControlRead, reportHandler.Download)
 	protected.Get("/reports/:reportId/verify", complianceControlRead, reportHandler.Verify)
-	protected.Get("/reports/:reportId/progress", complianceControlRead, reportHandler.Progress)
 	protected.Get("/reports/:reportId/versions", complianceControlRead, reportHandler.Versions)
 	protected.Get("/reports/:reportId/compare", complianceControlRead, reportHandler.Compare)
 	protected.Post("/reports/:reportId/comments", complianceControlRead, reportHandler.Comment)
@@ -3277,9 +3271,6 @@ func main() {
 	mitigationDetector := scanmitigation.NewDetector(database.DB, autoCompleteUC, ctiSubActionRepo, redisClientInstance, zeroLogger)
 	scanPipeline = scanPipeline.WithMitigationDetector(mitigationDetector)
 
-	// Assign the forward-declared SSE handler (route registered earlier on `app`,
-	// before the /api/v1 JWT middleware).
-	mitigationEventsHandler = handlers.NewMitigationEventsHandler(redisClientInstance, rsaKeys, jtiBlacklistChecker)
 	scanLock := scanpkg.NewScanLock(redisClientInstance)
 
 	scanConfigRepo := repository.NewGormScanConfigRepository(database.DB)
@@ -3341,7 +3332,6 @@ func main() {
 	protected.Get("/scanner/jobs/:id/preview", scannerRead, scannerHandler.GetScanPreview)
 	protected.Post("/scanner/jobs/:id/import", scannerImport, scannerHandler.ImportPreview)
 	protected.Post("/scanner/jobs/:id/ignore", scannerImport, scannerHandler.IgnorePreview)
-	protected.Get("/scanner/events", scannerRead, scannerHandler.StreamScanEvents)
 
 	// -------------------------------------------------------------------------
 	// Realtime event hub (W0-07) — the one stream every live surface reads.

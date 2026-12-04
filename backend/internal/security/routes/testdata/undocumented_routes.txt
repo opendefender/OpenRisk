@@ -135,7 +135,6 @@ POST /integrations/:id/test
 POST /invitations/accept
 GET /invitations/preview
 GET /mitigations
-GET /mitigations/events
 DELETE /mitigations/:id
 GET /mitigations/:id
 PATCH /mitigations/:id/reorder-subactions
@@ -216,7 +215,6 @@ GET /reports/:reportId
 POST /reports/:reportId/comments
 GET /reports/:reportId/compare
 GET /reports/:reportId/download
-GET /reports/:reportId/progress
 POST /reports/:reportId/transition
 GET /reports/:reportId/verify
 GET /reports/:reportId/versions
@@ -252,7 +250,6 @@ GET /scanner/configs
 POST /scanner/configs
 DELETE /scanner/configs/:id
 POST /scanner/configs/:id/registration-token
-GET /scanner/events
 POST /scanner/jobs/:id/ignore
 POST /scanner/jobs/:id/import
 GET /scanner/jobs/:id/preview
