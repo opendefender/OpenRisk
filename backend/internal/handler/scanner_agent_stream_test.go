@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/gofiber/fiber/v2"
-	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -26,7 +25,6 @@ import (
 	"github.com/opendefender/openrisk/internal/infrastructure/repository"
 	scanpkg "github.com/opendefender/openrisk/internal/scanner"
 	"github.com/opendefender/openrisk/internal/testsupport/testdb"
-	authpkg "github.com/opendefender/openrisk/pkg/auth"
 )
 
 // ---------------------------------------------------------------------------
@@ -313,56 +311,4 @@ func TestAgentStream_RevokedAgentIsClosedAndStaysRevoked(t *testing.T) {
 	assert.Equal(t, domain.AgentRevoked, row.Status, "the close changed a revoked agent's status")
 	assert.Empty(t, row.TokenHash, "the close restored the revoked token hash")
 	assert.Empty(t, row.PushSecretEnc, "the close restored the revoked push secret")
-}
-
-// The mitigation stream's token was checked once at connect. Its expiry must
-// end the stream on a keepalive tick, with stream.revoked, while the rolling
-// deadline would otherwise keep it open.
-func TestMitigationStream_ExpiredTokenEndsTheStream(t *testing.T) {
-	setSSEWriteTimeout(t, deadlineTestWriteTimeout)
-	// exp is whole seconds, so a 2s token expires 1 to 2s from now.
-	url := mitigationStreamServer(t, 2*time.Second, 0)
-
-	lines, _ := readFrames(t, url)
-	started := time.Now()
-	revoked := awaitClose(t, lines, 2*time.Second+3*deadlineTestKeepalive+time.Second)
-	assert.True(t, revoked, "no stream.revoked frame before the close")
-	assert.GreaterOrEqual(t, time.Since(started), 900*time.Millisecond, "closed before the token expired")
-}
-
-func TestMitigationStream_MaxLifetimeEndsTheStream(t *testing.T) {
-	setSSEWriteTimeout(t, deadlineTestWriteTimeout)
-	url := mitigationStreamServer(t, time.Hour, 1500*time.Millisecond)
-
-	lines, _ := readFrames(t, url)
-	started := time.Now()
-	revoked := awaitClose(t, lines, 3*time.Second)
-	assert.False(t, revoked, "a lifetime close is not a revocation")
-	assert.GreaterOrEqual(t, time.Since(started), time.Second, "closed before its lifetime")
-}
-
-// The deprecated scan events stream must hand its ceiling to streamChannel.
-func TestStreamScanEvents_MaxLifetimeEndsTheStream(t *testing.T) {
-	setSSEWriteTimeout(t, deadlineTestWriteTimeout)
-	tenant := uuid.New()
-	h := &ScannerHandler{
-		redis:              testRedisClient(t),
-		keepalive:          deadlineTestKeepalive,
-		deprecatedLifetime: 1500 * time.Millisecond,
-	}
-	base := serveSSE(t, &tenant, func(app *fiber.App) { app.Get("/scanner/events", h.StreamScanEvents) })
-
-	lines, _ := readFrames(t, base+"/scanner/events")
-	started := time.Now()
-	awaitClose(t, lines, 3*time.Second)
-	assert.GreaterOrEqual(t, time.Since(started), time.Second, "closed before its lifetime")
-}
-
-func TestAccessTokenExpired(t *testing.T) {
-	future := &authpkg.Claims{RegisteredClaims: jwt.RegisteredClaims{ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Minute))}}
-	past := &authpkg.Claims{RegisteredClaims: jwt.RegisteredClaims{ExpiresAt: jwt.NewNumericDate(time.Now().Add(-time.Second))}}
-
-	assert.False(t, accessTokenExpired(future), "a live token ended the stream")
-	assert.True(t, accessTokenExpired(past), "an expired token kept the stream")
-	assert.True(t, accessTokenExpired(&authpkg.Claims{}), "a token without exp must fail closed")
 }

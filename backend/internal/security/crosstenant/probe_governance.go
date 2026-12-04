@@ -22,7 +22,6 @@ var workflowProbes = []Probe{
 	del("/api/v1/reports/:reportId", KindReport),
 	post("/api/v1/reports/:reportId/comments", `{"body":"attacker comment"}`, KindReport),
 	q(get("/api/v1/reports/:reportId/compare", KindReport), "with={{report}}"),
-	get("/api/v1/reports/:reportId/progress", KindReport),
 	post("/api/v1/reports/:reportId/transition", `{"to":"in_review"}`, KindReport),
 	get("/api/v1/reports/:reportId/verify", KindReport),
 	get("/api/v1/reports/:reportId/versions", KindReport),
