@@ -40,7 +40,7 @@ a per-run canary. Tenant A's token is then pointed at B's ids.
 - The boot log holds no `tenantguard` line.
 
 Any 2xx, 5xx, 401 or 429 fails. A 400 or 422 fails unless that probe allows it,
-with a reason and a row below. `TestHarness_DetectsLeak` feeds 18 known-bad
+with a reason and a row below. `TestHarness_DetectsLeak` feeds 19 known-bad
 responses to the checker and requires each one to be rejected.
 
 A few values are not B's object but a name every tenant addresses the same way:
@@ -221,7 +221,7 @@ lands, or the stated reason. The owner signed this register on 2026-11-27 (D-130
 | RR-SAST-1 | Uploaded files are written 0640 and the CTI data directory 0755. Group and other read access on a shared host | low | #1521 | Accept: the image runs as one non-root user, `openrisk` (`Dockerfile:51`) |
 | RR-SAST-2 | 21 low gosec issues not triaged one by one | low | #1521 | Accept |
 | RR-DAST-1 | DAST is passive only, and it covers only the routes documented in `docs/openapi.yaml`. No active scan (injection, fuzzing) was run against a live stack | medium | #1121 (documentation); active scan not planned | Accept for v1.0: the cross-tenant suite and the input-validation audit (#1316) cover the active classes that matter most |
-| RR-SCOPE-1 | Not covered by the suite: cookie sessions (Bearer only), a principal in both tenants, the attacker's own object carrying B's id in the body, and the MFA enrolment branch (a new root is in its 7-day grace period) | medium | #1521 | Accept until #1521 |
+| RR-SCOPE-1 | Not covered by the suite: cookie sessions (Bearer only, except `/realtime/events`, probed with the session cookie and Bearer since #1531), a principal in both tenants, the attacker's own object carrying B's id in the body, and the MFA enrolment branch (a new root is in its 7-day grace period) | medium | #1521 | Accept until #1521 |
 
 ### RR-02 and RR-12: closure proof (#1520)
 
