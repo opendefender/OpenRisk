@@ -75,7 +75,7 @@ func buildReportApp(t *testing.T, tenantID uuid.UUID) *reportHarness {
 	}
 
 	svc := appreport.NewService(reportRepo, sources)
-	h := NewReportHandler(svc, nil) // no Redis: the progress endpoint must still work
+	h := NewReportHandler(svc)
 
 	complianceH := NewComplianceHandler(
 		appcompliance.NewCreateFrameworkUseCase(complianceRepo),

@@ -540,11 +540,9 @@ var decisions = []Decision{
 	{"/api/v1/cti/stats", PublicByDesign,
 		"three of the four counters are over the global CTI feed. The fourth — risks this tenant auto-created from CTI — IS tenant-scoped, on `tenant_id = ? AND source = 'cti_auto'`, and is computed only when the tenant local resolves, so an unresolved tenant yields zero rather than a global count"},
 
-	// --- Mitigations (2) --------------------------------------------------
+	// --- Mitigations (1) --------------------------------------------------
 	{"/api/v1/mitigations", Covered,
 		"crosstenant:GET /api/v1/mitigations; #1319. The live suite lists as tenant A while tenant B holds mitigations whose text carries a canary: A's body holds none of B's ids or canaries, and B's own control list shows B's mitigation. Previously Pending: assessed, not pinned: the handler refuses a zero tenant with 401 before touching the repository, and GormMitigationRepository.List opens with `tenant_id = ? AND deleted_at IS NULL` before any filter is applied. The `mine=true` filter takes the user from the authenticated context, so \"mine=<someone else>\" is not expressible. Unresolved: no test seeds a second tenant, and the filters are applied by string key onto the same query, which is where a future filter could widen it. Settled by a two-tenant test over List with each filter exercised"},
-	{"/api/v1/mitigations/events", Pending,
-		"assessed, not pinned, and structurally different from every other entry here: an SSE stream over a SHARED Redis channel (mitigation.auto_completed), filtered in Go per message on `evt.TenantID != tenantID`, with the tenant taken from a JWT validated out of the query string. The isolation is a comparison in the handler, not a WHERE clause — so a malformed payload that fails to unmarshal is skipped, but a payload published without a TenantID would compare against uuid.Nil. Unresolved: nothing asserts the filter. Settled by a test that publishes two tenants' events onto a stub bus and asserts one subscriber receives only its own"},
 
 	// --- Onboarding and activation (3) ------------------------------------
 	{"/api/v1/onboarding/state", Pending,
