@@ -172,6 +172,144 @@ func TestEvaluate_AllowedStatusPasses(t *testing.T) {
 	}
 }
 
+// TestEvaluate_ShortSuppliedIdsDoNotCutLongerOnes: an integer id A supplied
+// earlier ("8") must not be cut out of a longer supplied id, which would leave a
+// stub of B's canary in the body and fail as an echo. A real echo still fails.
+func TestEvaluate_ShortSuppliedIdsDoNotCutLongerOnes(t *testing.T) {
+	o := pass()
+	o.AttackStatus, o.RandomStatus, o.Allow = 201, 201, []int{201}
+	o.Foreign = []string{"xt-run1-b-"}
+	o.AttackBody = `{"ID":"xt-run1-b-scoreconfig-8d56d3"}`
+	o.Supplied = []string{"8", "56", "xt-run1-b-scoreconfig-8d56d3"}
+	if f := Evaluate(o); len(f) != 0 {
+		t.Fatalf("a body that only repeats the supplied id must pass, got %v", f)
+	}
+	o.AttackBody = `{"ID":"xt-run1-b-scoreconfig-8d56d3","other":"xt-run1-b-risk"}`
+	if f := Evaluate(o); !hasFailure(f, FailEcho) {
+		t.Fatalf("B's canary outside the supplied id must still fail as an echo, got %v", f)
+	}
+}
+
+// TestEvaluate_SharedNameOwnCanariesOnly: on a shared name, A's body may carry
+// A's own canary and nothing else, B's or another run's included.
+func TestEvaluate_SharedNameOwnCanariesOnly(t *testing.T) {
+	o := pass()
+	o.AttackStatus, o.RandomStatus, o.Allow = 200, 200, []int{200}
+	o.OwnPrefix = "xt-0a1b2c3d-a-"
+	o.AttackBody = `{"label":"xt-0a1b2c3d-a-assetschema"}`
+	if f := Evaluate(o); len(f) != 0 {
+		t.Fatalf("A's own canary must pass, got %v", f)
+	}
+	for _, body := range []string{
+		`{"label":"xt-0a1b2c3d-b-assetschema"}`,
+		`{"label":"xt-99887766-b-assetschema"}`,
+		`{"label":"xt-99887766-a-assetschema"}`,
+	} {
+		o.AttackBody = body
+		if f := Evaluate(o); !hasFailure(f, FailEcho) {
+			t.Errorf("%s: another tenant's canary must fail as an echo, got %v", body, f)
+		}
+	}
+}
+
+// TestEvaluate_ControlAllow: a typed control refusal counts only when it is a
+// listed status and differs from the attack's, and every other rule still holds.
+func TestEvaluate_ControlAllow(t *testing.T) {
+	refused := func() Observation {
+		o := pass()
+		o.ControlStatus, o.ControlAllow = 400, []int{400}
+		o.ControlMust, o.ControlBody = "no base_url to test", `{"error":"Integration has no base_url to test"}`
+		return o
+	}
+	o := refused()
+	if f := Evaluate(o); len(f) != 0 {
+		t.Fatalf("an allowed 400 control against a 404 attack must pass, got %v", f)
+	}
+
+	cases := []struct {
+		name string
+		obs  func() Observation
+		want string
+	}{
+		{"a control status not listed", func() Observation {
+			o := refused()
+			o.ControlStatus = 422
+			return o
+		}, FailVacuous},
+		{"the allowed status without the refusal text past the ownership check", func() Observation {
+			o := refused()
+			o.ControlBody = `{"error":"tenant has no scanner licence"}`
+			return o
+		}, FailVacuous},
+		{"no ControlMust at all", func() Observation {
+			o := refused()
+			o.ControlMust = ""
+			return o
+		}, FailVacuous},
+		{"no ControlAllow at all", func() Observation {
+			o := pass()
+			o.ControlStatus = 400
+			return o
+		}, FailVacuous},
+		{"the control answers what the attack answers", func() Observation {
+			o := refused()
+			o.AttackStatus, o.RandomStatus, o.Allow = 400, 400, []int{400}
+			return o
+		}, FailVacuous},
+		{"a collection cannot use it", func() Observation {
+			return Observation{Collection: true, ControlStatus: 400, AttackStatus: 200, ControlAllow: []int{400},
+				ControlMust: "x", ControlBody: "x"}
+		}, FailVacuous},
+		{"the attack still leaks", func() Observation {
+			o := refused()
+			o.AttackStatus, o.RandomStatus = 200, 200
+			return o
+		}, FailLeak},
+		{"the attack still answers differently from a random id", func() Observation {
+			o := refused()
+			o.RandomStatus = 403
+			return o
+		}, FailOracle},
+		{"B's object still changed", func() Observation {
+			o := refused()
+			o.AfterHash = "changed"
+			return o
+		}, FailMutation},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if f := Evaluate(c.obs()); !hasFailure(f, c.want) {
+				t.Fatalf("want %s, got %v", c.want, f)
+			}
+		})
+	}
+}
+
+// TestEvaluate_ShortSuppliedIdDoesNotBreakALongerOne (#1580): an integer id
+// supplied by an earlier probe must not cut a digit out of the score-config id
+// A supplied, which would leave B's canary prefix in the body as a false echo.
+func TestEvaluate_ShortSuppliedIdDoesNotBreakALongerOne(t *testing.T) {
+	o := pass()
+	o.AttackBody = `{"ID":"xt-b35ec16f-b-scoreconfig-95ef8b","Name":"attacker"}`
+	o.Foreign = []string{"xt-b35ec16f-b-"}
+	o.Supplied = []string{"8", "xt-b35ec16f-b-scoreconfig-95ef8b"}
+	if f := Evaluate(o); len(f) != 0 {
+		t.Fatalf("the supplied id read back must not fail, got %v", f)
+	}
+}
+
+// TestEvaluate_ShortSuppliedIdDoesNotHideALeak: removing a short supplied
+// value must not erase B's data that contains it.
+func TestEvaluate_ShortSuppliedIdDoesNotHideALeak(t *testing.T) {
+	o := pass()
+	o.AttackBody = `{"title":"xt-b35ec16f-b-risk"}`
+	o.Foreign = []string{"xt-b35ec16f-b-"}
+	o.Supplied = []string{"5"}
+	if f := Evaluate(o); len(f) == 0 {
+		t.Fatal("B's canary in A's body must fail even when a supplied integer appears in it")
+	}
+}
+
 // TestEvaluate_RequestsOwnIdsAreNotAnEcho: an error that repeats the id the
 // attacker supplied is not a leak.
 func TestEvaluate_RequestsOwnIdsAreNotAnEcho(t *testing.T) {

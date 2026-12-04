@@ -243,6 +243,24 @@ func TestRatchet_ProbesAreWellFormed(t *testing.T) {
 		if len(p.Allow) > 0 && (strings.TrimSpace(p.Reason) == "" || p.RegisterID == "") {
 			t.Errorf("%s: Allow needs a Reason and a RegisterID", id)
 		}
+		if len(p.ControlAllow) > 0 {
+			if strings.TrimSpace(p.Reason) == "" || p.RegisterID == "" {
+				t.Errorf("%s: ControlAllow needs a Reason and a RegisterID", id)
+			}
+			if strings.TrimSpace(p.ControlMust) == "" {
+				t.Errorf("%s: ControlAllow needs ControlMust, the refusal text past the ownership check", id)
+			}
+			if p.Collection {
+				t.Errorf("%s: a collection has no attack status to differ from, so it cannot use ControlAllow", id)
+			}
+		}
+		// Only a typed refusal past the ownership check can stand in for a 2xx:
+		// 403 and 404 are what the ownership check itself answers.
+		for _, s := range p.ControlAllow {
+			if s != 400 && s != 409 && s != 422 {
+				t.Errorf("%s: control status %d can never be allowed (only 400, 409, 422)", id, s)
+			}
+		}
 		for _, s := range p.Allow {
 			if s == 401 || s == 429 || s >= 500 {
 				t.Errorf("%s: %d can never be allowed", id, s)
