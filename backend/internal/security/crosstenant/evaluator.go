@@ -7,6 +7,7 @@ package crosstenant
 
 import (
 	"fmt"
+	"regexp"
 	"sort"
 	"strings"
 )
@@ -45,6 +46,23 @@ type Observation struct {
 	// Allow lists extra pass statuses for the attack, granted per probe with a
 	// reason and a register row.
 	Allow []int
+	// ControlAllow lists non-2xx statuses the control may answer, granted per
+	// probe with a reason and a register row, for a route that stops at an
+	// external system once it has found the owner's object. Such a control counts
+	// only when the attack answered a different status for the same id: the
+	// difference is the proof that the id resolved for B and not for A.
+	ControlAllow []int
+	// ControlMust is text an allowed control status must carry in its body: the
+	// refusal the route gives past its ownership check, so a 400 raised before
+	// the lookup cannot stand in for one raised after it. Required with
+	// ControlAllow (ratchet).
+	ControlMust string
+	// OwnPrefix, when set, is the canary prefix of A's own data ("xt-<run>-a-").
+	// A Shared probe addresses a name every tenant holds a row under, so a query
+	// that lost its tenant filter can return any tenant's row, including one of
+	// another run whose canary is not in Foreign. Every canary in A's body must
+	// then be A's own.
+	OwnPrefix string
 	// Foreign are B's ids and canaries; no A body may contain one.
 	Foreign []string
 	// Supplied are the ids the attacker put in the request itself. An error that
@@ -73,10 +91,20 @@ func Evaluate(o Observation) []string {
 	}
 
 	// 1. Control. No control, no coverage.
+	controlAllowed := false
+	for _, s := range o.ControlAllow {
+		if s == o.ControlStatus && o.ControlMust != "" && strings.Contains(o.ControlBody, o.ControlMust) {
+			controlAllowed = true
+		}
+	}
 	switch {
 	case o.ControlStatus == 429 || o.AttackStatus == 429 || o.RandomStatus == 429:
 		fail(FailLimit, "a request was rate limited; the run is invalid")
 		return out
+	case controlAllowed && !o.Collection && o.ControlStatus != o.AttackStatus:
+		// pass: B got past the ownership check to a typed refusal A never reached.
+	case controlAllowed:
+		fail(FailVacuous, "control answered %d, the same as the attack: it does not show that B's id resolved for B", o.ControlStatus)
 	case o.ControlStatus < 200 || o.ControlStatus > 299:
 		fail(FailVacuous, "control (B's own token) answered %d, not 2xx", o.ControlStatus)
 	case o.Collection && !o.Aggregate && !o.ControlHasB:
@@ -130,8 +158,19 @@ func Evaluate(o Observation) []string {
 	if hits := echoes(o.AttackBody, o.Foreign, o.Supplied); len(hits) > 0 {
 		fail(FailEcho, "A's response contains B data: %s", strings.Join(hits, ", "))
 	}
+	if o.OwnPrefix != "" {
+		for _, c := range canaryRe.FindAllString(o.AttackBody, -1) {
+			if c != o.OwnPrefix {
+				fail(FailEcho, "A's response to a shared name carries another tenant's canary %q", c)
+				break
+			}
+		}
+	}
 	return out
 }
+
+// canaryRe matches the prefix of a suite canary: xt-<run>-<principal>-.
+var canaryRe = regexp.MustCompile(`xt-[0-9a-f]{8}-[a-z]+-`)
 
 // echoes returns the foreign strings found in body once the request's own
 // values are removed. They are removed longest first: a short value (a
