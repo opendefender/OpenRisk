@@ -96,39 +96,50 @@ func (h *harness) runProbes(t *testing.T, probes []Probe) {
 	}
 	sort.Strings(names)
 
+	// The operations probes (probe_ops.go) have their own test, so each runs once.
+	ops := opsProbeSet()
 	for _, g := range names {
 		t.Run(g, func(t *testing.T) {
 			for _, p := range groups[g] {
-				t.Run(p.ID(), func(t *testing.T) {
-					o, supplied, err := h.observe(p)
-					if err != nil {
-						t.Fatalf("suite defect: %v", err)
-					}
-					o.Allow, o.ControlAllow, o.ControlMust = p.Allow, p.ControlAllow, p.ControlMust
-					for _, k := range p.Kinds {
-						if Kinds[k].Shared {
-							o.OwnPrefix = "xt-" + h.run + "-" + h.A.name + "-"
-						}
-					}
-					// Ids A supplied in any probe so far are not a leak when a
-					// later read shows them: A named them itself, so reading
-					// them back is not B's data surfacing. Writes that named a
-					// foreign id are refused with 404 since #1520, so this only
-					// covers ids a probe was allowed to echo.
-					h.supplied = append(h.supplied, supplied...)
-					o.Supplied = append([]string(nil), h.supplied...)
-					o.Foreign = h.B.foreign(h.run)
-					if fails := Evaluate(o); len(fails) > 0 {
-						for _, f := range fails {
-							t.Errorf("%s: %s", p.ID(), f)
-						}
-						t.Logf("evidence: attack=%d %.700q | random=%d | control=%d %.200q",
-							o.AttackStatus, o.AttackBody, o.RandomStatus, o.ControlStatus, o.ControlBody)
-					}
-				})
+				if ops[p.ID()] {
+					continue
+				}
+				t.Run(p.ID(), func(t *testing.T) { h.evaluateProbe(t, p) })
 			}
 		})
 	}
+}
+
+// evaluateProbe runs one probe and fails t with every rule it broke. It returns
+// the observation so a caller can assert more than the shared rules.
+func (h *harness) evaluateProbe(t *testing.T, p Probe) Observation {
+	t.Helper()
+	o, supplied, err := h.observe(p)
+	if err != nil {
+		t.Fatalf("suite defect: %v", err)
+	}
+	o.Allow, o.ControlAllow, o.ControlMust = p.Allow, p.ControlAllow, p.ControlMust
+	for _, k := range p.Kinds {
+		if Kinds[k].Shared {
+			o.OwnPrefix = "xt-" + h.run + "-" + h.A.name + "-"
+		}
+	}
+	// Ids A supplied in any probe so far are not a leak when a
+	// later read shows them: A named them itself, so reading
+	// them back is not B's data surfacing. Writes that named a
+	// foreign id are refused with 404 since #1520, so this only
+	// covers ids a probe was allowed to echo.
+	h.supplied = append(h.supplied, supplied...)
+	o.Supplied = append([]string(nil), h.supplied...)
+	o.Foreign = h.B.foreign(h.run)
+	if fails := Evaluate(o); len(fails) > 0 {
+		for _, f := range fails {
+			t.Errorf("%s: %s", p.ID(), f)
+		}
+		t.Logf("evidence: attack=%d %.700q | random=%d | control=%d %.200q",
+			o.AttackStatus, o.AttackBody, o.RandomStatus, o.ControlStatus, o.ControlBody)
+	}
+	return o
 }
 
 // observe runs one probe and records what happened. The order matters: B's read
@@ -308,7 +319,11 @@ func (h *harness) readPath(p Probe, ids map[Kind]string) string {
 // empty and could not show a foreign row.
 func (h *harness) seedBoth(t *testing.T) {
 	t.Helper()
+	ops := opsKindSet()
 	for k := range seeders {
+		if ops[k] {
+			continue
+		}
 		switch k {
 		case KindMitigationInReview, KindSubActionDone, KindIncidentPM:
 			continue
