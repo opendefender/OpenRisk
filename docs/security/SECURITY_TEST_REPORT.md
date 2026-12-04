@@ -114,15 +114,16 @@ make test-cross-tenant          # throwaway Postgres and Redis in Docker, then s
 CI runs it in the `cross-tenant-suite` job of `.github/workflows/ci.yml`. The job
 is required by the summary job.
 
-**Result.** Three consecutive local runs of `make test-cross-tenant` on a fresh
-database after #1528 and #1529, each with exit 0 and no `tenantguard` line in the
-boot log:
+**Result.** A local run of `scripts/ci/cross-tenant.sh` on a fresh Postgres 16
+database after #1528, #1529 and #1530 (merge e42e0f1b, 2026-12-04), with exit 0 and
+no `tenantguard` line in the boot log:
 ```
---- PASS: TestCrossTenant_Seeds (1.50s)
---- PASS: TestCrossTenant (4.52s)
---- PASS: TestCrossTenant_Compliance (1.64s)
---- PASS: TestCrossTenant_Vulnerabilities_Cti_AttackSurface (1.38s)
-ok  	github.com/opendefender/openrisk/internal/security/crosstenant	9.043s
+--- PASS: TestCrossTenant_Automation_Bulk_Notifications_Reports (1.73s)
+--- PASS: TestCrossTenant_Seeds (3.75s)
+--- PASS: TestCrossTenant (7.71s)
+--- PASS: TestCrossTenant_Compliance (2.46s)
+--- PASS: TestCrossTenant_Vulnerabilities_Cti_AttackSurface (2.24s)
+ok  	github.com/opendefender/openrisk/internal/security/crosstenant	17.883s
 ```
 `TestCrossTenant_Vulnerabilities_Cti_AttackSurface` holds the vulnerability, CTI,
 attack-surface, integration and vendor-link probes, one subtest per route. Every
