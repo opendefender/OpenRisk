@@ -45,14 +45,14 @@ written exemption, when a group has no passing probe, when a probe names a route
 that no longer exists, or when an exemption cites a register row that is not in
 this file.
 
-**Coverage** (502 routes in 60 groups, counted by the ratchet's own classifier):
+**Coverage** (500 routes in 60 groups, counted by the ratchet's own classifier):
 
 | Route class | Total | Probed live | of which allowed (row) | Exempt (row) | Exempt, nothing to name | Auto-exempt¹ |
 |---|---|---|---|---|---|---|
-| Parameterised | 236 | 191 | 4 | 30 | 1 | 14 |
-| Collection GET | 151 | 115 | 0 | 2 | 0 | 34 |
+| Parameterised | 235 | 190 | 4 | 30 | 1 | 14 |
+| Collection GET | 150 | 115 | 0 | 2 | 0 | 33 |
 | Write without an id in the path | 115 | 23 | 8 | 13 | 70 | 9 |
-| **Total** | **502** | **329** | **12** | **45** | **71** | **57** |
+| **Total** | **500** | **328** | **12** | **45** | **71** | **56** |
 
 ¹ The isolation registry records the route as public by design, machine-authenticated
 or self-scoped.
