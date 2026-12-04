@@ -6,17 +6,11 @@
 package handler
 
 import (
-	"bufio"
-	"context"
-	"encoding/json"
-	"fmt"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/google/uuid"
-	redisinfra "github.com/opendefender/openrisk/internal/infrastructure/redis"
 
 	appreport "github.com/opendefender/openrisk/internal/application/report"
 	"github.com/opendefender/openrisk/internal/domain"
@@ -24,20 +18,17 @@ import (
 )
 
 // ReportProgressChannel is the Redis channel the worker publishes progress on.
+// Nothing subscribes since GET /reports/:reportId/progress was removed (#527);
+// it is kept for a future report.* event on the realtime hub.
 const ReportProgressChannel = "report.progress"
 
 // ReportHandler serves the reporting engine.
 type ReportHandler struct {
-	svc   *appreport.Service
-	redis *redisinfra.Client
-
-	// keepalive overrides the progress stream's keepalive interval; zero keeps
-	// sseKeepaliveInterval. Only a test sets it (#962).
-	keepalive time.Duration
+	svc *appreport.Service
 }
 
-func NewReportHandler(svc *appreport.Service, rdb *redisinfra.Client) *ReportHandler {
-	return &ReportHandler{svc: svc, redis: rdb}
+func NewReportHandler(svc *appreport.Service) *ReportHandler {
+	return &ReportHandler{svc: svc}
 }
 
 // Catalogue GET /reports/types — what the configurator offers.
@@ -327,120 +318,4 @@ func (h *ReportHandler) Compare(c *fiber.Ctx) error {
 		return writeAppError(c, err)
 	}
 	return c.JSON(diff)
-}
-
-// Progress GET /reports/:id/progress — server-sent events while it renders.
-//
-// SSE rather than polling because the whole point of going asynchronous is that
-// the user watches something move. It still degrades: the client can poll GET
-// /reports/:id, and every event carries the same fields that read returns.
-func (h *ReportHandler) Progress(c *fiber.Ctx) error {
-	id, err := uuid.Parse(c.Params("reportId"))
-	if err != nil {
-		return c.Status(400).JSON(fiber.Map{"error": "invalid report id"})
-	}
-	tenant := tenantID(c)
-
-	// DEPRECATED (#347). There is NO streaming replacement — the realtime catalog
-	// has no report.* events — so the successor is the polling endpoint, which
-	// returns the same progress/step/run_state this stream pushes.
-	markSSEDeprecated(c, "/api/v1/reports/:reportId")
-
-	// Read once up front: a report that already finished must not leave the
-	// client watching an empty stream forever.
-	rep, err := h.svc.Get(c.UserContext(), tenant, id)
-	if err != nil {
-		return writeAppError(c, err)
-	}
-
-	c.Set("Content-Type", "text/event-stream")
-	c.Set("Cache-Control", "no-cache")
-	c.Set("Connection", "keep-alive")
-	c.Set("X-Accel-Buffering", "no")
-
-	initial, _ := json.Marshal(fiber.Map{
-		"report_id": rep.ID, "progress": rep.Progress,
-		"step": rep.Step, "run_state": rep.RunState,
-	})
-	terminal := rep.RunState.Terminal()
-	// Read off the request before the writer starts; it runs after this returns.
-	jti := streamJTI(c)
-	extendDeadline := sseWriteDeadline(c)
-	keepaliveEvery := sseKeepaliveOr(h.keepalive)
-
-	c.Context().SetBodyStreamWriter(func(w *bufio.Writer) {
-		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
-
-		extendDeadline()
-		fmt.Fprintf(w, "data: %s\n\n", initial)
-		if err := w.Flush(); err != nil {
-			return
-		}
-		if terminal {
-			return // nothing more will happen; closing beats an idle connection
-		}
-		if h.redis == nil {
-			return // no live channel on this deployment; the client polls instead
-		}
-
-		pubsub := h.redis.Subscribe(ctx, ReportProgressChannel)
-		defer pubsub.Close()
-		msgs := pubsub.Channel()
-
-		keepalive := time.NewTicker(keepaliveEvery)
-		defer keepalive.Stop()
-		// A hard ceiling: a render that never finishes must not hold a connection
-		// open for the life of the process.
-		deadline := time.After(10 * time.Minute)
-
-		for {
-			select {
-			case <-deadline:
-				return
-			case msg, ok := <-msgs:
-				if !ok {
-					return
-				}
-				var evt struct {
-					TenantID string `json:"tenant_id"`
-					ReportID string `json:"report_id"`
-					Progress int    `json:"progress"`
-					Step     string `json:"step"`
-					RunState string `json:"run_state"`
-				}
-				if err := json.Unmarshal([]byte(msg.Payload), &evt); err != nil {
-					continue
-				}
-				// Filter by tenant AND report: the channel is shared, and a client
-				// watching its own report must never see another tenant's progress.
-				if evt.TenantID != tenant.String() || evt.ReportID != id.String() {
-					continue
-				}
-				extendDeadline()
-				fmt.Fprintf(w, "data: %s\n\n", msg.Payload)
-				if err := w.Flush(); err != nil {
-					return
-				}
-				if domain.ReportRunState(evt.RunState).Terminal() {
-					return
-				}
-			case <-keepalive.C:
-				// Re-authorize on the tick, bounding revocation to one interval
-				// rather than the render's whole lifetime (#345).
-				if sseSessionRevoked(jti) {
-					extendDeadline()
-					fmt.Fprint(w, "event: stream.revoked\ndata: {\"reason\":\"session_revoked\"}\n\n")
-					_ = w.Flush()
-					return
-				}
-				extendDeadline()
-				fmt.Fprint(w, ": keepalive\n\n")
-				if err := w.Flush(); err != nil {
-					return
-				}
-			}
-		}
-	})
-	return nil
 }
