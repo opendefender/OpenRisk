@@ -26,7 +26,12 @@ func jb(v any) string {
 
 var seeders map[Kind]seeder
 
-func init() { seeders = seederTable() }
+func init() {
+	seeders = seederTable()
+	for k, s := range opsSeeders() {
+		seeders[k] = s
+	}
+}
 
 func seederTable() map[Kind]seeder {
 	return map[Kind]seeder{
