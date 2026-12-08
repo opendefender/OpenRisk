@@ -5,94 +5,9 @@ recommends, and surfaces these in the daily brief. Run `/decide` to clear them.
 
 ## Open
 
-### D-124 — Launch scope: reverse D-054 to option A · raised 2026-11-24
-**Raised by** — `/plan-milestone` for `v1.0 — Launch` (milestone #21), po-openrisk with
-tech-lead on sequencing. Reversing an owner decision is the owner's call.
+No open decision on 2026-12-08.
 
-**Context** — D-054 kept every release train in scope for January, against the
-recommendation (A). On 2026-11-24, 7.5 weeks remain. 498 issues are open; about 240 are
-created and 120 closed per month. Most of the Evidence Fabric engine already merged
-(#553, #554, #555 slices 1–2, #811, #809, #487). The milestone holds 51 issues (about
-92 PR-equivalents) against an estimated 90–110 of launch capacity.
-
-**Options**
-- **A — Trust + canonical-model GRC slice + Evidence Fabric.** Releases 1.3, 1.5, 1.6 and
-  the vision issues come after the launch. Cut from the launch, kept in Release 1.4:
-  #556 and the pack-upgrade chain #1484/#1487–#1489 (L+, plus licence clearance of ISO and
-  SOC 2 text, #1479), #1451, #1456.
-- **C — keep every train** (D-054 as decided). Does not fit; none of the trains finishes.
-
-**Recommendation** — **A.** It is the path tech-lead measured as fitting:
-#1450 → #489 → #488/#233 on the release candidate, about 2–2.5 sprints.
-
-**Cost of delay** — High. Every week raises the risk that v1.1.0 ships without the install
-and audit proofs a pilot tests first.
-
-**Blocks** — nothing already applied is lost if overturned: issues moved into #21 go back
-to their train with `gh issue edit <n> --milestone "<train>"`.
-
-### D-125 — What 18 January 2027 is · raised 2026-11-24
-**Raised by** — `/plan-milestone`. The GA date is the owner's (D-054 asked for it and
-never received it).
-
-**Context** — D-054 proposed 18 January as the GA. A paid hosted GA needs the external
-penetration test of D-051, which has not been quoted yet, and a legal entity to invoice.
-
-**Options**
-- **(a) 18 January = open-source v1.1.0 stable + Design Partner pilots on synthetic data
-  (D-051).** Hosted paid GA in Q2 2027, after the pentest.
-- **(b) 18 January = hosted paid GA.**
-
-**Recommendation** — **(a).**
-
-**Cost of delay** — Medium. The pilots (#494) and the announce kit (#1090) are organised
-around a date.
-
-**Blocks** — #1504 (v1.1.0 stable cut), #1090.
-
-### D-126 — Signing key of the sealed audit pack (#489) · raised 2026-11-24
-**Raised by** — tech-lead sequencing review. Crypto design: agents may decide it under
-D-089 with an ADR; it is listed here so the owner can overturn it.
-
-**Context** — #489 (sealed audit pack) is on the launch critical path and asks for a
-detached signature. The repository has no signing-key infrastructure: no Ed25519 or ECDSA
-signer outside `internal/auth/token.go`. Undecided: whose key signs, how a self-hoster
-generates and rotates it, how a third party verifies a pack offline.
-
-**Options**
-- **A — per-instance Ed25519 key generated at install**, public key published by the
-  instance, standalone offline verifier script. Go standard library only (`crypto/ed25519`).
-- **B — operator-supplied key** only.
-- **C — hosted signing service.** Costs money; escalation required.
-
-**Recommendation** — **A**, shipped in two stages: export plus a SHA-256 manifest first,
-signature second. If stage 2 misses 9 January, v1.1.0 ships with the manifest only and the
-claim matrix says so (rule 12).
-
-**Cost of delay** — High. #489 is on the critical path; it must be refined by 28 November.
-
-**Blocks** — #489 stage 2.
-
-### D-127 — Wave-P0 gates that do not block an open-source launch · raised 2026-11-24
-**Raised by** — `/plan-milestone`. The meaning of the wave-family `priority:P0` (D-003,
-"blocks the launch") changes by owner decision only.
-
-**Context** — #340 (enterprise-scale benchmarks: 10 tenants, 500k evidence records),
-#351 (real mobile and WebKit E2E), #346 (alert rules fired on a real Prometheus stack)
-and #232 (WCAG 2.1 gate, subsumed by #339) carry `priority:P0`. Under D-125 (a) they gate
-the hosted GA, not the open-source v1.1.0. Wave 7 holds 134 issues; only the launch keepers
-left it.
-
-**Options**
-- **A — move the four to `priority:P1`**, comment "hosted-GA gate, D-125/D-127" on each,
-  keep Wave 7 as the post-launch polish bucket.
-- **B — keep them P0 and move the date.**
-
-**Recommendation** — **A.** No `tier:` label changes in either option.
-
-**Cost of delay** — Medium. The board keeps ordering work that does not ship on 18 January.
-
-**Blocks** — the label change on #340, #351, #346, #232 (not applied).
+---
 
 ## Resolved
 
@@ -157,6 +72,287 @@ decision says. This needs its own issue.
 
 **Overturn by** — choosing B or a hard cut-over before the #1052 PR merges. After the merge,
 a new decision is needed, because agents will hold typed tokens.
+
+### D-137 — Who pays for the production hosting of 18 January · raised and decided 2026-12-08
+**Decided (owner, 2026-12-08)** — **A: the owner pays a VPS personally** for the hosted
+launch (one server, PostgreSQL with backups, off-site backup storage, domain and TLS), moved
+to the legal entity once it exists (D-136). Option B (free credits) is not pursued.
+
+**Rationale (owner)** — keeps a hosted launch on 18 January at a cost the owner carries.
+
+**Consequence recorded by po-openrisk** — provisioning is #1591, ready before the freeze on
+4 January; the owner buys the VPS, domain and storage, agents never enter payment details
+or create the provider account. The provider and region are recorded on #1591 because data
+location matters for the pilots' jurisdictions.
+
+**Overturn by** — moving to another provider through the restore runbook of #1591.
+
+**Raised by** — `/decide` on 2026-12-08, left open by D-136. Spends money: owner only.
+
+**Context** — the hosted service opens on 18 January without revenue (D-136). It needs a
+server, PostgreSQL with backups, off-site backup storage and a domain with TLS, and its
+restore must be timed before the freeze on 4 January (#488, #320).
+
+**Options**
+- **A — the owner pays a small VPS budget personally** (one server plus off-site backups,
+  sized for the pilots), moved to the entity when it exists.
+- **B — use free credits** of a cloud provider (startup or open-source programmes); time to
+  approval is uncertain.
+- **C — no hosted service on 18 January**: the launch is the open-source v1.1.0 and
+  self-hosted pilots; hosting opens with the entity.
+
+**Recommendation** — **A**, with B applied for in parallel: it is the only option that keeps
+a hosted launch on 18 January.
+
+**Cost of delay** — High. The stack must exist before 4 January for #1589 and #488 to run
+against it.
+
+**Blocks** — the hosted production stack on #815, #488 on production, #1589 timing.
+
+### D-136 — Invoicing entity and hosting budget for the hosted paid GA (D-125 b) · raised and decided 2026-12-08
+**Decided (owner, 2026-12-08)** — **C for the paid part: no legal entity exists, and none is
+created before the launch.** The entity is created after the launch, once the product has
+traction. Until then nothing is invoiced.
+
+**Rationale (owner)** — no fixed costs before the product proves itself.
+
+**Consequence recorded by po-openrisk** — 18 January is a **hosted launch without
+invoicing**: the hosted service opens for the pilots and early users free of charge. D-125 (b)
+stands for the date and the hosted service; its "paid" part waits for the entity. No public
+surface may offer a paid plan, take a payment or show a price as purchasable before the entity
+exists (rule 12); `PRICING.md` and the billing routes stay inert for payment (#1037 stays a
+launch fix). The privacy policy and terms name the owner as the person responsible until the
+entity exists (legal-counsel to confirm). The hosting budget is not settled by this answer:
+raised as **D-137**.
+
+**Overturn by** — creating the entity; invoicing then starts from the next billing cycle.
+
+**Raised by** — `/decide` on 2026-12-08: split from D-135, which settled the pentest only.
+Spends money and is a legal commitment: owner only.
+
+**Context** — a paid GA on 18 January needs a legal entity that issues invoices (and its
+country, which sets VAT and data-protection duties) and a production hosting budget with
+backups and a tested restore (#488, #320).
+
+**Options**
+- **A — use an existing entity of the owner** and a hosting budget sized for the pilots;
+  invoices start on 18 January.
+- **B — create the entity first**; the hosted service opens on 18 January, invoicing starts
+  when the entity exists.
+- **C — move the paid part of the GA** to when both exist; the hosted service runs free for
+  the pilots until then.
+
+**Recommendation** — **B** if no entity exists today: it keeps the date for the product and
+avoids invoicing without a valid entity.
+
+**Cost of delay** — High. Hosting must be provisioned and its restore timed before the freeze
+on 4 January.
+
+**Blocks** — #1504 as a paid GA, #1090, the hosted production stack on #815.
+
+### D-135 — Spend the hosted paid GA of 18 January needs (D-125 b) · raised and decided 2026-12-08
+**Decided (owner, 2026-12-08)** — **neither A, B nor C as written: the launch penetration
+test is run by the owner and by a second tester the owner names, not by a firm.** An
+independent firm tests later, once the product has traction and revenue.
+
+**Rationale (owner)** — no spend before revenue; the firm test comes when the product's
+importance justifies it.
+
+**What this changes in D-051** — D-051 said "an external penetration test" before production
+data. From 2026-12-08 the gate before production data is the internal and peer test of
+#1589 (scope of D-051 unchanged, staging and synthetic data only, written authorisation for
+the second tester, no critical or high finding open). The independent test is #1590, with
+its trigger.
+
+**Consequence recorded by po-openrisk** — no public surface may call the launch test
+independent, external or third-party (rule 12); `SECURITY.md` and the claim matrix say
+"internal and peer test" with its date (#1589 criterion 5). A supervised buyer that asks for
+an independent report is a trigger of #1590.
+
+**Not decided here** — the invoicing entity and the hosting budget, raised as **D-136**.
+
+**Overturn by** — the owner commissioning a firm at any time (#1590).
+
+**Raised by** — `/decide` on 2026-12-08, as the consequence of D-125 (b). Spends money:
+owner only.
+
+**Context** — D-051 requires an external penetration test before any production data; its
+scope is fixed (auth and sessions, tenant isolation, file and import endpoints, Helm and
+self-host) but no quote was collected. A paid GA also needs a legal entity that invoices,
+and production hosting with backups (#488, #320). Six weeks remain; a pentest is usually
+booked two to four weeks ahead and runs one to two weeks, plus fix time.
+
+**Options**
+- **A — commission the pentest this week** (collect two quotes, book the earliest slot),
+  confirm the invoicing entity and the hosting budget; GA on 18 January if the report has
+  no open critical or high finding.
+- **B — keep 18 January for the GA, take customers on synthetic data only until the
+  pentest report** (D-051 holds; invoices start after the report).
+- **C — move the hosted GA** to the first date the pentest report allows.
+
+**Recommendation** — **A**, with **B** as the fallback if no slot is available before
+4 January: D-051 is a promise already made to the pilots and cannot be skipped.
+
+**Cost of delay** — Very high. Every week without a booked pentest pushes the date at which
+production data may enter the platform.
+
+**Blocks** — taking production data on the hosted service; #1504 as a GA release; #1090.
+
+### D-134 — Code signing for OpenRisk Desktop installers (#1582) · decided 2026-12-08
+**Decided (owner, 2026-12-08)** — **B for now: no purchase.** Signing (Apple Developer
+Program, Windows signing) is bought later, once the product has revenue.
+
+**Question** — buy code signing so the desktop preview installs without SmartScreen and
+Gatekeeper warnings, or ship unsigned?
+
+**Options** — A: Apple Developer Program (99 USD/year) and Azure Trusted Signing (about
+10 USD/month) or an OV certificate, signed preview on Windows, macOS and Linux. B: no
+purchase, unsigned Linux and Windows preview, no macOS build.
+
+**Consequence** — the 18 January desktop release, if any, is an **unsigned preview** for
+Linux and Windows only, stated in the release notes; no macOS build is published (#1584
+criterion 2, rule 12). The auto-update signature of #1584 does not depend on this purchase.
+
+**Overturn by** — the owner buying signing; #1584 then signs from the next release.
+
+### D-127 — Wave-P0 gates that do not block an open-source launch · raised 2026-11-24, decided 2026-12-08
+**Decided (owner, 2026-12-08)** — **A, as recommended**: #340, #351, #346 and #232 do not
+block 18 January and keep `priority:P1-high` (the wave-family P0 was already retired by
+D-128, so no label changes). Each carries a comment naming this decision.
+
+**Rationale (owner)** — the date does not move (option B was "keep them P0 and move the
+date").
+
+**Note** — the recommendation assumed D-125 (a). With D-125 (b) these four are hosted
+hardening gates that the owner chose to ship without; they stay on the board right after
+the launch, and no public claim covers them (rule 12).
+
+**Overturn by** — relabelling the four issues; cheap.
+
+**Raised by** — `/plan-milestone`. The meaning of the wave-family `priority:P0` (D-003,
+"blocks the launch") changes by owner decision only.
+
+**Context** — #340 (enterprise-scale benchmarks: 10 tenants, 500k evidence records),
+#351 (real mobile and WebKit E2E), #346 (alert rules fired on a real Prometheus stack)
+and #232 (WCAG 2.1 gate, subsumed by #339) carry `priority:P0`. Under D-125 (a) they gate
+the hosted GA, not the open-source v1.1.0. Wave 7 holds 134 issues; only the launch keepers
+left it.
+
+**Options**
+- **A — move the four to `priority:P1`**, comment "hosted-GA gate, D-125/D-127" on each,
+  keep Wave 7 as the post-launch polish bucket.
+- **B — keep them P0 and move the date.**
+
+**Recommendation** — **A.** No `tier:` label changes in either option.
+
+**Cost of delay** — Medium. The board keeps ordering work that does not ship on 18 January.
+
+**Blocks** — the label change on #340, #351, #346, #232 (not applied).
+
+### D-126 — Signing key of the sealed audit pack (#489) · raised 2026-11-24, decided 2026-12-08
+**Decided (owner, 2026-12-08)** — **A, as recommended**: a per-instance Ed25519 key generated
+at install, the public key published by the instance, a standalone offline verifier, Go
+standard library only (`crypto/ed25519`). Two stages: export plus a SHA-256 manifest first,
+signature second. If stage 2 misses 9 January, the release ships with the manifest only and
+the claim matrix says so (rule 12).
+
+**Rationale** — no spend, no new dependency, and a third party can verify a pack without
+reaching our infrastructure.
+
+**Overturn by** — before #489 stage 2 merges; after that, a key-format migration and an ADR.
+
+**Raised by** — tech-lead sequencing review. Crypto design: agents may decide it under
+D-089 with an ADR; it is listed here so the owner can overturn it.
+
+**Context** — #489 (sealed audit pack) is on the launch critical path and asks for a
+detached signature. The repository has no signing-key infrastructure: no Ed25519 or ECDSA
+signer outside `internal/auth/token.go`. Undecided: whose key signs, how a self-hoster
+generates and rotates it, how a third party verifies a pack offline.
+
+**Options**
+- **A — per-instance Ed25519 key generated at install**, public key published by the
+  instance, standalone offline verifier script. Go standard library only (`crypto/ed25519`).
+- **B — operator-supplied key** only.
+- **C — hosted signing service.** Costs money; escalation required.
+
+**Recommendation** — **A**, shipped in two stages: export plus a SHA-256 manifest first,
+signature second. If stage 2 misses 9 January, v1.1.0 ships with the manifest only and the
+claim matrix says so (rule 12).
+
+**Cost of delay** — High. #489 is on the critical path; it must be refined by 28 November.
+
+**Blocks** — #489 stage 2.
+
+### D-125 — What 18 January 2027 is · raised 2026-11-24, decided 2026-12-08
+**Decided (owner, 2026-12-08)** — **(b): 18 January 2027 is the hosted, paid GA**, against
+the recommendation (a).
+
+**Rationale (owner)** — the launch is a commercial one, not only an open-source release.
+
+**Consequence recorded by po-openrisk** — D-051 says an external penetration test happens
+before any production data enters the platform; a paid hosted GA takes production data. The
+pentest, the legal entity that invoices, and the hosting spend are therefore launch
+prerequisites. They spend money and are raised as **D-135** under Open. #1504 (v1.1.0 stable)
+and #1090 (announce kit) are planned against a hosted GA.
+
+**Overturn by** — choosing (a) before the announcement; nothing public depends on it yet.
+
+**Raised by** — `/plan-milestone`. The GA date is the owner's (D-054 asked for it and
+never received it).
+
+**Context** — D-054 proposed 18 January as the GA. A paid hosted GA needs the external
+penetration test of D-051, which has not been quoted yet, and a legal entity to invoice.
+
+**Options**
+- **(a) 18 January = open-source v1.1.0 stable + Design Partner pilots on synthetic data
+  (D-051).** Hosted paid GA in Q2 2027, after the pentest.
+- **(b) 18 January = hosted paid GA.**
+
+**Recommendation** — **(a).**
+
+**Cost of delay** — Medium. The pilots (#494) and the announce kit (#1090) are organised
+around a date.
+
+**Blocks** — #1504 (v1.1.0 stable cut), #1090.
+
+### D-124 — Launch scope: reverse D-054 to option A · raised 2026-11-24, decided 2026-12-08
+**Decided (owner, 2026-12-08)** — **C: keep every release train in scope**, against the
+recommendation A. D-054 stands. Nothing moves out of `v1.0 — Launch` and no train is cut.
+
+**Rationale (owner)** — the launch keeps its full promise; the board orders the work, the
+owner accepts that trains may be partly done on 18 January.
+
+**Consequence recorded by po-openrisk** — the measured load (about 92 PR-equivalents
+against 90–110 of capacity, before the buffer weeks) does not fit; under rule 12 anything
+unfinished on 18 January is not announced as shipped. The critical path #1450 → #489 →
+#488/#233 keeps first place on the board (#815).
+
+**Overturn by** — `gh issue edit <n> --milestone "<train>"` on the issues A would cut.
+
+**Raised by** — `/plan-milestone` for `v1.0 — Launch` (milestone #21), po-openrisk with
+tech-lead on sequencing. Reversing an owner decision is the owner's call.
+
+**Context** — D-054 kept every release train in scope for January, against the
+recommendation (A). On 2026-11-24, 7.5 weeks remain. 498 issues are open; about 240 are
+created and 120 closed per month. Most of the Evidence Fabric engine already merged
+(#553, #554, #555 slices 1–2, #811, #809, #487). The milestone holds 51 issues (about
+92 PR-equivalents) against an estimated 90–110 of launch capacity.
+
+**Options**
+- **A — Trust + canonical-model GRC slice + Evidence Fabric.** Releases 1.3, 1.5, 1.6 and
+  the vision issues come after the launch. Cut from the launch, kept in Release 1.4:
+  #556 and the pack-upgrade chain #1484/#1487–#1489 (L+, plus licence clearance of ISO and
+  SOC 2 text, #1479), #1451, #1456.
+- **C — keep every train** (D-054 as decided). Does not fit; none of the trains finishes.
+
+**Recommendation** — **A.** It is the path tech-lead measured as fitting:
+#1450 → #489 → #488/#233 on the release candidate, about 2–2.5 sprints.
+
+**Cost of delay** — High. Every week raises the risk that v1.1.0 ships without the install
+and audit proofs a pilot tests first.
+
+**Blocks** — nothing already applied is lost if overturned: issues moved into #21 go back
+to their train with `gh issue edit <n> --milestone "<train>"`.
 
 ### D-133 — Remove the legacy SSE endpoints in the next release, not "1.2.0" (#527) · decided 2026-12-02
 **Decided (agent, 2026-12-02)** — #527.
