@@ -1316,6 +1316,10 @@ func main() {
 	// so it is deliberately not a boot-time required secret. Neither the key nor
 	// the hash is ever logged.
 	operatorKeyHash := os.Getenv("OPENRISK_OPERATOR_KEY_HASH")
+	if operatorKeyHash != "" && !middleware.OperatorKeyHashUsable(operatorKeyHash) {
+		// Never print the value: it is secret-adjacent.
+		zeroLogger.Warn().Msg("OPENRISK_OPERATOR_KEY_HASH is set but is not a valid SHA-256 hex digest of a non-empty key; POST /billing/change-plan stays closed")
+	}
 	planChangeUC := billingapp.NewChangePlanUseCase(
 		repository.NewGormPlanChangeRepository(database.DB, repository.NewGormAuditChainRepository(database.DB)),
 	).WithCache(entitlementService)
