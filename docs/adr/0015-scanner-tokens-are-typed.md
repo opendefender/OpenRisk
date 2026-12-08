@@ -96,3 +96,23 @@ Harder:
   legacy shape is already refused as a session from the first request.
 - **Ending the dual-accept window on an `iat` date in code.** The deploy date is unknown at
   merge, and natural expiry bounds the window anyway.
+
+## Addendum — the agent token rotates itself (D-139, #1594, 2026-12-08)
+
+As shipped by this ADR, an agent token lives 7 days and nothing renews it, so every agent
+stops 7 days after enrolment. D-139 adds rotation without changing the type taxonomy:
+
+- `POST /api/v1/scanner/agent/token/rotate`, authenticated by `authenticateAgent` with
+  `scanner:stream`, mints a new `SCANNER_AGENT` token for the agent row that authenticated.
+  A legacy untyped token presented there receives a typed one.
+- **Rotation is staged.** The new hash goes to `pending_token_hash`. The current token stays
+  valid until the pending one is first presented, and that first use promotes it in one
+  guarded UPDATE. Exactly one `token_hash` is current at any moment. The liveness writes, the
+  SSE re-check and `Revoke` keep their single-statement guards, and `Revoke` also clears the
+  pending hash.
+- The agent rotates at half the TTL and persists the token before it first uses it. It treats
+  a 401 as terminal only when a rotation with the current token is also refused.
+- A self-renewing credential can be renewed by whoever holds it. The 7-day bound on a stolen
+  token becomes "until revoked". Revocation and the real agent being displaced are the
+  controls. Revoking an agent when a superseded token is presented again (reuse detection)
+  was deferred, because in-flight requests would trigger it falsely.
