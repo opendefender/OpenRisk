@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -30,10 +31,13 @@ import (
 
 // POST /scanner/agent/token/rotate (D-139, #1594).
 
+const rotateTestSecret = "push-secret-1594"
+
 type rotateEnv struct {
-	h    *ScannerHandler
-	repo *repository.GormScannerAgentRepository
-	keys *authpkg.RSAKeys
+	h      *ScannerHandler
+	repo   *repository.GormScannerAgentRepository
+	keys   *authpkg.RSAKeys
+	encSec string // rotateTestSecret, encrypted as the register use case stores it
 }
 
 // newRotateEnv wires the real use cases over the SQLite agent table. ttl, when
@@ -44,7 +48,7 @@ func newRotateEnv(t *testing.T, ttl time.Duration) *rotateEnv {
 	keys := testSigningKeys(t)
 	cipher, err := scanapp.NewCredentialCipher([]byte("0123456789abcdef0123456789abcdef"))
 	require.NoError(t, err)
-	rotate := scanapp.NewRotateAgentTokenUseCase(repo, keys)
+	rotate := scanapp.NewRotateAgentTokenUseCase(repo, keys, cipher)
 	register := scanapp.NewRegisterAgentUseCase(repo, keys, cipher)
 	if ttl > 0 {
 		rotate.WithTokenTTL(ttl)
@@ -54,7 +58,9 @@ func newRotateEnv(t *testing.T, ttl time.Duration) *rotateEnv {
 		agentRepo: repo, rsaKeys: keys, cipher: cipher,
 		register: register, heartbeat: scanapp.NewHeartbeatAgentUseCase(repo),
 	}).WithTokenRotation(rotate).WithHeartbeatLimiter(middleware.NewRateLimitStore())
-	return &rotateEnv{h: h, repo: repo, keys: keys}
+	enc, err := cipher.EncryptString(rotateTestSecret)
+	require.NoError(t, err)
+	return &rotateEnv{h: h, repo: repo, keys: keys, encSec: enc}
 }
 
 type rotateReply struct {
@@ -89,9 +95,43 @@ func (e *rotateEnv) call(t *testing.T, method, path, token string, body []byte, 
 	}
 }
 
+// rotate sends a correctly signed rotation for the agent the token names.
 func (e *rotateEnv) rotate(t *testing.T, token string) rotateReply {
 	t.Helper()
-	return e.call(t, "POST", "/scanner/agent/token/rotate", token, nil, e.h.AgentTokenRotate)
+	id := uuid.New().String()
+	if claims, err := authpkg.ValidateToken(e.keys, token, nil); err == nil {
+		id = claims.Sub.String()
+	}
+	body, sig := signedRotation(id, time.Now(), rotateTestSecret)
+	return e.rotateRaw(t, token, body, sig)
+}
+
+func (e *rotateEnv) rotateRaw(t *testing.T, token string, body []byte, sig string) rotateReply {
+	t.Helper()
+	app := fiber.New()
+	app.Post("/scanner/agent/token/rotate", e.h.AgentTokenRotate)
+	req := httptest.NewRequest("POST", "/scanner/agent/token/rotate", bytes.NewReader(body))
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if sig != "" {
+		req.Header.Set("X-OpenRisk-Signature", sig)
+	}
+	resp, err := app.Test(req, -1)
+	require.NoError(t, err)
+	defer func() { _ = resp.Body.Close() }()
+	raw, _ := io.ReadAll(resp.Body)
+	out := map[string]any{}
+	_ = json.Unmarshal(raw, &out)
+	return rotateReply{Status: resp.StatusCode, Raw: string(raw), Body: out, Header: map[string]string{
+		"Cache-Control": resp.Header.Get("Cache-Control"), "Retry-After": resp.Header.Get("Retry-After"),
+	}}
+}
+
+func signedRotation(agentID string, at time.Time, secret string) ([]byte, string) {
+	body, _ := json.Marshal(map[string]string{"agent_id": agentID, "timestamp": at.UTC().Format(time.RFC3339)})
+	return body, scanpkg.SignPush(secret, body)
 }
 
 func (e *rotateEnv) beat(t *testing.T, token string) int {
@@ -101,7 +141,10 @@ func (e *rotateEnv) beat(t *testing.T, token string) int {
 
 func (e *rotateEnv) seed(t *testing.T) (*domain.ScannerAgent, string) {
 	t.Helper()
-	return seedTokenAgent(t, e.repo, e.keys)
+	agent, token := seedTokenAgent(t, e.repo, e.keys)
+	agent.PushSecretEnc = e.encSec
+	require.NoError(t, e.repo.Update(context.Background(), agent))
+	return agent, token
 }
 
 func (e *rotateEnv) row(t *testing.T, a *domain.ScannerAgent) *domain.ScannerAgent {
@@ -143,7 +186,7 @@ func TestRotateAgentToken_Success(t *testing.T) {
 	assert.NotContains(t, r.Body, "push_secret", "the push secret does not rotate")
 
 	row := e.row(t, agent)
-	assert.Equal(t, "secret", row.PushSecretEnc, "push secret unchanged")
+	assert.Equal(t, e.encSec, row.PushSecretEnc, "push secret unchanged")
 	assert.Equal(t, scanpkg.HashToken(old), row.TokenHash, "the current token stays current until the new one is used")
 	assert.Equal(t, scanpkg.HashToken(token), row.PendingTokenHash)
 
@@ -347,7 +390,7 @@ func TestRotateAgentToken_RevokedBetweenAuthAndWrite(t *testing.T) {
 func TestRotateAgentToken_LegacyTokenReceivesTypedToken(t *testing.T) {
 	e := newRotateEnv(t, 0)
 	agent := &domain.ScannerAgent{ID: uuid.New(), TenantID: uuid.New(), Name: "legacy",
-		Status: domain.AgentOffline, PushSecretEnc: "secret", RegisteredAt: time.Now()}
+		Status: domain.AgentOffline, PushSecretEnc: e.encSec, RegisteredAt: time.Now()}
 	legacy, _, err := authpkg.GenerateAccessToken(e.keys, agent.ID, agent.TenantID, nil,
 		[]string{scanpkg.ScopeStream, scanpkg.ScopePush}, nil, time.Hour)
 	require.NoError(t, err)
@@ -377,6 +420,59 @@ func TestRotateAgentToken_RateLimitedPerAgent(t *testing.T) {
 	assert.Equal(t, 200, e.rotate(t, b).Status, "another agent has its own budget")
 	// Unauthenticated calls never spend an agent's budget.
 	assert.Equal(t, 401, e.rotate(t, "").Status)
+}
+
+// The bearer token alone is not enough: the body must be signed with the push
+// secret, name this agent and carry a fresh timestamp. Nothing is staged and no
+// rotation budget is spent on a refusal.
+func TestRotateAgentToken_RequiresSignedProof(t *testing.T) {
+	e := newRotateEnv(t, 0)
+	agent, tok := e.seed(t)
+	now := time.Now()
+	good, goodSig := signedRotation(agent.ID.String(), now, rotateTestSecret)
+	otherAgent, otherSig := signedRotation(uuid.New().String(), now, rotateTestSecret)
+	stale, staleSig := signedRotation(agent.ID.String(), now.Add(-6*time.Minute), rotateTestSecret)
+	future, futureSig := signedRotation(agent.ID.String(), now.Add(6*time.Minute), rotateTestSecret)
+	wrongKey, wrongKeySig := signedRotation(agent.ID.String(), now, "not-the-push-secret")
+	junk := []byte("not json")
+	badTS, _ := json.Marshal(map[string]string{"agent_id": agent.ID.String(), "timestamp": "yesterday"})
+
+	cases := map[string]struct {
+		body []byte
+		sig  string
+		skew bool
+	}{
+		"unsigned":                  {good, "", false},
+		"empty body":                {nil, "", false},
+		"bad signature":             {good, strings.Repeat("0", 64), false},
+		"signed with a wrong key":   {wrongKey, wrongKeySig, false},
+		"signature of another body": {good, otherSig, false},
+		"wrong agent_id":            {otherAgent, otherSig, false},
+		"not json, signed":          {junk, scanpkg.SignPush(rotateTestSecret, junk), false},
+		"bad timestamp":             {badTS, scanpkg.SignPush(rotateTestSecret, badTS), false},
+		"stale timestamp":           {stale, staleSig, true},
+		"future timestamp":          {future, futureSig, true},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			r := e.rotateRaw(t, tok, c.body, c.sig)
+			assert.Equal(t, 401, r.Status, r.Raw)
+			assert.NotContains(t, r.Body, "token")
+			if c.skew {
+				assert.Equal(t, "clock_skew", r.Body["error"], "a signed request with a bad clock is told so")
+			} else {
+				assert.NotEqual(t, "clock_skew", r.Body["error"])
+			}
+		})
+	}
+	assert.Empty(t, e.row(t, agent).PendingTokenHash, "nothing staged")
+
+	// The refusals above spent no budget: all 6 rotations still go through.
+	for i := 1; i <= 6; i++ {
+		require.Equal(t, 200, e.rotate(t, tok).Status, "rotation %d", i)
+	}
+	// A valid proof past the budget is a 429, not a proof failure.
+	assert.Equal(t, 429, e.rotateRaw(t, tok, good, goodSig).Status)
 }
 
 func TestRotateAgentToken_WithoutUseCaseAnswers503(t *testing.T) {
@@ -412,7 +508,9 @@ func TestRotateAgentToken_AgentOutlivesOriginalExpiry(t *testing.T) {
 	// The agent's tick fires after rotate_after (half the TTL) and renews.
 	time.Sleep(1500 * time.Millisecond)
 	assert.Equal(t, 200, e.beat(t, original), "still inside the original lifetime")
-	next := tokenOf(t, e.rotate(t, original))
+	secret, _ := r.Body["push_secret"].(string)
+	body, sig := signedRotation(origClaims.Sub.String(), time.Now(), secret)
+	next := tokenOf(t, e.rotateRaw(t, original, body, sig))
 	assert.Equal(t, 200, e.beat(t, next), "the new token promotes on first use")
 
 	// Wait for the original token's own exp to pass.

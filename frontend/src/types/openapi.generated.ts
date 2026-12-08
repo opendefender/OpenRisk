@@ -3185,7 +3185,7 @@ export interface paths {
         put?: never;
         /**
          * A running scanner agent renews its own token (D-139)
-         * @description Called by the agent itself, not by a user. Authenticated by the agent's current `SCANNER_AGENT` token (a user session token is refused). The new token is staged: the current one stays valid until the new one is first presented, and that first use promotes it. The tenant and subject of the new token are those of the authenticated agent. The push secret does not change. At most 6 rotations per agent per hour.
+         * @description Called by the agent itself, not by a user. Authenticated by the agent's current `SCANNER_AGENT` token (a user session token is refused). The new token is staged: the current one stays valid until the new one is first presented, and that first use promotes it. The tenant and subject of the new token are those of the authenticated agent. The push secret does not change. The body is signed with the agent's push secret (`X-OpenRisk-Signature` = hex HMAC-SHA256 of the raw body), so a bearer token captured on the wire cannot be renewed. At most 6 rotations per agent per hour; a request refused for its proof does not spend the budget.
          */
         post: operations["rotateScannerAgentToken"];
         delete?: never;
@@ -5584,6 +5584,18 @@ export interface components {
          * @enum {string}
          */
         ScanType: "discovery" | "vulnerability";
+        ScannerAgentTokenRotationRequest: {
+            /**
+             * Format: uuid
+             * @description The authenticated agent's own id
+             */
+            agent_id: string;
+            /**
+             * Format: date-time
+             * @description The agent's local time, RFC 3339; accepted within 5 minutes of the server clock
+             */
+            timestamp: string;
+        };
         ScannerAgentTokenRotation: {
             /** @description The new SCANNER_AGENT token */
             token: string;
@@ -14353,11 +14365,18 @@ export interface operations {
     rotateScannerAgentToken: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                /** @description Hex HMAC-SHA256 of the raw request body under the agent's push secret */
+                "X-OpenRisk-Signature": string;
+            };
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScannerAgentTokenRotationRequest"];
+            };
+        };
         responses: {
             /** @description The new token. Shown once; the response is never cached. */
             200: {
@@ -14369,7 +14388,7 @@ export interface operations {
                     "application/json": components["schemas"]["ScannerAgentTokenRotation"];
                 };
             };
-            /** @description The token is missing, expired, of another type, or belongs to a revoked or unknown agent */
+            /** @description The token is missing, expired, of another type, or belongs to a revoked or unknown agent; or the body is unsigned, badly signed, names another agent or has a malformed timestamp. A correctly signed body whose timestamp is more than 5 minutes from the server clock gets `{"error":"clock_skew"}`. */
             401: {
                 headers: {
                     [name: string]: unknown;

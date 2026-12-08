@@ -161,6 +161,25 @@ agent use it.
 1.1.0 depend on the endpoint and the staged semantics. Removing either needs another agent
 release first.
 
+**Amended (agent, 2026-12-08) after security review.**
+- A bearer token alone could renew itself forever: one captured in proxy or access logs
+  would let a thief rotate and displace the real agent. The rotate request now carries a
+  JSON body `{agent_id, timestamp}` (RFC 3339) signed with the push secret, sent as
+  `X-OpenRisk-Signature = HMAC-SHA256(push_secret, body)`, as for a push. After
+  `authenticateAgent`, the handler asks `RotateAgentTokenUseCase.VerifyProof` (the HMAC, an
+  `agent_id` equal to the authenticated row's, a timestamp within 5 minutes of the server
+  clock). Any failure is a 401 and nothing is staged. The rate limit counts after the proof,
+  so a thief holding only the bearer token cannot burn the real agent's 6 rotations an hour.
+- A host clock more than 5 minutes off cannot rotate. Only a correctly signed request gets
+  the distinguishable answer `401 {"error":"clock_skew"}`; the agent treats it as transient
+  (backoff, a log line asking to fix the clock) and never as revocation. The 30 s heartbeat
+  and the old token keep working meanwhile.
+- The agent backs off, as for a failed rotation, when re-enrolment with `-token` fails
+  transiently, so a 401 no longer repeats rotation and registration on every tick.
+- An agent started with `-token`/`OPENRISK_TOKEN` re-enrols itself after revocation while
+  that registration token is within its 24 h life: revoking within 24 h of install also
+  means removing the token from the unit.
+
 ### D-138 — Scanner credentials get their own token types, and only the scanner endpoints accept them (#1052) · decided 2026-12-08
 **Decided (agent: tech-lead, 2026-12-08)** — #1052, ADR 0015.
 

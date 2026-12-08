@@ -7,7 +7,9 @@ package scanner
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"net/http"
 	"time"
 
 	"github.com/google/uuid"
@@ -26,6 +28,27 @@ type RotateAgentTokenResult struct {
 	RotateInSeconds int64     `json:"rotate_in_seconds"`
 }
 
+// RotationProofWindow is how far a rotation request's timestamp may sit from the
+// server's clock. A host whose clock is further off cannot rotate.
+const RotationProofWindow = 5 * time.Minute
+
+// RotationProof is the signed body of a rotation request: proof that the caller
+// holds the agent's push secret, not just a bearer token captured on the wire.
+type RotationProof struct {
+	Body      []byte // the raw request body
+	Signature string // X-OpenRisk-Signature: HMAC-SHA256(push secret, Body), hex
+}
+
+type rotationBody struct {
+	AgentID   string `json:"agent_id"`
+	Timestamp string `json:"timestamp"` // RFC 3339
+}
+
+// ErrClockSkew is the Reason of the 401 a correctly signed rotation gets when its
+// timestamp is outside RotationProofWindow, so the agent can tell a skewed clock
+// from a revocation.
+const ErrClockSkew = "clock_skew"
+
 // RotateAgentTokenUseCase mints a fresh SCANNER_AGENT token for an authenticated
 // agent and stages it as pending (D-139, #1594). The agent's current token stays
 // valid until the pending one is first presented; that first use promotes it, so
@@ -33,11 +56,45 @@ type RotateAgentTokenResult struct {
 type RotateAgentTokenUseCase struct {
 	repo    domain.ScannerAgentRepository
 	rsaKeys *authpkg.RSAKeys
+	cipher  *CredentialCipher
 	ttl     time.Duration
+	now     func() time.Time
 }
 
-func NewRotateAgentTokenUseCase(repo domain.ScannerAgentRepository, rsaKeys *authpkg.RSAKeys) *RotateAgentTokenUseCase {
-	return &RotateAgentTokenUseCase{repo: repo, rsaKeys: rsaKeys}
+func NewRotateAgentTokenUseCase(repo domain.ScannerAgentRepository, rsaKeys *authpkg.RSAKeys, cipher *CredentialCipher) *RotateAgentTokenUseCase {
+	return &RotateAgentTokenUseCase{repo: repo, rsaKeys: rsaKeys, cipher: cipher, now: time.Now}
+}
+
+// VerifyProof checks the signed body (the handler calls it before Execute and
+// before spending the rate budget): HMAC under the agent's push secret, the
+// agent id the row's own, a timestamp inside the window. The order matters: the
+// clock-skew answer is only given to a caller that proved it holds the secret.
+func (uc *RotateAgentTokenUseCase) VerifyProof(agent *domain.ScannerAgent, proof RotationProof) error {
+	if agent == nil {
+		return domain.NewUnauthorizedError("unauthenticated agent")
+	}
+	secret := ""
+	if agent.PushSecretEnc != "" {
+		if dec, err := uc.cipher.DecryptString(agent.PushSecretEnc); err == nil {
+			secret = dec
+		}
+	}
+	if secret == "" || proof.Signature == "" || !scanpkg.VerifyPushSignature(secret, proof.Body, proof.Signature) {
+		return domain.NewUnauthorizedError("rotation request is not signed with the push secret")
+	}
+	var b rotationBody
+	if err := json.Unmarshal(proof.Body, &b); err != nil || b.AgentID != agent.ID.String() {
+		return domain.NewUnauthorizedError("rotation request names another agent")
+	}
+	ts, err := time.Parse(time.RFC3339, b.Timestamp)
+	if err != nil {
+		return domain.NewUnauthorizedError("rotation request has no valid timestamp")
+	}
+	if d := uc.now().Sub(ts); d > RotationProofWindow || d < -RotationProofWindow {
+		return &domain.AppError{Err: domain.ErrUnauthorized, Message: ErrClockSkew, Reason: ErrClockSkew,
+			Detail: "rotation timestamp outside the accepted window", Code: http.StatusUnauthorized}
+	}
+	return nil
 }
 
 // WithTokenTTL overrides the agent token lifetime. Only a test sets it.
@@ -64,7 +121,7 @@ func (uc *RotateAgentTokenUseCase) Execute(ctx context.Context, agent *domain.Sc
 	if err != nil {
 		return nil, domain.NewInternalError("mint agent token: " + err.Error())
 	}
-	now := time.Now()
+	now := uc.now()
 	if err := uc.repo.StagePendingToken(ctx, agent.ID, agent.TenantID, agent.TokenHash, scanpkg.HashToken(token)); err != nil {
 		if errors.Is(err, domain.ErrNotFound) {
 			return nil, domain.NewNotFoundError("agent", agent.ID)

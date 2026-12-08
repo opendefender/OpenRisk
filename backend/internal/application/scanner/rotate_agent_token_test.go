@@ -31,7 +31,7 @@ func TestRotateAgentToken_Success(t *testing.T) {
 		return nil
 	}}
 
-	res, err := NewRotateAgentTokenUseCase(repo, keys).Execute(context.Background(), agent)
+	res, err := NewRotateAgentTokenUseCase(repo, keys, testCipher()).Execute(context.Background(), agent)
 	require.NoError(t, err)
 
 	// The tenant and subject of the new token are the agent row's.
@@ -60,7 +60,7 @@ func TestRotateAgentToken_NotFound(t *testing.T) {
 	repo := &mockAgentRepo{stageFunc: func(context.Context, uuid.UUID, uuid.UUID, string, string) error {
 		return domain.ErrNotFound
 	}}
-	res, err := NewRotateAgentTokenUseCase(repo, testKeys()).Execute(context.Background(),
+	res, err := NewRotateAgentTokenUseCase(repo, testKeys(), testCipher()).Execute(context.Background(),
 		&domain.ScannerAgent{ID: uuid.New(), TenantID: uuid.New(), TokenHash: "h"})
 	require.Error(t, err)
 	assert.ErrorIs(t, err, domain.ErrNotFound)
@@ -72,7 +72,7 @@ func TestRotateAgentToken_Unauthorized(t *testing.T) {
 		t.Fatal("an unauthenticated rotation must write nothing")
 		return nil
 	}}
-	uc := NewRotateAgentTokenUseCase(repo, testKeys())
+	uc := NewRotateAgentTokenUseCase(repo, testKeys(), testCipher())
 	for name, agent := range map[string]*domain.ScannerAgent{
 		"nil agent":  nil,
 		"nil tenant": {ID: uuid.New(), TenantID: uuid.Nil, TokenHash: "h"},

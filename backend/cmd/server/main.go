@@ -3315,7 +3315,7 @@ func main() {
 	}
 	scannerHandler.WithInventory(storeInventoryUC)
 	scannerHandler.WithHeartbeatLimiter(authLimiterStore)
-	scannerHandler.WithTokenRotation(scanapp.NewRotateAgentTokenUseCase(scanAgentRepo, rsaKeys))
+	scannerHandler.WithTokenRotation(scanapp.NewRotateAgentTokenUseCase(scanAgentRepo, rsaKeys, scannerCipher))
 
 	// User-facing routes (RS256 user token). Admin/root pass via the "*" wildcard.
 	scannerRead := middleware.RequirePermission("scanner:read")

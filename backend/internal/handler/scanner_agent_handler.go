@@ -314,14 +314,23 @@ func (h *ScannerHandler) AgentTokenRotate(c *fiber.Ctx) error {
 	if !ok {
 		return nil // response already written
 	}
-	// Per agent, after authentication: one agent cannot spend another's budget.
+	if h.rotate == nil {
+		return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{"error": "token rotation not enabled"})
+	}
+	// The signed body proves the caller holds the push secret, which a bearer
+	// token captured on the wire does not. The use case verifies it and stages
+	// nothing on failure.
+	proof := scanapp.RotationProof{Body: c.Body(), Signature: c.Get("X-OpenRisk-Signature")}
+	if err := h.rotate.VerifyProof(agent, proof); err != nil {
+		return writeAppError(c, err)
+	}
+	// Per agent, after authentication AND proof: one agent cannot spend another's
+	// budget, and a thief holding only the bearer token cannot burn the real
+	// agent's budget with unsigned attempts.
 	if h.heartbeatLimiter != nil && !h.heartbeatLimiter.IsAllowed(
 		"scanner-agent-rotate:"+agent.ID.String(), agentRotateLimit, time.Hour) {
 		return writeAppError(c, domain.NewRateLimitError("too many token rotations",
 			middleware.RetryAfter(time.Now(), time.Hour)))
-	}
-	if h.rotate == nil {
-		return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{"error": "token rotation not enabled"})
 	}
 	result, err := h.rotate.Execute(c.UserContext(), agent)
 	if err != nil {

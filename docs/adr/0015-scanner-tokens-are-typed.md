@@ -116,3 +116,11 @@ stops 7 days after enrolment. D-139 adds rotation without changing the type taxo
   token becomes "until revoked". Revocation and the real agent being displaced are the
   controls. Revoking an agent when a superseded token is presented again (reuse detection)
   was deferred, because in-flight requests would trigger it falsely.
+
+**Amended (agent, 2026-12-08) after security review.** Rotation requires proof of the push
+secret, not only the bearer token: the request body `{agent_id, timestamp}` is signed with
+`X-OpenRisk-Signature` (HMAC-SHA256 under the push secret), `agent_id` must be the
+authenticated agent's and the timestamp within 5 minutes of the server clock. A failure is a
+401 and stages nothing; a validly signed request with a bad timestamp gets
+`{"error":"clock_skew"}`, which the agent treats as transient. A captured bearer token can no
+longer be renewed. See D-139.
