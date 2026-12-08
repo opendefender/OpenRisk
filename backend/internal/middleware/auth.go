@@ -91,6 +91,16 @@ func AuthMiddlewareRS256(rsaKeys *authpkg.RSAKeys, redisBlacklistChecker func(jt
 				"message": "Invalid token",
 			})
 		}
+		// #1052 — an untyped token of the legacy scanner shape is a scanner
+		// credential, not a session. Repeats ValidateAccessToken on purpose, as
+		// #944 does above; same body as the type check so no oracle tells them
+		// apart. Typed SCANNER_* tokens are already refused by the check above.
+		if claims.IsLegacyScannerToken() {
+			return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{
+				"code":    "TOKEN_INVALID",
+				"message": "Invalid token",
+			})
+		}
 
 		// Validate required tenant_id
 		if claims.TenantID == uuid.Nil {

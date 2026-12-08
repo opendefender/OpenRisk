@@ -23,6 +23,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/opendefender/openrisk/internal/auth"
+	"github.com/opendefender/openrisk/internal/scanner"
 	authpkg "github.com/opendefender/openrisk/pkg/auth"
 )
 
@@ -340,4 +341,90 @@ func TestMFAEnrollmentRoutes_MountedBeforeProtected(t *testing.T) {
 	status, body := send(t, app, http.MethodPost, "/api/v1/auth/pat", credential{bearer: enrol})
 	assert.Equal(t, http.StatusUnauthorized, status)
 	assert.Equal(t, "TOKEN_INVALID", body["code"])
+}
+
+// ---------------------------------------------------------------------------
+// #1052 — a scanner credential is never a session.
+//
+// The registration and agent tokens used to be plain access tokens whose only
+// marker was a scanner:* permission, so every route behind Protected without a
+// RequirePermission answered them. They are typed now, and the pre-D-138 shape
+// is refused by shape.
+// ---------------------------------------------------------------------------
+
+func scannerCredentials(t *testing.T, f *tokenFixture) map[string]string {
+	t.Helper()
+	reg, err := scanner.MintRegistrationToken(f.keys, f.tenant, uuid.New())
+	require.NoError(t, err)
+	agent, err := scanner.MintAgentToken(f.keys, f.tenant, uuid.New())
+	require.NoError(t, err)
+	// The legacy tokens are what the old minters produced.
+	legacyReg, _, err := authpkg.GenerateAccessToken(f.keys, uuid.New(), f.tenant, nil,
+		[]string{scanner.ScopeRegister}, nil, time.Hour)
+	require.NoError(t, err)
+	legacyAgent, _, err := authpkg.GenerateAccessToken(f.keys, uuid.New(), f.tenant, nil,
+		[]string{scanner.ScopeStream, scanner.ScopePush}, nil, time.Hour)
+	require.NoError(t, err)
+	return map[string]string{
+		"registration":        reg,
+		"agent":               agent,
+		"legacy-registration": legacyReg,
+		"legacy-agent":        legacyAgent,
+	}
+}
+
+func TestProtected_ScannerToken_Unauthorized(t *testing.T) {
+	f := newTokenFixture(t)
+	app := fiber.New()
+	api := app.Group("/api/v1")
+	api.Use(Protected(f.keys, f.blacklist))
+	reached := func(c *fiber.Ctx) error { return c.JSON(fiber.Map{"reached": true}) }
+	api.Get("/open", reached)
+	api.Get("/guarded", RequirePermission("risks:read"), reached)
+
+	for name, tok := range scannerCredentials(t, f) {
+		for _, path := range []string{"/api/v1/open", "/api/v1/guarded"} {
+			t.Run(name+" "+path, func(t *testing.T) {
+				status, body := send(t, app, http.MethodGet, path, credential{bearer: tok})
+				assert.Equal(t, http.StatusUnauthorized, status)
+				assert.Equal(t, "TOKEN_INVALID", body["code"])
+				assert.Nil(t, body["reached"])
+			})
+		}
+	}
+
+	// Control: a full access token still gets through both.
+	access, _ := f.mint(t, authpkg.TokenTypeAccess)
+	for _, path := range []string{"/api/v1/open", "/api/v1/guarded"} {
+		status, body := send(t, app, http.MethodGet, path, credential{bearer: access})
+		assert.Equal(t, http.StatusOK, status, "%s: %v", path, body)
+		assert.Equal(t, true, body["reached"])
+	}
+}
+
+func TestOptionalAuth_ScannerToken_Anonymous(t *testing.T) {
+	f := newTokenFixture(t)
+	app := f.optionalAuthApp()
+	for name, tok := range scannerCredentials(t, f) {
+		t.Run(name, func(t *testing.T) {
+			status, body := send(t, app, http.MethodGet, "/api/v1/invitations/preview", credential{bearer: tok})
+			require.Equal(t, http.StatusOK, status, "%v", body)
+			assert.Nil(t, body["user_id"], "a scanner token must not be treated as a signed-in user")
+		})
+	}
+}
+
+func TestMFAEnrollmentMiddleware_ScannerToken_Unauthorized(t *testing.T) {
+	f := newTokenFixture(t)
+	app := fiber.New()
+	app.Post("/api/v1/auth/mfa/setup", MFAEnrollmentMiddleware(f.keys, f.blacklist), func(c *fiber.Ctx) error {
+		return c.JSON(fiber.Map{"reached": true})
+	})
+	for name, tok := range scannerCredentials(t, f) {
+		t.Run(name, func(t *testing.T) {
+			status, body := send(t, app, http.MethodPost, "/api/v1/auth/mfa/setup", credential{bearer: tok})
+			assert.Equal(t, http.StatusUnauthorized, status)
+			assert.Nil(t, body["reached"])
+		})
+	}
 }

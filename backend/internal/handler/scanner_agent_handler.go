@@ -37,9 +37,9 @@ func bearerToken(c *fiber.Ctx) string {
 // inheriting it. Returns (agent, true) on success; on failure it has already
 // written the 401/500 response and returns (nil, false).
 //
-// Steps: (1) validate the RS256 scanner token + required scope; (2) resolve the
+// Steps: (1) validate the RS256 scanner token: type plus exact scope (#1052); (2) resolve the
 // Agent by its token hash — a revoked/rotated token has no matching hash, so
-// this doubles as the instant-revocation check; (3) bind token identity
+// the hash check stays the revocation check; (3) bind token identity
 // (tenant + subject) to the resolved Agent.
 func (h *ScannerHandler) authenticateAgent(c *fiber.Ctx, requiredScope string) (*domain.ScannerAgent, bool) {
 	token := bearerToken(c)
@@ -94,14 +94,11 @@ func (h *ScannerHandler) RegisterAgent(c *fiber.Ctx) error {
 		return c.Status(400).JSON(fiber.Map{"error": "invalid input format"})
 	}
 
-	var configID *uuid.UUID
-	if claims.Sub != uuid.Nil {
-		cid := claims.Sub // registration token carries the config ID in the subject
-		configID = &cid
-	}
+	// The validator guarantees a non-nil subject: the registration token carries
+	// the config ID in it.
 	result, err := h.register.Execute(c.UserContext(), scanapp.RegisterAgentInput{
 		TenantID: claims.TenantID,
-		ConfigID: configID,
+		ConfigID: &claims.Sub,
 		Name:     in.Name,
 		Version:  in.Version,
 		IP:       c.IP(),
