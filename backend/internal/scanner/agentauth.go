@@ -11,6 +11,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -18,13 +19,14 @@ import (
 	authpkg "github.com/opendefender/openrisk/pkg/auth"
 )
 
-// Agent token scopes. These are placed in the JWT Permissions claim so the same
-// RS256 signer/validator used for user tokens works unchanged, while the token
-// grants ONLY scanner operations — never risk/compliance/etc.
+// Agent token scopes, aliases of the pkg/auth definitions. The scopes live in the
+// Permissions claim of a SCANNER_REGISTRATION / SCANNER_AGENT token, which only
+// ValidateScannerToken accepts: Protected and ValidateAccessToken refuse both
+// types, so a scanner credential never opens a user session (ADR 0015, #1052).
 const (
-	ScopeRegister = "scanner:register" // 24h token embedded in the Agent download
-	ScopeStream   = "scanner:stream"   // long-lived, lets the Agent hold the SSE job stream
-	ScopePush     = "scanner:push"     // long-lived, lets the Agent push results
+	ScopeRegister = authpkg.ScannerScopeRegister // 24h token embedded in the Agent download
+	ScopeStream   = authpkg.ScannerScopeStream   // long-lived, lets the Agent hold the SSE job stream
+	ScopePush     = authpkg.ScannerScopePush     // long-lived, lets the Agent push results
 )
 
 const (
@@ -38,12 +40,24 @@ const (
 // scanner scope.
 var ErrScannerScope = errors.New("token missing required scanner scope")
 
+// ErrScannerTokenType is returned when a token is validly signed but is not the
+// scanner credential the scope calls for (a user token, an MFA token, or the
+// other scanner kind).
+var ErrScannerTokenType = errors.New("token is not a scanner credential of the required type")
+
+// ErrScannerMint is returned when a minter is given a nil tenant or subject.
+var ErrScannerMint = errors.New("scanner token requires a tenant and a subject")
+
 // MintRegistrationToken issues the 24h token embedded in an Agent download. The
 // config ID is carried in the JWT subject so registration knows which ScanConfig
 // the Agent is enrolling into; the tenant is the standard tenant_id claim.
 func MintRegistrationToken(keys *authpkg.RSAKeys, tenantID, configID uuid.UUID) (string, error) {
-	token, _, err := authpkg.GenerateAccessToken(
+	if tenantID == uuid.Nil || configID == uuid.Nil {
+		return "", ErrScannerMint
+	}
+	token, _, err := authpkg.GenerateTypedToken(
 		keys, configID, tenantID, nil, []string{ScopeRegister}, nil, RegistrationTokenTTL,
+		authpkg.TokenTypeScannerRegistration,
 	)
 	return token, err
 }
@@ -51,8 +65,12 @@ func MintRegistrationToken(keys *authpkg.RSAKeys, tenantID, configID uuid.UUID) 
 // MintAgentToken issues the long-lived scoped token an Agent uses for the SSE
 // stream and pushes. The subject is the Agent ID.
 func MintAgentToken(keys *authpkg.RSAKeys, tenantID, agentID uuid.UUID) (string, error) {
-	token, _, err := authpkg.GenerateAccessToken(
+	if tenantID == uuid.Nil || agentID == uuid.Nil {
+		return "", ErrScannerMint
+	}
+	token, _, err := authpkg.GenerateTypedToken(
 		keys, agentID, tenantID, nil, []string{ScopeStream, ScopePush}, nil, AgentTokenTTL,
+		authpkg.TokenTypeScannerAgent,
 	)
 	return token, err
 }
@@ -65,18 +83,62 @@ func HashToken(token string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// ValidateScannerToken validates an RS256 token and asserts it carries the given
-// scanner scope. Reused by both the registration endpoint (ScopeRegister) and
-// the agent-auth middleware (ScopePush/ScopeStream).
+// ValidateScannerToken validates an RS256 token as a scanner credential for the
+// given scope: the type that matches the scope, the scope matched EXACTLY
+// (wildcards never satisfy it), no org_roles, no sid, and a non-nil tenant and
+// subject. Used by the registration endpoint (ScopeRegister) and the agent-auth
+// check (ScopePush/ScopeStream). An unknown scope matches nothing.
 func ValidateScannerToken(keys *authpkg.RSAKeys, tokenString, requiredScope string, blacklist func(jti string) (bool, error)) (*authpkg.Claims, error) {
-	claims, err := authpkg.ValidateAccessToken(keys, tokenString, blacklist)
+	claims, err := authpkg.ValidateToken(keys, tokenString, blacklist)
 	if err != nil {
 		return nil, err
 	}
-	if !claims.HasPermission(requiredScope) {
+
+	var expectedType string
+	var legacySet []string
+	switch requiredScope {
+	case ScopeRegister:
+		expectedType = authpkg.TokenTypeScannerRegistration
+		legacySet = []string{ScopeRegister}
+	case ScopeStream, ScopePush:
+		expectedType = authpkg.TokenTypeScannerAgent
+		legacySet = []string{ScopeStream, ScopePush}
+	default:
 		return nil, ErrScannerScope
 	}
+
+	if claims.Type != expectedType {
+		// #1052 legacy dual-accept: untyped scanner tokens minted before D-138. Remove in the release after the one that ships #1052 (follow-up issue #1593).
+		if !claims.IsLegacyScannerToken() || !sameSet(claims.Permissions, legacySet) {
+			return nil, ErrScannerTokenType
+		}
+	}
+
+	// Exact match: HasPermission would honour "*" and "scanner:*".
+	if !slices.Contains(claims.Permissions, requiredScope) {
+		return nil, ErrScannerScope
+	}
+	if len(claims.OrgRoles) != 0 || claims.SID != "" ||
+		claims.TenantID == uuid.Nil || claims.Sub == uuid.Nil {
+		return nil, ErrScannerTokenType
+	}
 	return claims, nil
+}
+
+// sameSet reports whether a and b hold the same strings, ignoring order and
+// duplicates.
+func sameSet(a, b []string) bool {
+	for _, x := range a {
+		if !slices.Contains(b, x) {
+			return false
+		}
+	}
+	for _, x := range b {
+		if !slices.Contains(a, x) {
+			return false
+		}
+	}
+	return true
 }
 
 // GenerateHMACSecret returns 32 random bytes hex-encoded, used as the per-agent

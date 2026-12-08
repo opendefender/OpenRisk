@@ -30,6 +30,17 @@ Git tags use the `vMAJOR.MINOR.PATCH[-rc.N]` convention; see [docs/VERSIONING.md
 >   `STAGING_SCANNER_CREDENTIAL_KEY` in `.env.staging`.
 
 ### Security
+- **Scanner tokens no longer open a user session (#1052).** The scanner registration
+  token (24 h, embedded in the Agent download) and the agent token (7 days) were
+  ordinary access tokens, so every `/api/v1` route without a permission guard answered
+  them, `/export/pdf` and `/stats/risk-matrix` included. They are now typed
+  (`SCANNER_REGISTRATION`, `SCANNER_AGENT`): `Protected` answers them 401, and the
+  scanner endpoints accept only the matching type with an exact scope, so a user token
+  holding `*` or `scanner:*` can no longer enrol an agent. Enrolled agents keep working:
+  tokens issued before the upgrade are refused as a session at once but are still
+  accepted by their own scanner endpoint until they expire, and registration tokens
+  issued before the upgrade still enrol for 24 h. No operator action is needed
+  (ADR 0015, D-138).
 - **Tenant credentials are no longer encrypted with a public key in production (#1200).**
   When `SCANNER_CREDENTIAL_KEY` was unset, the server encrypted every tenant's cloud,
   scanner-agent, vulnerability-tool and ITSM credentials with a constant from this

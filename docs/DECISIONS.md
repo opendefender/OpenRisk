@@ -11,6 +11,68 @@ No open decision on 2026-12-08.
 
 ## Resolved
 
+### D-138 — Scanner credentials get their own token types, and only the scanner endpoints accept them (#1052) · decided 2026-12-08
+**Decided (agent: tech-lead, 2026-12-08)** — #1052, ADR 0015.
+
+**Question** — the scanner registration token (24 h, shipped inside the agent download) and
+the agent token (7 days, stored on the scanned host) are minted by `GenerateAccessToken`.
+They are ordinary access tokens with an empty `Type`, and `Protected` gives them a session on
+every `/api/v1` route that has no `RequirePermission`. The live audit on the issue got
+`GET /export/pdf` and `GET /stats/risk-matrix` to answer 200. The reverse also holds:
+`ValidateScannerToken` applies the wildcard `HasPermission`, so a user token holding `*` or
+`scanner:*` passes it. How should the two kinds of token be told apart, and what happens to
+the tokens agents already hold?
+
+**Options**
+- (A) A dedicated `Type` for scanner tokens. `ValidateAccessToken`/`Protected` refuse it,
+  and `ValidateScannerToken` requires it.
+- (B) A dedicated audience (`openrisk-scanner`) with its own validator.
+- (C) Keep the tokens as they are and add `RequirePermission` to the 84 unguarded routes.
+
+For the tokens already issued:
+- (i) a hard cut-over;
+- (ii) the scanner endpoints accept the legacy untyped shape until it expires, while
+  session-granting validators refuse it at once.
+
+**Choice** — **A with two types, plus (ii).**
+- `pkg/auth` gains `TokenTypeScannerRegistration = "SCANNER_REGISTRATION"` and
+  `TokenTypeScannerAgent = "SCANNER_AGENT"`. `MintRegistrationToken` and `MintAgentToken`
+  mint them through `GenerateTypedToken`.
+- `ValidateScannerToken` requires the type that matches the scope. It matches the scope
+  exactly (no `*`, no `scanner:*`), refuses `org_roles`, a `sid` and a nil tenant or subject,
+  and maps each type to exactly one scope set.
+- Untyped tokens shaped like the legacy scanner tokens are refused at once, with no window,
+  by `ValidateAccessToken`, by `Protected` (the check is repeated there, as in #944) and by
+  `MFAEnrollmentMiddleware`. The legacy shape is: empty `Type`, no `sid`, no `org_roles`, and
+  permissions that are exactly the minted scope set.
+- The scanner endpoints alone keep accepting that legacy shape. It expires by TTL within
+  7 days of the deploy (24 h for registration tokens), and the branch is deleted in the next
+  release.
+
+**Reason**
+- A type is the mechanism #944 already built: every validator switches on it, and the
+  `ValidateToken` caller ratchet and the every-gated-route test already enforce it. Each new
+  route is covered on the day it is added, without anyone remembering a guard.
+- B adds a second discriminator for the same question. It also needs audience checking
+  turned on for every token, and nothing verifies `aud` today.
+- C leaves the next unguarded route open. It also misses `MFAEnrollmentMiddleware` and
+  `OptionalAuth`, which accept any access token.
+- Two types instead of one mean the type alone says what the credential is. A registration
+  token can never act as an agent token, even if a scope check regresses.
+- A hard cut-over would 401 every enrolled agent on deploy day. The agent reads a 401 as
+  revocation and exits for good. Recovery would mean a re-enrolment per host for a defect the
+  customer did not cause.
+- The window costs nothing in exposure. The legacy shape is refused everywhere except the
+  endpoints it was minted for, and only the server could mint it, which it no longer does.
+
+**Found while deciding, not fixed here** — the agent never rotates its token, and no
+endpoint lets it. `rotate_after` is returned and never read, and a 401 is treated as
+revocation. Every agent therefore stops for good 7 days after enrolment, whatever this
+decision says. This needs its own issue.
+
+**Overturn by** — choosing B or a hard cut-over before the #1052 PR merges. After the merge,
+a new decision is needed, because agents will hold typed tokens.
+
 ### D-137 — Who pays for the production hosting of 18 January · raised and decided 2026-12-08
 **Decided (owner, 2026-12-08)** — **A: the owner pays a VPS personally** for the hosted
 launch (one server, PostgreSQL with backups, off-site backup storage, domain and TLS), moved

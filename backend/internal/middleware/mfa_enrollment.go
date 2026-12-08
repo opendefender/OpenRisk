@@ -72,7 +72,14 @@ func MFAEnrollmentMiddleware(rsaKeys *authpkg.RSAKeys, redisBlacklistChecker fun
 
 		switch claims.Type {
 		case authpkg.TokenTypeAccess, authpkg.TokenTypeMFAEnrollment:
-			// Allowed.
+			// Allowed, except a pre-D-138 scanner token (#1052), which is an
+			// untyped token of a recognisable shape and never a user.
+			if claims.IsLegacyScannerToken() {
+				return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{
+					"code":    "UNAUTHORIZED",
+					"message": "Invalid token type for MFA enrollment",
+				})
+			}
 		default:
 			return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{
 				"code":    "UNAUTHORIZED",
