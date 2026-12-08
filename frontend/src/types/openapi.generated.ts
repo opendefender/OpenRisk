@@ -3174,6 +3174,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/scanner/agent/token/rotate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * A running scanner agent renews its own token (D-139)
+         * @description Called by the agent itself, not by a user. Authenticated by the agent's current `SCANNER_AGENT` token (a user session token is refused). The new token is staged: the current one stays valid until the new one is first presented, and that first use promotes it. The tenant and subject of the new token are those of the authenticated agent. The push secret does not change. At most 6 rotations per agent per hour.
+         */
+        post: operations["rotateScannerAgentToken"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -5564,6 +5584,22 @@ export interface components {
          * @enum {string}
          */
         ScanType: "discovery" | "vulnerability";
+        ScannerAgentTokenRotation: {
+            /** @description The new SCANNER_AGENT token */
+            token: string;
+            /** Format: date-time */
+            expires_at: string;
+            /**
+             * Format: date-time
+             * @description When the agent should rotate again (half the lifetime)
+             */
+            rotate_after: string;
+            /**
+             * Format: int64
+             * @description rotate_after relative to issue, for the agent to add to its own clock
+             */
+            rotate_in_seconds: number;
+        };
         ScanJob: {
             /** Format: uuid */
             id: string;
@@ -14311,6 +14347,46 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    rotateScannerAgentToken: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The new token. Shown once; the response is never cached. */
+            200: {
+                headers: {
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScannerAgentTokenRotation"];
+                };
+            };
+            /** @description The token is missing, expired, of another type, or belongs to a revoked or unknown agent */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description More than 6 rotations by this agent within an hour. Sets Retry-After. */
+            429: {
+                headers: {
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
             };
         };
     };

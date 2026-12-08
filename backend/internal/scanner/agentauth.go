@@ -32,8 +32,11 @@ const (
 const (
 	// RegistrationTokenTTL — the download's embedded token is valid 24h.
 	RegistrationTokenTTL = 24 * time.Hour
-	// AgentTokenTTL — the scoped agent token rotates every 7 days.
+	// AgentTokenTTL — the scoped agent token lives 7 days; the agent renews it (D-139).
 	AgentTokenTTL = 7 * 24 * time.Hour
+	// AgentTokenRotateAfter — a running agent rotates at half the TTL, which
+	// leaves the other half to retry before expiry (D-139, #1594).
+	AgentTokenRotateAfter = AgentTokenTTL / 2
 )
 
 // ErrScannerScope is returned when a token is valid but lacks the required
@@ -65,11 +68,21 @@ func MintRegistrationToken(keys *authpkg.RSAKeys, tenantID, configID uuid.UUID) 
 // MintAgentToken issues the long-lived scoped token an Agent uses for the SSE
 // stream and pushes. The subject is the Agent ID.
 func MintAgentToken(keys *authpkg.RSAKeys, tenantID, agentID uuid.UUID) (string, error) {
+	return MintAgentTokenWithTTL(keys, tenantID, agentID, AgentTokenTTL)
+}
+
+// MintAgentTokenWithTTL is MintAgentToken with an explicit lifetime. Production
+// callers use AgentTokenTTL; a shorter one lets a test cross the expiry without
+// waiting a week.
+func MintAgentTokenWithTTL(keys *authpkg.RSAKeys, tenantID, agentID uuid.UUID, ttl time.Duration) (string, error) {
+	if ttl <= 0 {
+		return "", ErrScannerMint
+	}
 	if tenantID == uuid.Nil || agentID == uuid.Nil {
 		return "", ErrScannerMint
 	}
 	token, _, err := authpkg.GenerateTypedToken(
-		keys, agentID, tenantID, nil, []string{ScopeStream, ScopePush}, nil, AgentTokenTTL,
+		keys, agentID, tenantID, nil, []string{ScopeStream, ScopePush}, nil, ttl,
 		authpkg.TokenTypeScannerAgent,
 	)
 	return token, err
