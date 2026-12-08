@@ -152,12 +152,6 @@ export function useCheckout() {
   });
 }
 
-export function useChangePlan() {
-  return useBillingMutation((v: { plan: PlanKey; region: RegionKey }) =>
-    entitlementService.changePlan(v.plan, v.region),
-  );
-}
-
 export function useCancelSubscription() {
   const qc = useQueryClient();
   return useMutation({
