@@ -14,6 +14,9 @@ performs the scans the SaaS can never run itself (nmap / osquery). It is the
 - **Stateless w.r.t. scan data**: only its own credentials are persisted
   (owner-only `state.json`); scan output is discarded after each push.
 - Targets are refused if wider than **/24** (scope guard), mirroring the SaaS.
+- **Renews its own credential**: the agent token lives 7 days and the agent
+  rotates it at half that (every 3.5 days) with no user action. A revoked agent
+  is refused and cannot renew itself.
 - Checks GitHub Releases every 24h and logs when a newer version is available.
 
 The SaaS pipeline never writes assets/risks: results land in a Redis **preview**
@@ -40,7 +43,7 @@ saves its scoped credentials to the state file and no longer needs `-token`.
 | Flag/env | Default | Meaning |
 |---|---|---|
 | `-server` / `OPENRISK_SERVER` | `http://localhost:8080` | SaaS base URL |
-| `-token` / `OPENRISK_TOKEN` | — | 24h registration token (first run only) |
+| `-token` / `OPENRISK_TOKEN` | — | 24h registration token (first run; also used to re-enrol if the credential is refused) |
 | `-name` | hostname | Agent display name |
 | `-state` | OS config dir `/openrisk-agent/state.json` | Credentials file (0600) |
 | `-install` | | Print a systemd unit and exit |
@@ -54,6 +57,11 @@ saves its scoped credentials to the state file and no longer needs `-token`.
 # edit ExecStart to add -token <TOKEN> for the first boot, then:
 sudo systemctl daemon-reload && sudo systemctl enable --now openrisk-agent
 ```
+The unit carries `RestartPreventExitStatus=78`: the agent exits with status 78
+when its credentials were refused and cannot be renewed (revoked, or offline for
+more than 7 days). systemd then leaves it stopped instead of looping. See
+[Credential rotation](#credential-rotation-and-recovery).
+
 Grant `AmbientCapabilities=CAP_NET_RAW` to enable nmap OS-detection (`-O`).
 
 **Windows:** run once with `-token` to enrol, then register the binary as a
@@ -87,7 +95,44 @@ docker run -d --network host -e OPENRISK_SERVER=https://app.openrisk.io \
 ## Security
 
 - The agent holds **no cloud credentials** — only its own scoped `scanner` token
-  (rotates every 7 days on re-enrolment) and a per-agent HMAC push secret.
+  (7 days, renewed by the agent itself every 3.5 days) and a per-agent HMAC push
+  secret (not rotated).
 - Every push is HMAC-SHA256 signed; the SaaS verifies it before ingesting.
-- Revoking the agent from the SaaS invalidates its token immediately (the next
-  heartbeat/push/stream call gets 401 and the agent exits).
+- Revoking the agent from the SaaS invalidates its token immediately: the next
+  heartbeat, push or stream call gets 401, the agent's rotation attempt is
+  refused too, and it exits with status 78. Revoking one agent no longer stops
+  the other agents of the tenant.
+
+## Credential rotation and recovery
+
+The agent token is valid for 7 days. Every 30 s heartbeat tick, once half of that
+has passed on the agent's own clock, the agent calls
+`POST /api/v1/scanner/agent/token/rotate`, writes the new token to `state.json`
+(atomically, mode 0600) and only then uses it. The previous token keeps working
+until the new one is first used, so a lost response never strands the agent.
+Failures other than a 401 (429, 5xx, network) keep the current token and retry
+after 1 minute, doubling up to 1 hour.
+
+If both a request and a rotation are refused with 401, the agent re-enrols when
+`-token` / `OPENRISK_TOKEN` is set. Otherwise it writes `revoked: true` to the
+state file, logs `revoked or expired (offline > 7 days): re-enrol with -token
+<registration token>` and exits with status 78. Start it again with a fresh
+registration token (Infrastructure → Deploy Agent):
+
+```sh
+./openrisk-agent -server https://app.openrisk.io -token <REGISTRATION_TOKEN>
+```
+
+### Upgrading agents that are already deployed (1.0.0)
+
+Agents before 1.1.0 never renew their token, so each one stops 7 days after it
+was enrolled. No server change can rescue them:
+
+1. **Replace the binary within 7 days of the last enrolment.** The state file is
+   kept: the 1.1.0 agent resumes from it and schedules its first rotation from
+   the token's own issue and expiry dates.
+2. **An agent that has already stopped needs a fresh registration token.** Run
+   the new binary once with `-token <REGISTRATION_TOKEN>`.
+3. **For a 1.0.0 binary, delete `state.json` first** (default
+   `~/.config/openrisk-agent/state.json`, or the path given with `-state`): a
+   1.0.0 binary resumes from its state file and ignores `-token`.
