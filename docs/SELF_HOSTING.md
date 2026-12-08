@@ -201,11 +201,48 @@ Everything lives in `deploy/selfhost/.env` (template: `.env.example`). Notable
 optional keys:
 
 - **Payments:** `STRIPE_SECRET_KEY`, `NOTCHPAY_PUBLIC_KEY`, `CINETPAY_API_KEY` +
-  `CINETPAY_SITE_ID`. Empty ⇒ Free plan + manual/sales upgrades (no fake URLs).
+  `CINETPAY_SITE_ID`. Empty ⇒ Free plan + manual upgrades by the operator (no fake
+  URLs). No paid plan is purchasable or invoiced from the product (D-136).
+- **Operator key:** `OPENRISK_OPERATOR_KEY_HASH`, the SHA-256 of the key that lets
+  *you*, the operator, apply a paid plan by hand. Empty ⇒ nobody can (default).
+  See below.
 - **Telemetry:** `OPENRISK_TELEMETRY=off` hard-disables telemetry (see
   [TELEMETRY.md](TELEMETRY.md)). Default: opt-in from the app.
 - **Public URL / CORS:** `APP_BASE_URL`, `CORS_ORIGINS`, `VITE_API_URL` when you
   put OpenRisk behind a real domain / reverse proxy.
+
+### Applying a plan by hand (operator)
+
+A paid plan is applied by hand, **only by the operator of the instance**. A tenant
+`admin` or `root` cannot: `POST /api/v1/billing/change-plan` answers 403 to them
+whatever they ask for. A customer leaves a plan with `POST /api/v1/billing/cancel`.
+
+1. Generate a key of at least 32 random bytes and keep it in your password manager.
+   Only its hash goes on the server:
+
+   ```bash
+   KEY="$(openssl rand -hex 32)"          # store this; never commit it
+   printf %s "$KEY" | sha256sum | cut -d' ' -f1   # put this in OPENRISK_OPERATOR_KEY_HASH
+   ```
+
+2. Set `OPENRISK_OPERATOR_KEY_HASH=<the hash>` in `deploy/selfhost/.env` and restart the
+   backend. Unset or empty, the route answers 403 to everybody.
+
+3. Call the API with a valid login (the bearer token of any user) **and** the key in
+   the `X-OpenRisk-Operator-Key` header. The target organisation is named in the body;
+   `plan` is `free`, `pro`, `business` or `enterprise`:
+
+   ```bash
+   curl -X POST https://your-host/api/v1/billing/change-plan \
+     -H "Authorization: Bearer $ACCESS_TOKEN" \
+     -H "X-OpenRisk-Operator-Key: $KEY" \
+     -H "Content-Type: application/json" \
+     -d '{"tenant_id": "<organisation uuid>", "plan": "enterprise", "region": "eu"}'
+   ```
+
+   An unknown organisation or plan answers 404 and writes nothing. Each change is
+   recorded in that organisation's audit trail (actor `operator`, previous and new
+   plan); the key is never logged.
 
 ## Upgrade
 
