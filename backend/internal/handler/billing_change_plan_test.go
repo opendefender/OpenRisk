@@ -34,8 +34,10 @@ import (
 
 // #1037 — POST /billing/change-plan is reserved to the operator. These tests
 // mount the real handler, the real use case, the real repositories and the
-// real RequireOperatorKey guard in the order main.go registers them. The
-// caller is a tenant root, as a person who just signed up would be.
+// real RequireOperatorKey guard, which is the only guard main.go puts on the
+// route (the source-level ratchet in authz_route_coverage_test.go keeps it
+// so). The caller is a tenant root, as a person who just signed up would be,
+// unless a test says otherwise.
 
 const operatorKeyForTests = "test-operator-key-not-a-secret-0123456789abcdef"
 
@@ -49,6 +51,7 @@ type planFixture struct {
 	db               *gorm.DB
 	tenantA, tenantB uuid.UUID
 	rootA            uuid.UUID
+	role             string
 }
 
 func newPlanFixture(t *testing.T, keyHash string) *planFixture {
@@ -92,10 +95,14 @@ func newPlanFixture(t *testing.T, keyHash string) *planFixture {
 	protected := app.Group("", func(c *fiber.Ctx) error {
 		// what the real auth middleware stamps for the tenant root
 		middleware.SetContext(c, &middleware.RequestContext{UserID: f.rootA, OrganizationID: f.tenantA})
-		c.Locals("org_roles", map[uuid.UUID]string{f.tenantA: "root"})
+		role := f.role
+		if role == "" {
+			role = "root"
+		}
+		c.Locals("org_roles", map[uuid.UUID]string{f.tenantA: role})
 		return c.Next()
 	})
-	protected.Post("/billing/change-plan", middleware.RequireRole("admin", "root"), middleware.RequireOperatorKey(keyHash), h.ChangePlan)
+	protected.Post("/billing/change-plan", middleware.RequireOperatorKey(keyHash), h.ChangePlan)
 	f.app = app
 	return f
 }
@@ -217,6 +224,22 @@ func TestChangePlan_NotFound(t *testing.T) {
 		if code != http.StatusBadRequest {
 			t.Fatalf("tenant_id %q: status %d, want 400", id, code)
 		}
+	}
+}
+
+// The route has no role gate: the key alone decides, whatever role the login has.
+func TestChangePlan_RoleDoesNotMatter(t *testing.T) {
+	f := newPlanFixture(t, hashOf(operatorKeyForTests))
+	f.role = "viewer"
+	want := map[string]any{"tenant_id": f.tenantA.String(), "plan": "pro"}
+	if code, _ := f.post(t, "", want); code != http.StatusForbidden {
+		t.Fatalf("viewer without key: %d, want 403", code)
+	}
+	if f.subscriptions(t) != 0 {
+		t.Fatal("a refused request wrote")
+	}
+	if code, body := f.post(t, operatorKeyForTests, want); code != http.StatusOK {
+		t.Fatalf("viewer with key: %d %s", code, body)
 	}
 }
 
