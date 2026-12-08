@@ -5,7 +5,167 @@ recommends, and surfaces these in the daily brief. Run `/decide` to clear them.
 
 ## Open
 
-### D-124 — Launch scope: reverse D-054 to option A · raised 2026-11-24
+### D-135 — Spend the hosted paid GA of 18 January needs (D-125 b) · raised 2026-12-08
+**Raised by** — `/decide` on 2026-12-08, as the consequence of D-125 (b). Spends money:
+owner only.
+
+**Context** — D-051 requires an external penetration test before any production data; its
+scope is fixed (auth and sessions, tenant isolation, file and import endpoints, Helm and
+self-host) but no quote was collected. A paid GA also needs a legal entity that invoices,
+and production hosting with backups (#488, #320). Six weeks remain; a pentest is usually
+booked two to four weeks ahead and runs one to two weeks, plus fix time.
+
+**Options**
+- **A — commission the pentest this week** (collect two quotes, book the earliest slot),
+  confirm the invoicing entity and the hosting budget; GA on 18 January if the report has
+  no open critical or high finding.
+- **B — keep 18 January for the GA, take customers on synthetic data only until the
+  pentest report** (D-051 holds; invoices start after the report).
+- **C — move the hosted GA** to the first date the pentest report allows.
+
+**Recommendation** — **A**, with **B** as the fallback if no slot is available before
+4 January: D-051 is a promise already made to the pilots and cannot be skipped.
+
+**Cost of delay** — Very high. Every week without a booked pentest pushes the date at which
+production data may enter the platform.
+
+**Blocks** — taking production data on the hosted service; #1504 as a GA release; #1090.
+
+---
+
+## Resolved
+
+### D-134 — Code signing for OpenRisk Desktop installers (#1582) · decided 2026-12-08
+**Decided (owner, 2026-12-08)** — **B for now: no purchase.** Signing (Apple Developer
+Program, Windows signing) is bought later, once the product has revenue.
+
+**Question** — buy code signing so the desktop preview installs without SmartScreen and
+Gatekeeper warnings, or ship unsigned?
+
+**Options** — A: Apple Developer Program (99 USD/year) and Azure Trusted Signing (about
+10 USD/month) or an OV certificate, signed preview on Windows, macOS and Linux. B: no
+purchase, unsigned Linux and Windows preview, no macOS build.
+
+**Consequence** — the 18 January desktop release, if any, is an **unsigned preview** for
+Linux and Windows only, stated in the release notes; no macOS build is published (#1584
+criterion 2, rule 12). The auto-update signature of #1584 does not depend on this purchase.
+
+**Overturn by** — the owner buying signing; #1584 then signs from the next release.
+
+### D-127 — Wave-P0 gates that do not block an open-source launch · raised 2026-11-24, decided 2026-12-08
+**Decided (owner, 2026-12-08)** — **A, as recommended**: #340, #351, #346 and #232 do not
+block 18 January and keep `priority:P1-high` (the wave-family P0 was already retired by
+D-128, so no label changes). Each carries a comment naming this decision.
+
+**Rationale (owner)** — the date does not move (option B was "keep them P0 and move the
+date").
+
+**Note** — the recommendation assumed D-125 (a). With D-125 (b) these four are hosted
+hardening gates that the owner chose to ship without; they stay on the board right after
+the launch, and no public claim covers them (rule 12).
+
+**Overturn by** — relabelling the four issues; cheap.
+
+**Raised by** — `/plan-milestone`. The meaning of the wave-family `priority:P0` (D-003,
+"blocks the launch") changes by owner decision only.
+
+**Context** — #340 (enterprise-scale benchmarks: 10 tenants, 500k evidence records),
+#351 (real mobile and WebKit E2E), #346 (alert rules fired on a real Prometheus stack)
+and #232 (WCAG 2.1 gate, subsumed by #339) carry `priority:P0`. Under D-125 (a) they gate
+the hosted GA, not the open-source v1.1.0. Wave 7 holds 134 issues; only the launch keepers
+left it.
+
+**Options**
+- **A — move the four to `priority:P1`**, comment "hosted-GA gate, D-125/D-127" on each,
+  keep Wave 7 as the post-launch polish bucket.
+- **B — keep them P0 and move the date.**
+
+**Recommendation** — **A.** No `tier:` label changes in either option.
+
+**Cost of delay** — Medium. The board keeps ordering work that does not ship on 18 January.
+
+**Blocks** — the label change on #340, #351, #346, #232 (not applied).
+
+### D-126 — Signing key of the sealed audit pack (#489) · raised 2026-11-24, decided 2026-12-08
+**Decided (owner, 2026-12-08)** — **A, as recommended**: a per-instance Ed25519 key generated
+at install, the public key published by the instance, a standalone offline verifier, Go
+standard library only (`crypto/ed25519`). Two stages: export plus a SHA-256 manifest first,
+signature second. If stage 2 misses 9 January, the release ships with the manifest only and
+the claim matrix says so (rule 12).
+
+**Rationale** — no spend, no new dependency, and a third party can verify a pack without
+reaching our infrastructure.
+
+**Overturn by** — before #489 stage 2 merges; after that, a key-format migration and an ADR.
+
+**Raised by** — tech-lead sequencing review. Crypto design: agents may decide it under
+D-089 with an ADR; it is listed here so the owner can overturn it.
+
+**Context** — #489 (sealed audit pack) is on the launch critical path and asks for a
+detached signature. The repository has no signing-key infrastructure: no Ed25519 or ECDSA
+signer outside `internal/auth/token.go`. Undecided: whose key signs, how a self-hoster
+generates and rotates it, how a third party verifies a pack offline.
+
+**Options**
+- **A — per-instance Ed25519 key generated at install**, public key published by the
+  instance, standalone offline verifier script. Go standard library only (`crypto/ed25519`).
+- **B — operator-supplied key** only.
+- **C — hosted signing service.** Costs money; escalation required.
+
+**Recommendation** — **A**, shipped in two stages: export plus a SHA-256 manifest first,
+signature second. If stage 2 misses 9 January, v1.1.0 ships with the manifest only and the
+claim matrix says so (rule 12).
+
+**Cost of delay** — High. #489 is on the critical path; it must be refined by 28 November.
+
+**Blocks** — #489 stage 2.
+
+### D-125 — What 18 January 2027 is · raised 2026-11-24, decided 2026-12-08
+**Decided (owner, 2026-12-08)** — **(b): 18 January 2027 is the hosted, paid GA**, against
+the recommendation (a).
+
+**Rationale (owner)** — the launch is a commercial one, not only an open-source release.
+
+**Consequence recorded by po-openrisk** — D-051 says an external penetration test happens
+before any production data enters the platform; a paid hosted GA takes production data. The
+pentest, the legal entity that invoices, and the hosting spend are therefore launch
+prerequisites. They spend money and are raised as **D-135** under Open. #1504 (v1.1.0 stable)
+and #1090 (announce kit) are planned against a hosted GA.
+
+**Overturn by** — choosing (a) before the announcement; nothing public depends on it yet.
+
+**Raised by** — `/plan-milestone`. The GA date is the owner's (D-054 asked for it and
+never received it).
+
+**Context** — D-054 proposed 18 January as the GA. A paid hosted GA needs the external
+penetration test of D-051, which has not been quoted yet, and a legal entity to invoice.
+
+**Options**
+- **(a) 18 January = open-source v1.1.0 stable + Design Partner pilots on synthetic data
+  (D-051).** Hosted paid GA in Q2 2027, after the pentest.
+- **(b) 18 January = hosted paid GA.**
+
+**Recommendation** — **(a).**
+
+**Cost of delay** — Medium. The pilots (#494) and the announce kit (#1090) are organised
+around a date.
+
+**Blocks** — #1504 (v1.1.0 stable cut), #1090.
+
+### D-124 — Launch scope: reverse D-054 to option A · raised 2026-11-24, decided 2026-12-08
+**Decided (owner, 2026-12-08)** — **C: keep every release train in scope**, against the
+recommendation A. D-054 stands. Nothing moves out of `v1.0 — Launch` and no train is cut.
+
+**Rationale (owner)** — the launch keeps its full promise; the board orders the work, the
+owner accepts that trains may be partly done on 18 January.
+
+**Consequence recorded by po-openrisk** — the measured load (about 92 PR-equivalents
+against 90–110 of capacity, before the buffer weeks) does not fit; under rule 12 anything
+unfinished on 18 January is not announced as shipped. The critical path #1450 → #489 →
+#488/#233 keeps first place on the board (#815).
+
+**Overturn by** — `gh issue edit <n> --milestone "<train>"` on the issues A would cut.
+
 **Raised by** — `/plan-milestone` for `v1.0 — Launch` (milestone #21), po-openrisk with
 tech-lead on sequencing. Reversing an owner decision is the owner's call.
 
@@ -30,71 +190,6 @@ and audit proofs a pilot tests first.
 
 **Blocks** — nothing already applied is lost if overturned: issues moved into #21 go back
 to their train with `gh issue edit <n> --milestone "<train>"`.
-
-### D-125 — What 18 January 2027 is · raised 2026-11-24
-**Raised by** — `/plan-milestone`. The GA date is the owner's (D-054 asked for it and
-never received it).
-
-**Context** — D-054 proposed 18 January as the GA. A paid hosted GA needs the external
-penetration test of D-051, which has not been quoted yet, and a legal entity to invoice.
-
-**Options**
-- **(a) 18 January = open-source v1.1.0 stable + Design Partner pilots on synthetic data
-  (D-051).** Hosted paid GA in Q2 2027, after the pentest.
-- **(b) 18 January = hosted paid GA.**
-
-**Recommendation** — **(a).**
-
-**Cost of delay** — Medium. The pilots (#494) and the announce kit (#1090) are organised
-around a date.
-
-**Blocks** — #1504 (v1.1.0 stable cut), #1090.
-
-### D-126 — Signing key of the sealed audit pack (#489) · raised 2026-11-24
-**Raised by** — tech-lead sequencing review. Crypto design: agents may decide it under
-D-089 with an ADR; it is listed here so the owner can overturn it.
-
-**Context** — #489 (sealed audit pack) is on the launch critical path and asks for a
-detached signature. The repository has no signing-key infrastructure: no Ed25519 or ECDSA
-signer outside `internal/auth/token.go`. Undecided: whose key signs, how a self-hoster
-generates and rotates it, how a third party verifies a pack offline.
-
-**Options**
-- **A — per-instance Ed25519 key generated at install**, public key published by the
-  instance, standalone offline verifier script. Go standard library only (`crypto/ed25519`).
-- **B — operator-supplied key** only.
-- **C — hosted signing service.** Costs money; escalation required.
-
-**Recommendation** — **A**, shipped in two stages: export plus a SHA-256 manifest first,
-signature second. If stage 2 misses 9 January, v1.1.0 ships with the manifest only and the
-claim matrix says so (rule 12).
-
-**Cost of delay** — High. #489 is on the critical path; it must be refined by 28 November.
-
-**Blocks** — #489 stage 2.
-
-### D-127 — Wave-P0 gates that do not block an open-source launch · raised 2026-11-24
-**Raised by** — `/plan-milestone`. The meaning of the wave-family `priority:P0` (D-003,
-"blocks the launch") changes by owner decision only.
-
-**Context** — #340 (enterprise-scale benchmarks: 10 tenants, 500k evidence records),
-#351 (real mobile and WebKit E2E), #346 (alert rules fired on a real Prometheus stack)
-and #232 (WCAG 2.1 gate, subsumed by #339) carry `priority:P0`. Under D-125 (a) they gate
-the hosted GA, not the open-source v1.1.0. Wave 7 holds 134 issues; only the launch keepers
-left it.
-
-**Options**
-- **A — move the four to `priority:P1`**, comment "hosted-GA gate, D-125/D-127" on each,
-  keep Wave 7 as the post-launch polish bucket.
-- **B — keep them P0 and move the date.**
-
-**Recommendation** — **A.** No `tier:` label changes in either option.
-
-**Cost of delay** — Medium. The board keeps ordering work that does not ship on 18 January.
-
-**Blocks** — the label change on #340, #351, #346, #232 (not applied).
-
-## Resolved
 
 ### D-133 — Remove the legacy SSE endpoints in the next release, not "1.2.0" (#527) · decided 2026-12-02
 **Decided (agent, 2026-12-02)** — #527.
