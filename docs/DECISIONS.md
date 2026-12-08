@@ -5,7 +5,51 @@ recommends, and surfaces these in the daily brief. Run `/decide` to clear them.
 
 ## Open
 
-### D-136 — Invoicing entity and hosting budget for the hosted paid GA (D-125 b) · raised 2026-12-08
+### D-137 — Who pays for the production hosting of 18 January · raised 2026-12-08
+**Raised by** — `/decide` on 2026-12-08, left open by D-136. Spends money: owner only.
+
+**Context** — the hosted service opens on 18 January without revenue (D-136). It needs a
+server, PostgreSQL with backups, off-site backup storage and a domain with TLS, and its
+restore must be timed before the freeze on 4 January (#488, #320).
+
+**Options**
+- **A — the owner pays a small VPS budget personally** (one server plus off-site backups,
+  sized for the pilots), moved to the entity when it exists.
+- **B — use free credits** of a cloud provider (startup or open-source programmes); time to
+  approval is uncertain.
+- **C — no hosted service on 18 January**: the launch is the open-source v1.1.0 and
+  self-hosted pilots; hosting opens with the entity.
+
+**Recommendation** — **A**, with B applied for in parallel: it is the only option that keeps
+a hosted launch on 18 January.
+
+**Cost of delay** — High. The stack must exist before 4 January for #1589 and #488 to run
+against it.
+
+**Blocks** — the hosted production stack on #815, #488 on production, #1589 timing.
+
+---
+
+## Resolved
+
+### D-136 — Invoicing entity and hosting budget for the hosted paid GA (D-125 b) · raised and decided 2026-12-08
+**Decided (owner, 2026-12-08)** — **C for the paid part: no legal entity exists, and none is
+created before the launch.** The entity is created after the launch, once the product has
+traction. Until then nothing is invoiced.
+
+**Rationale (owner)** — no fixed costs before the product proves itself.
+
+**Consequence recorded by po-openrisk** — 18 January is a **hosted launch without
+invoicing**: the hosted service opens for the pilots and early users free of charge. D-125 (b)
+stands for the date and the hosted service; its "paid" part waits for the entity. No public
+surface may offer a paid plan, take a payment or show a price as purchasable before the entity
+exists (rule 12); `PRICING.md` and the billing routes stay inert for payment (#1037 stays a
+launch fix). The privacy policy and terms name the owner as the person responsible until the
+entity exists (legal-counsel to confirm). The hosting budget is not settled by this answer:
+raised as **D-137**.
+
+**Overturn by** — creating the entity; invoicing then starts from the next billing cycle.
+
 **Raised by** — `/decide` on 2026-12-08: split from D-135, which settled the pentest only.
 Spends money and is a legal commitment: owner only.
 
@@ -28,10 +72,6 @@ avoids invoicing without a valid entity.
 on 4 January.
 
 **Blocks** — #1504 as a paid GA, #1090, the hosted production stack on #815.
-
----
-
-## Resolved
 
 ### D-135 — Spend the hosted paid GA of 18 January needs (D-125 b) · raised and decided 2026-12-08
 **Decided (owner, 2026-12-08)** — **neither A, B nor C as written: the launch penetration
