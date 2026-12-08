@@ -217,13 +217,17 @@ A paid plan is applied by hand, **only by the operator of the instance**. A tena
 `admin` or `root` cannot: `POST /api/v1/billing/change-plan` answers 403 to them
 whatever they ask for. A customer leaves a plan with `POST /api/v1/billing/cancel`.
 
-1. Generate a key of at least 32 random bytes and keep it in your password manager.
-   Only its hash goes on the server:
+1. Generate a key of at least 32 random bytes (the server refuses a key shorter
+   than 32 characters) and keep it in your password manager. Only its hash goes on
+   the server:
 
    ```bash
-   KEY="$(openssl rand -hex 32)"          # store this; never commit it
-   printf %s "$KEY" | sha256sum | cut -d' ' -f1   # put this in OPENRISK_OPERATOR_KEY_HASH
+   KEY="$(openssl rand -hex 32)" && [ -n "$KEY" ] && \
+     printf %s "$KEY" | sha256sum | cut -d' ' -f1   # put this in OPENRISK_OPERATOR_KEY_HASH
    ```
+
+   The guard matters: the hash of an empty key is refused, and the route stays
+   closed (a warning is logged at boot) if the value is not a valid SHA-256 digest.
 
 2. Set `OPENRISK_OPERATOR_KEY_HASH=<the hash>` in `deploy/selfhost/.env` and restart the
    backend. Unset or empty, the route answers 403 to everybody.
