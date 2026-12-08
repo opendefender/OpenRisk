@@ -213,7 +213,7 @@ func parseProtectedRoutes(t *testing.T) []protectedRoute {
 	src := string(raw)
 
 	guardVars := map[string]bool{}
-	for _, m := range regexp.MustCompile(`(\w+)\s*:?=\s*middleware\.(?:RequirePermission|RequireRole)\(`).FindAllStringSubmatch(src, -1) {
+	for _, m := range regexp.MustCompile(`(\w+)\s*:?=\s*middleware\.(?:RequirePermission|RequireRole|RequireOperatorKey)\(`).FindAllStringSubmatch(src, -1) {
 		guardVars[m[1]] = true
 	}
 	require.NotEmpty(t, guardVars, "no guard variables found — the parser is broken, not the server")
@@ -244,7 +244,7 @@ func parseProtectedRoutes(t *testing.T) []protectedRoute {
 			path = p[1]
 		}
 
-		guarded := strings.Contains(body, "RequirePermission") || strings.Contains(body, "RequireRole")
+		guarded := strings.Contains(body, "RequirePermission") || strings.Contains(body, "RequireRole") || strings.Contains(body, "RequireOperatorKey")
 		if !guarded {
 			for v := range guardVars {
 				if regexp.MustCompile(`\b` + regexp.QuoteMeta(v) + `\b`).MatchString(body) {

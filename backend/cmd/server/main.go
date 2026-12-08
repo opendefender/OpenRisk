@@ -1311,7 +1311,15 @@ func main() {
 		WithBaseURL(os.Getenv("APP_BASE_URL"))
 
 	entitlementHandler := handlers.NewEntitlementHandler(entitlementService)
-	billingHandler := handlers.NewBillingHandler(billingService, billingRegistry)
+	// #1037, D-138: the manual plan change is the operator's, not a tenant's.
+	// The key hash is read once; unset keeps the route closed (403 for everyone),
+	// so it is deliberately not a boot-time required secret. Neither the key nor
+	// the hash is ever logged.
+	operatorKeyHash := os.Getenv("OPENRISK_OPERATOR_KEY_HASH")
+	planChangeUC := billingapp.NewChangePlanUseCase(
+		repository.NewGormPlanChangeRepository(database.DB, repository.NewGormAuditChainRepository(database.DB)),
+	).WithCache(entitlementService)
+	billingHandler := handlers.NewBillingHandler(billingService, billingRegistry).WithPlanChange(planChangeUC)
 
 	// The entitlements snapshot drives the whole paywall UX and the current
 	// subscription is read by every member — the session alone authorises those.
@@ -1323,11 +1331,18 @@ func main() {
 	// friction is the expensive thing — so it stays open to any member. Its
 	// missing guard is therefore deliberate, not an omission, which is why it is
 	// still listed in routesWithoutPermissionGuard.
+	//
+	// Change-plan is the odd one out (#1037, D-138). It grants a plan without a
+	// payment, so a tenant role, root included, can never authorise it: it needs a
+	// valid login AND the operator key (header X-OpenRisk-Operator-Key, checked
+	// against OPENRISK_OPERATOR_KEY_HASH in constant time; unset = 403 for
+	// everybody). It takes the target tenant from the body because its caller is
+	// the operator, not a member. A customer leaves a plan through /billing/cancel.
 	protected.Get("/entitlements", entitlementHandler.GetEntitlements)
 	protected.Get("/billing", billingHandler.GetBilling)
 	protected.Post("/billing/trial", billingHandler.StartTrial)
 	protected.Post("/billing/checkout", middleware.RequireRole("admin", "root"), billingHandler.Checkout)
-	protected.Post("/billing/change-plan", middleware.RequireRole("admin", "root"), billingHandler.ChangePlan)
+	protected.Post("/billing/change-plan", middleware.RequireOperatorKey(operatorKeyHash), billingHandler.ChangePlan)
 	protected.Post("/billing/cancel", middleware.RequireRole("admin", "root"), billingHandler.Cancel)
 
 	// Telemetry (opt-in, anonymous, env-killable). Reading state is open to any
