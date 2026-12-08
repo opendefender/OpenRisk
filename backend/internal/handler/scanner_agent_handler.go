@@ -8,6 +8,7 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"time"
 
@@ -40,7 +41,8 @@ func bearerToken(c *fiber.Ctx) string {
 // Steps: (1) validate the RS256 scanner token: type plus exact scope (#1052); (2) resolve the
 // Agent by its token hash — a revoked/rotated token has no matching hash, so
 // the hash check stays the revocation check; (3) bind token identity
-// (tenant + subject) to the resolved Agent.
+// (tenant + subject) to the resolved Agent; (4) if the token is the agent's
+// PENDING one (D-139), promote it: its first use makes it current.
 func (h *ScannerHandler) authenticateAgent(c *fiber.Ctx, requiredScope string) (*domain.ScannerAgent, bool) {
 	token := bearerToken(c)
 	if token == "" {
@@ -65,7 +67,49 @@ func (h *ScannerHandler) authenticateAgent(c *fiber.Ctx, requiredScope string) (
 		_ = c.Status(401).JSON(fiber.Map{"error": "token/agent mismatch"})
 		return nil, false
 	}
+	hash := scanpkg.HashToken(token)
+	if agent.TokenHash != hash {
+		promoted, ok := h.promotePending(c, agent, hash)
+		if !ok {
+			return nil, false
+		}
+		agent = promoted
+	}
 	return agent, true
+}
+
+// promotePending makes the agent's pending token current on its first use
+// (D-139). When the guarded UPDATE matches no row, a concurrent request may have
+// promoted the same token first: the agent is read once more and accepted only
+// if the token is now its current one. Anything else is a 401, which covers a
+// revocation, a pending token overwritten by a later rotation and a stale token.
+// On success the returned agent holds the presented hash as TokenHash, so the
+// liveness writes and the stream check stay keyed to the current token.
+func (h *ScannerHandler) promotePending(c *fiber.Ctx, agent *domain.ScannerAgent, hash string) (*domain.ScannerAgent, bool) {
+	if agent.PendingTokenHash == "" || agent.PendingTokenHash != hash {
+		_ = c.Status(401).JSON(fiber.Map{"error": "agent unknown or revoked"})
+		return nil, false
+	}
+	ctx := c.UserContext()
+	err := h.agentRepo.PromotePendingToken(ctx, agent.ID, agent.TenantID, hash, time.Now())
+	if err == nil {
+		agent.TokenHash, agent.PendingTokenHash = hash, ""
+		return agent, true
+	}
+	if !errors.Is(err, domain.ErrNotFound) {
+		_ = c.Status(500).JSON(fiber.Map{"error": "agent lookup failed"})
+		return nil, false
+	}
+	fresh, err := h.agentRepo.GetByTokenHash(ctx, hash)
+	if err != nil {
+		_ = c.Status(500).JSON(fiber.Map{"error": "agent lookup failed"})
+		return nil, false
+	}
+	if fresh == nil || fresh.ID != agent.ID || fresh.TenantID != agent.TenantID || fresh.TokenHash != hash {
+		_ = c.Status(401).JSON(fiber.Map{"error": "agent unknown or revoked"})
+		return nil, false
+	}
+	return fresh, true
 }
 
 // --- Register --------------------------------------------------------------
@@ -252,6 +296,52 @@ func (h *ScannerHandler) AgentHeartbeat(c *fiber.Ctx) error {
 		return writeAppError(c, err)
 	}
 	return c.JSON(fiber.Map{"ok": true})
+}
+
+// agentRotateLimit is the rotations one agent may make per hour (D-139). A
+// healthy agent rotates twice a week; the budget is for retries.
+const agentRotateLimit = 6
+
+// AgentTokenRotate POST /scanner/agent/token/rotate — a running agent renews its
+// own token (D-139, #1594). Authenticated exactly like the heartbeat, so a
+// revoked agent matches no row and cannot rotate. The new token is staged as
+// pending: the agent's current one keeps working until the new one is first
+// presented. The tenant and subject of the new token are the authenticated
+// row's, never the request's. The response carries a credential and is never
+// cached; nothing secret is logged.
+func (h *ScannerHandler) AgentTokenRotate(c *fiber.Ctx) error {
+	agent, ok := h.authenticateAgent(c, scanpkg.ScopeStream)
+	if !ok {
+		return nil // response already written
+	}
+	if h.rotate == nil {
+		return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{"error": "token rotation not enabled"})
+	}
+	// The signed body proves the caller holds the push secret, which a bearer
+	// token captured on the wire does not. The use case verifies it and stages
+	// nothing on failure.
+	proof := scanapp.RotationProof{Body: c.Body(), Signature: c.Get("X-OpenRisk-Signature")}
+	if err := h.rotate.VerifyProof(agent, proof); err != nil {
+		return writeAppError(c, err)
+	}
+	// Per agent, after authentication AND proof: one agent cannot spend another's
+	// budget, and a thief holding only the bearer token cannot burn the real
+	// agent's budget with unsigned attempts.
+	if h.heartbeatLimiter != nil && !h.heartbeatLimiter.IsAllowed(
+		"scanner-agent-rotate:"+agent.ID.String(), agentRotateLimit, time.Hour) {
+		return writeAppError(c, domain.NewRateLimitError("too many token rotations",
+			middleware.RetryAfter(time.Now(), time.Hour)))
+	}
+	result, err := h.rotate.Execute(c.UserContext(), agent)
+	if err != nil {
+		if errors.Is(err, domain.ErrNotFound) {
+			// Revoked or replaced between authentication and the write.
+			return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "agent unknown or revoked"})
+		}
+		return writeAppError(c, err)
+	}
+	c.Set(fiber.HeaderCacheControl, "no-store")
+	return c.JSON(result)
 }
 
 // --- Push ------------------------------------------------------------------

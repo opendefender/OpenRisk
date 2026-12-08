@@ -11,6 +11,175 @@ No open decision on 2026-12-08.
 
 ## Resolved
 
+### D-139 — A running scanner agent renews its own token through a staged rotation (#1594) · decided 2026-12-08
+**Decided (agent: tech-lead, 2026-12-08)** — #1594, addendum to ADR 0015.
+
+**Question** — the agent token (`SCANNER_AGENT`, 7 days) is minted once, at enrolment. No
+endpoint renews it. The agent never reads `rotate_after`, and register sets it equal to the
+expiry anyway. Re-enrolment needs a 24 h registration token the host no longer has. The agent
+reads any 401 as revocation and exits. systemd restarts it, it resumes from the state file,
+and it dies again. So every agent stops for good 7 days after enrolment. The owner's goal: a
+running agent renews its credential before it expires, with no user action, and a revoked
+agent is still refused. How should rotation work, and how do we survive a response lost
+between the server and the agent's disk?
+
+**Options**
+- (A) Immediate swap. Rotation replaces `token_hash` at once, keeps `previous_token_hash`,
+  and accepts the previous token for a fixed grace window.
+- (B) Staged rotation. Rotation writes only `pending_token_hash`. The current token stays
+  valid until the pending one is first presented, and that first use promotes it.
+- (C) Re-enrolment with a long-lived registration token kept on the host.
+- (D) A longer agent TTL, or a token that never expires.
+
+**Choice** — **B.** The new token replaces the old one only when the server has seen the
+agent use it.
+- **Endpoint.** `POST /api/v1/scanner/agent/token/rotate` is mounted on `app` next to the
+  other agent routes, outside the `/api/v1` user middleware.
+  - It authenticates with `authenticateAgent(c, ScopeStream)`. A legacy untyped token is
+    accepted here while #1593 keeps the dual-accept, and it is exchanged for a typed one.
+  - It is rate-limited per agent after authentication, through `heartbeatLimiter`. The key is
+    `scanner-agent-rotate:<agent id>`, the limit 6 per hour, and a refusal is a 429 with
+    `Retry-After`.
+  - The response is `200 {token, expires_at, rotate_after, rotate_in_seconds}` with
+    `Cache-Control: no-store`. The push secret is unchanged. The token is never logged.
+  - `POST /api/v1/scanner/agents/register` returns the same four fields, which fixes
+    `rotate_after`.
+- **Schedule.** `scanner.AgentTokenRotateAfter = AgentTokenTTL / 2`, so 3.5 days. That
+  leaves 3.5 days of retries before expiry.
+- **Column.** `domain.ScannerAgent.PendingTokenHash string` maps to
+  `gorm:"size:64;not null;default:'';index"` and `json:"-"`. GORM AutoMigrate adds it
+  (`schema.go`), and no SQL migration is needed.
+- **Use case.** `application/scanner/rotate_agent_token.go` defines
+  `RotateAgentTokenUseCase.Execute(ctx, agent *domain.ScannerAgent)`.
+  - The agent passed in is the authenticated row. The tenant and subject come from that row,
+    never from the request.
+  - It mints with `MintAgentToken(keys, agent.TenantID, agent.ID)`, then calls
+    `StagePendingToken`.
+  - The use case is one statement, so it needs no transaction.
+- **Repository additions**, declared on `domain.ScannerAgentRepository`:
+  - `StagePendingToken(ctx, id, tenantID uuid.UUID, currentHash, pendingHash string) error`
+    sets `pending_token_hash` (and `updated_at`). Its WHERE clause is
+    `id=? AND tenant_id=? AND token_hash=? AND token_hash<>'' AND status<>'revoked'`. Zero
+    rows return `ErrNotFound`, which the handler answers with 401.
+  - `PromotePendingToken(ctx, id, tenantID uuid.UUID, hash string, at time.Time) error` sets
+    `token_hash=hash`, `pending_token_hash=''` and `token_rotated_at=at`. Its WHERE clause is
+    `id=? AND tenant_id=? AND pending_token_hash=? AND pending_token_hash<>'' AND
+    status<>'revoked'`. Zero rows return `ErrNotFound`.
+- **Repository changes.**
+  - `GetByTokenHash` matches `(token_hash=? OR pending_token_hash=?) AND status<>'revoked'`.
+    It stays `tenantguard.CrossTenant`, with the same justification as today.
+  - `Revoke` also clears `pending_token_hash`.
+  - `Reenroll` also writes `pending_token_hash=''`.
+- **`authenticateAgent`** performs the promotion. It looks the agent up and checks the
+  tenant/sub binding as today.
+  - If `agent.TokenHash == h`, the request proceeds.
+  - Otherwise, if `agent.PendingTokenHash == h`, it calls `PromotePendingToken`. On
+    `ErrNotFound` it repeats the lookup once and accepts only if `TokenHash == h` (a
+    concurrent request promoted first). Anything else is a 401.
+  - After a promotion it sets `agent.TokenHash = h` in memory. Liveness writes and the SSE
+    `agentStillValid` check then stay keyed to the current token, unchanged.
+- **The resulting semantics.**
+  - The old token works until the new one is first used, and never past its own `exp`.
+  - A rotate retried with the old token overwrites the pending hash, which kills the earlier
+    pending token.
+  - An open stream on the old token is closed at the next keepalive after the promotion, and
+    the agent reconnects with the new token.
+- **Revocation fan-out (found while deciding, fixed in the same PR).**
+  - `RevokeAgentUseCase` publishes `agent.revoked` on the tenant channel with no `AgentIDs`.
+    The agent acts on it without `forMe`. Revoking one agent therefore makes every agent of
+    the tenant exit today.
+  - Fix: the event carries `AgentIDs: [agentID]`. The agent ignores an `agent.revoked` that
+    does not name it explicitly (an empty list is not "me" for this event). Even when the
+    event names it, the event only closes the stream, and the reconnect decides.
+- **Agent state.** `State` gains `rotate_after` (RFC 3339, local clock) and `revoked` (bool).
+  The file is written atomically: a temporary file in the same directory, 0600, fsync, then
+  rename. Token use is serialised under a mutex. The token is persisted *before* it is used
+  for the first time.
+- **Agent rotation loop.**
+  - On every heartbeat tick (30 s), if `now ≥ rotate_after`, the agent rotates.
+  - On a 200 it computes `rotate_after = local now + rotate_in_seconds`, so it is immune to
+    clock skew. It persists the new token, swaps it in memory, and sends an immediate
+    heartbeat with the new token to promote it.
+  - A state file from before this decision has no `rotate_after`. The agent derives it from
+    the JWT `iat`/`exp`, decoded without verification on the client only, as the halfway
+    point. If decoding fails, it rotates at once.
+- **Agent failure table.**
+  - A 401 on any request whose token is no longer the current one: retry at once with the
+    current token, with no rotation.
+  - A 401 with the current token: a single-flight call to rotate with the current token.
+    - A 200 recovers.
+    - A 401 is terminal, and the next item says what follows.
+    - A 429, a 5xx or a network error is transient. The agent keeps its token and backs off
+      from 1 minute doubling to 1 hour, and nothing exits.
+  - Terminal:
+    - If `-token`/`OPENRISK_TOKEN` is set, the agent re-registers. `findReenrollable` keeps
+      the agent id if the row is not revoked.
+    - Otherwise it writes `revoked: true` and logs "revoked or expired (offline > 7 days):
+      re-enrol with -token <registration token>". It exits with code 78.
+  - At start-up, a `revoked: true` state with no `-token` exits 78 with no network call.
+  - The printed systemd unit gains `RestartPreventExitStatus=78`.
+  - A push or inventory 401 goes through the same path and is re-sent once after recovery.
+    The HMAC is unchanged, and a 401 means the server processed nothing.
+- **Agents already deployed (1.0.0)** have no rotation code, and no server change can save
+  them.
+  - `AgentVersion` becomes `1.1.0`.
+  - The release note and `agent/README.md` say three things:
+    - replace the binary within 7 days of the last enrolment, and the state is kept;
+    - an agent that has already stopped needs a fresh registration token: run the new binary
+      once with `-token`;
+    - for a 1.0.0 binary, delete `state.json` first.
+  - A follow-up issue shows each agent's credential expiry and its version (below 1.1.0) in
+    the agent list.
+
+**Reason**
+- B never leaves the agent without a valid token. If the agent crashes or loses the response
+  before writing to disk, it keeps the old token, which is still current, and rotates again.
+  If it crashes after writing, the new token promotes itself on first use. No timing guess is
+  involved.
+- A needs a grace window. Too short, and a lost response kills the agent. Too long, and two
+  tokens stay live for a fixed time whatever happens. A crash before the write that outlasts
+  the window leaves the agent with a dead token.
+- B keeps every existing guard unchanged: one `token_hash` is current, the liveness writes and
+  the stream check stay keyed to it, and `Revoke` stays one unconditional statement.
+- Rotation authenticates exactly like heartbeat. The new credential's tenant and subject come
+  from the row that authenticated. A revoked agent matches no row, so it cannot rotate, and
+  its pending token is erased with it.
+- C puts a long-lived enrolment credential on every scanned host, which is wider than the
+  token it would renew. D gives up the bounded lifetime that is the point of an expiring
+  token.
+- The push secret is not rotated. It lives in the same file as the token, so rotating it
+  removes no exposure, and it would need a second staged credential.
+- Accepted cost: a stolen agent token can now be renewed until the agent is revoked, where
+  before it lasted at most 7 days. Any self-renewal has this property. The theft also shows
+  itself: the thief's promotion makes the real agent's next request fail rotation, so the real
+  agent stops and its unit fails.
+- Rejected: revoking an agent when a superseded token is presented. That is reuse detection,
+  as for OAuth refresh tokens. A push still in flight with the old token after the promotion
+  would trigger it falsely. It is a possible later hardening, not v1.
+
+**Overturn by** — a new decision before the #1594 PR merges. After the merge, agents at
+1.1.0 depend on the endpoint and the staged semantics. Removing either needs another agent
+release first.
+
+**Amended (agent, 2026-12-08) after security review.**
+- A bearer token alone could renew itself forever: one captured in proxy or access logs
+  would let a thief rotate and displace the real agent. The rotate request now carries a
+  JSON body `{agent_id, timestamp}` (RFC 3339) signed with the push secret, sent as
+  `X-OpenRisk-Signature = HMAC-SHA256(push_secret, body)`, as for a push. After
+  `authenticateAgent`, the handler asks `RotateAgentTokenUseCase.VerifyProof` (the HMAC, an
+  `agent_id` equal to the authenticated row's, a timestamp within 5 minutes of the server
+  clock). Any failure is a 401 and nothing is staged. The rate limit counts after the proof,
+  so a thief holding only the bearer token cannot burn the real agent's 6 rotations an hour.
+- A host clock more than 5 minutes off cannot rotate. Only a correctly signed request gets
+  the distinguishable answer `401 {"error":"clock_skew"}`; the agent treats it as transient
+  (backoff, a log line asking to fix the clock) and never as revocation. The 30 s heartbeat
+  and the old token keep working meanwhile.
+- The agent backs off, as for a failed rotation, when re-enrolment with `-token` fails
+  transiently, so a 401 no longer repeats rotation and registration on every tick.
+- An agent started with `-token`/`OPENRISK_TOKEN` re-enrols itself after revocation while
+  that registration token is within its 24 h life: revoking within 24 h of install also
+  means removing the token from the unit.
+
 ### D-138 — Scanner credentials get their own token types, and only the scanner endpoints accept them (#1052) · decided 2026-12-08
 **Decided (agent: tech-lead, 2026-12-08)** — #1052, ADR 0015.
 

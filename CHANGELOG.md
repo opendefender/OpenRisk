@@ -29,6 +29,24 @@ Git tags use the `vMAJOR.MINOR.PATCH[-rc.N]` convention; see [docs/VERSIONING.md
 >   keeps working, and the value moves into the Secret. Staging compose: set
 >   `STAGING_SCANNER_CREDENTIAL_KEY` in `.env.staging`.
 
+### Fixed
+- **Scanner agents no longer stop 7 days after enrolment (#1594, D-139).** The agent token
+  is valid for 7 days and nothing renewed it, so every agent went dark a week after it was
+  enrolled, and on the first 401 it exited as if revoked. Agent 1.1.0 renews its own token
+  at half its lifetime through the new `POST /scanner/agent/token/rotate` (6 per hour per
+  agent). The new token is staged and the old one stays valid until the new one is first
+  used, so a lost response cannot strand an agent; a revoked agent cannot rotate. The
+  rotate request is signed with the agent's push secret (HMAC body), so a token captured
+  on the wire cannot be renewed; a host clock more than 5 minutes off cannot rotate until
+  it is fixed and the agent logs why. Revoking
+  one agent used to make every agent of the tenant exit: the `agent.revoked` event now names
+  the revoked agent and the others ignore it. An agent that cannot renew exits with status
+  78 and the generated systemd unit does not restart it (`RestartPreventExitStatus=78`).
+  **Agents already deployed (1.0.0) cannot be rescued by the server**: replace the binary
+  within 7 days of the last enrolment (the state file is kept); an agent that has already
+  stopped needs a fresh registration token and one run with `-token`; for a 1.0.0 binary,
+  delete `state.json` first. See `agent/README.md`.
+
 ### Security
 - **Scanner tokens no longer open a user session (#1052).** The scanner registration
   token (24 h, embedded in the Agent download) and the agent token (7 days) were

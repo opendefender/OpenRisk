@@ -169,6 +169,8 @@ type mockAgentRepo struct {
 	reenrollFunc    func(context.Context, *domain.ScannerAgent) error
 	completionFunc  func(context.Context, uuid.UUID, uuid.UUID, string, uuid.UUID, time.Time) error
 	livenessFunc    func(context.Context, uuid.UUID, uuid.UUID, string, domain.AgentStatus, time.Time) error
+	stageFunc       func(context.Context, uuid.UUID, uuid.UUID, string, string) error
+	promoteFunc     func(context.Context, uuid.UUID, uuid.UUID, string, time.Time) error
 }
 
 func (m *mockAgentRepo) Create(c context.Context, a *domain.ScannerAgent) error {
@@ -222,6 +224,18 @@ func (m *mockAgentRepo) Revoke(c context.Context, id, t uuid.UUID) error {
 func (m *mockAgentRepo) Reenroll(c context.Context, a *domain.ScannerAgent) error {
 	if m.reenrollFunc != nil {
 		return m.reenrollFunc(c, a)
+	}
+	return nil
+}
+func (m *mockAgentRepo) StagePendingToken(c context.Context, id, t uuid.UUID, cur, pending string) error {
+	if m.stageFunc != nil {
+		return m.stageFunc(c, id, t, cur, pending)
+	}
+	return nil
+}
+func (m *mockAgentRepo) PromotePendingToken(c context.Context, id, t uuid.UUID, h string, at time.Time) error {
+	if m.promoteFunc != nil {
+		return m.promoteFunc(c, id, t, h, at)
 	}
 	return nil
 }
