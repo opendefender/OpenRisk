@@ -87,6 +87,15 @@ func MFAEnrollmentMiddleware(rsaKeys *authpkg.RSAKeys, redisBlacklistChecker fun
 			})
 		}
 
+		// A full access token names exactly one organisation here too, as in
+		// AuthMiddlewareRS256 (#1034).
+		if claims.Type == authpkg.TokenTypeAccess && !singleActiveOrgRole(claims.OrgRoles, claims.TenantID) {
+			return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{
+				"code":    "TOKEN_INVALID",
+				"message": "Invalid token",
+			})
+		}
+
 		// Same locals the other auth middlewares publish, in both spellings, so
 		// downstream handlers and GetContext behave identically here.
 		c.Locals("user", claims)
