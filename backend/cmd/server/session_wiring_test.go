@@ -220,3 +220,39 @@ func TestResolveSessionClaims_DefaultOrg_InheritsTheAccountCheck(t *testing.T) {
 		assert.Contains(t, err.Error(), "user has no organization")
 	})
 }
+
+// #1034 — every session names exactly one organisation: the active one. The role
+// guards read org_roles[tenant_id] and the auth middleware refuses a token that
+// carries anything else, so an issuer that added a second entry would lock its
+// own users out. Even a user who is a member of several organisations gets one.
+func TestResolveSessionClaimsForOrg_IssuesExactlyOneOrgRoleKeyedByTenant(t *testing.T) {
+	orgID := uuid.New()
+	repo := &fakeAccountRepo{user: liveUser(), member: liveMember(orgID)}
+
+	sc, err := resolveSessionClaimsForOrg(context.Background(), repo, uuid.New(), orgID)
+
+	require.NoError(t, err)
+	require.Len(t, sc.OrgRoles, 1)
+	_, ok := sc.OrgRoles[sc.TenantID]
+	assert.True(t, ok, "the single org_roles key is the TenantID")
+	assert.Equal(t, orgID, sc.TenantID)
+}
+
+func TestResolveSessionClaims_IssuesExactlyOneOrgRoleKeyedByTenant(t *testing.T) {
+	orgID := uuid.New()
+	repo := &fakeAccountRepo{user: liveUser(), member: liveMember(orgID), defaultOrg: &domain.Organization{ID: orgID}}
+
+	sc, err := resolveSessionClaims(context.Background(), repo, uuid.New())
+
+	require.NoError(t, err)
+	require.Len(t, sc.OrgRoles, 1)
+	_, ok := sc.OrgRoles[sc.TenantID]
+	assert.True(t, ok)
+}
+
+func TestResolveSessionClaimsForOrg_Unauthorized_NoMembershipIssuesNothing(t *testing.T) {
+	repo := &fakeAccountRepo{user: liveUser(), member: nil}
+	sc, err := resolveSessionClaimsForOrg(context.Background(), repo, uuid.New(), uuid.New())
+	require.Error(t, err)
+	assert.Nil(t, sc)
+}

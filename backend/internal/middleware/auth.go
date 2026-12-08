@@ -100,6 +100,16 @@ func AuthMiddlewareRS256(rsaKeys *authpkg.RSAKeys, redisBlacklistChecker func(jt
 			})
 		}
 
+		// An access token names exactly one organisation: the active one. Every
+		// issuer honours that; refuse a token that does not, so a future issuer
+		// cannot turn the role guards into an any-organisation check (#1034).
+		if !singleActiveOrgRole(claims.OrgRoles, claims.TenantID) {
+			return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{
+				"code":    "TOKEN_INVALID",
+				"message": "Invalid token",
+			})
+		}
+
 		// Store claims in context for downstream handlers.
 		// Both snake_case and camelCase keys are set for the same values: a number of
 		// older handlers (analytics_handler.go, enhanced_dashboard_handler.go,
@@ -176,20 +186,18 @@ func RoleGuard(allowedRoles ...string) fiber.Handler {
 			})
 		}
 
-		orgRoles, ok := c.Locals("org_roles").(map[uuid.UUID]string)
-		if !ok || len(orgRoles) == 0 {
+		role, ok := ActiveOrgRole(c)
+		if !ok {
 			return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{
 				"code":    "UNAUTHORIZED",
 				"message": "No role in token",
 			})
 		}
 
-		// Check if any role is in allowed list
-		for _, role := range orgRoles {
-			for _, allowed := range allowedRoles {
-				if role == allowed {
-					return c.Next()
-				}
+		// Only the role held in the active organisation counts (#1034).
+		for _, allowed := range allowedRoles {
+			if role != "" && role == allowed {
+				return c.Next()
 			}
 		}
 
@@ -504,4 +512,18 @@ func OptionalAuth(rsaKeys *authpkg.RSAKeys, redisBlacklistChecker func(jti strin
 		SetContext(c, &RequestContext{UserID: claims.Sub})
 		return c.Next()
 	}
+}
+
+// singleActiveOrgRole reports whether org_roles is empty or holds exactly one
+// entry, keyed by the active tenant. An empty map stays valid: a member row may
+// legitimately yield no role, and the role guards then refuse it.
+func singleActiveOrgRole(roles map[uuid.UUID]string, tenant uuid.UUID) bool {
+	if len(roles) == 0 {
+		return true
+	}
+	if len(roles) > 1 {
+		return false
+	}
+	_, ok := roles[tenant]
+	return ok
 }
