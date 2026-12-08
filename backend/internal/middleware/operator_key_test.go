@@ -14,6 +14,8 @@ import (
 	"github.com/gofiber/fiber/v2"
 )
 
+const longKey = "k-correct-0123456789-0123456789-abcdef"
+
 func opKeyHash(k string) string {
 	s := sha256.Sum256([]byte(k))
 	return hex.EncodeToString(s[:])
@@ -44,27 +46,29 @@ func opKeyCall(t *testing.T, app *fiber.App, key string) (int, string) {
 }
 
 func TestRequireOperatorKey_Success(t *testing.T) {
-	app := opKeyApp(opKeyHash("k-correct"))
-	if code, _ := opKeyCall(t, app, "k-correct"); code != http.StatusNoContent {
+	app := opKeyApp(opKeyHash(longKey))
+	if code, _ := opKeyCall(t, app, longKey); code != http.StatusNoContent {
 		t.Fatalf("matching key: %d", code)
 	}
 	// uppercase hex of the stored hash is the same hash
-	app = opKeyApp(strings.ToUpper(opKeyHash("k-correct")))
-	if code, _ := opKeyCall(t, app, "k-correct"); code != http.StatusNoContent {
+	app = opKeyApp(strings.ToUpper(opKeyHash(longKey)))
+	if code, _ := opKeyCall(t, app, longKey); code != http.StatusNoContent {
 		t.Fatalf("uppercase hash: %d", code)
 	}
 }
 
 func TestRequireOperatorKey_Unauthorized(t *testing.T) {
-	h := opKeyHash("k-correct")
+	h := opKeyHash(longKey)
 	cases := []struct {
 		name, expected, key string
 	}{
-		{"wrong key", h, "k-wrong"},
+		{"wrong key", h, longKey + "-wrong"},
 		{"missing header", h, ""},
-		{"unset hash, right key", "", "k-correct"},
+		{"unset hash, right key", "", longKey},
 		{"unset hash, no key", "", ""},
 		{"the hash itself is not the key", h, h},
+		{"hash of the empty string, no header", opKeyHash(""), ""},
+		{"key shorter than 32 chars", opKeyHash("short-key"), "short-key"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
