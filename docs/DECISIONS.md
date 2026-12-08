@@ -5,7 +5,26 @@ recommends, and surfaces these in the daily brief. Run `/decide` to clear them.
 
 ## Open
 
-### D-137 — Who pays for the production hosting of 18 January · raised 2026-12-08
+No open decision on 2026-12-08.
+
+---
+
+## Resolved
+
+### D-137 — Who pays for the production hosting of 18 January · raised and decided 2026-12-08
+**Decided (owner, 2026-12-08)** — **A: the owner pays a VPS personally** for the hosted
+launch (one server, PostgreSQL with backups, off-site backup storage, domain and TLS), moved
+to the legal entity once it exists (D-136). Option B (free credits) is not pursued.
+
+**Rationale (owner)** — keeps a hosted launch on 18 January at a cost the owner carries.
+
+**Consequence recorded by po-openrisk** — provisioning is #1591, ready before the freeze on
+4 January; the owner buys the VPS, domain and storage, agents never enter payment details
+or create the provider account. The provider and region are recorded on #1591 because data
+location matters for the pilots' jurisdictions.
+
+**Overturn by** — moving to another provider through the restore runbook of #1591.
+
 **Raised by** — `/decide` on 2026-12-08, left open by D-136. Spends money: owner only.
 
 **Context** — the hosted service opens on 18 January without revenue (D-136). It needs a
@@ -27,10 +46,6 @@ a hosted launch on 18 January.
 against it.
 
 **Blocks** — the hosted production stack on #815, #488 on production, #1589 timing.
-
----
-
-## Resolved
 
 ### D-136 — Invoicing entity and hosting budget for the hosted paid GA (D-125 b) · raised and decided 2026-12-08
 **Decided (owner, 2026-12-08)** — **C for the paid part: no legal entity exists, and none is
