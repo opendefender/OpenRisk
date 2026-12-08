@@ -224,7 +224,7 @@ func TestResolveSessionClaims_DefaultOrg_InheritsTheAccountCheck(t *testing.T) {
 // #1034 — every session names exactly one organisation: the active one. The role
 // guards read org_roles[tenant_id] and the auth middleware refuses a token that
 // carries anything else, so an issuer that added a second entry would lock its
-// own users out. Even a user who is a member of several organisations gets one.
+// own users out. The single key is the requested organisation's.
 func TestResolveSessionClaimsForOrg_IssuesExactlyOneOrgRoleKeyedByTenant(t *testing.T) {
 	orgID := uuid.New()
 	repo := &fakeAccountRepo{user: liveUser(), member: liveMember(orgID)}

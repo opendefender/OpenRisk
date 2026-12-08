@@ -118,6 +118,28 @@ func TestProtected_RefusesTokenWithMoreThanOneOrgRole(t *testing.T) {
 	}
 }
 
+func TestMFAEnrollmentMiddleware_RefusesAccessTokenWithMoreThanOneOrgRole(t *testing.T) {
+	f := newTokenFixture(t)
+	app := fiber.New()
+	app.Post("/api/v1/auth/mfa/setup", MFAEnrollmentMiddleware(f.keys, f.blacklist), func(c *fiber.Ctx) error {
+		return c.JSON(fiber.Map{"reached": true})
+	})
+	other := uuid.New()
+	for name, roles := range map[string]map[uuid.UUID]string{
+		"two entries":        {f.tenant: "viewer", other: "admin"},
+		"single foreign key": {other: "admin"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			token, _, err := authpkg.GenerateTypedToken(f.keys, f.user, f.tenant, roles,
+				[]string{"*"}, nil, 5*time.Minute, authpkg.TokenTypeAccess)
+			require.NoError(t, err)
+			status, body := send(t, app, http.MethodPost, "/api/v1/auth/mfa/setup", credential{bearer: token})
+			assert.Equal(t, http.StatusUnauthorized, status)
+			assert.Nil(t, body["reached"])
+		})
+	}
+}
+
 func TestProtected_AcceptsTokenWithExactlyTheActiveOrgRole(t *testing.T) {
 	f := newTokenFixture(t)
 	app := f.protectedApp(t, nil, nil)
