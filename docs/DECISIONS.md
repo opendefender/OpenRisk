@@ -5,7 +5,57 @@ recommends, and surfaces these in the daily brief. Run `/decide` to clear them.
 
 ## Open
 
-### D-135 — Spend the hosted paid GA of 18 January needs (D-125 b) · raised 2026-12-08
+### D-136 — Invoicing entity and hosting budget for the hosted paid GA (D-125 b) · raised 2026-12-08
+**Raised by** — `/decide` on 2026-12-08: split from D-135, which settled the pentest only.
+Spends money and is a legal commitment: owner only.
+
+**Context** — a paid GA on 18 January needs a legal entity that issues invoices (and its
+country, which sets VAT and data-protection duties) and a production hosting budget with
+backups and a tested restore (#488, #320).
+
+**Options**
+- **A — use an existing entity of the owner** and a hosting budget sized for the pilots;
+  invoices start on 18 January.
+- **B — create the entity first**; the hosted service opens on 18 January, invoicing starts
+  when the entity exists.
+- **C — move the paid part of the GA** to when both exist; the hosted service runs free for
+  the pilots until then.
+
+**Recommendation** — **B** if no entity exists today: it keeps the date for the product and
+avoids invoicing without a valid entity.
+
+**Cost of delay** — High. Hosting must be provisioned and its restore timed before the freeze
+on 4 January.
+
+**Blocks** — #1504 as a paid GA, #1090, the hosted production stack on #815.
+
+---
+
+## Resolved
+
+### D-135 — Spend the hosted paid GA of 18 January needs (D-125 b) · raised and decided 2026-12-08
+**Decided (owner, 2026-12-08)** — **neither A, B nor C as written: the launch penetration
+test is run by the owner and by a second tester the owner names, not by a firm.** An
+independent firm tests later, once the product has traction and revenue.
+
+**Rationale (owner)** — no spend before revenue; the firm test comes when the product's
+importance justifies it.
+
+**What this changes in D-051** — D-051 said "an external penetration test" before production
+data. From 2026-12-08 the gate before production data is the internal and peer test of
+#1589 (scope of D-051 unchanged, staging and synthetic data only, written authorisation for
+the second tester, no critical or high finding open). The independent test is #1590, with
+its trigger.
+
+**Consequence recorded by po-openrisk** — no public surface may call the launch test
+independent, external or third-party (rule 12); `SECURITY.md` and the claim matrix say
+"internal and peer test" with its date (#1589 criterion 5). A supervised buyer that asks for
+an independent report is a trigger of #1590.
+
+**Not decided here** — the invoicing entity and the hosting budget, raised as **D-136**.
+
+**Overturn by** — the owner commissioning a firm at any time (#1590).
+
 **Raised by** — `/decide` on 2026-12-08, as the consequence of D-125 (b). Spends money:
 owner only.
 
@@ -30,10 +80,6 @@ booked two to four weeks ahead and runs one to two weeks, plus fix time.
 production data may enter the platform.
 
 **Blocks** — taking production data on the hosted service; #1504 as a GA release; #1090.
-
----
-
-## Resolved
 
 ### D-134 — Code signing for OpenRisk Desktop installers (#1582) · decided 2026-12-08
 **Decided (owner, 2026-12-08)** — **B for now: no purchase.** Signing (Apple Developer
