@@ -70,6 +70,9 @@ type fakeSaaS struct {
 	failAuth     int   // next N authenticated non-rotate calls answer 401
 	hb200, hb401 int
 	rotateCalls  int
+	badProofs    int
+	skewed       int
+	registerFail int // next N registrations answer 503
 	registers    int
 	requests     int
 	pushes       []pushAttempt
@@ -139,6 +142,11 @@ func (s *fakeSaaS) register(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, `{"error":"invalid or expired registration token"}`, 401)
 		return
 	}
+	if s.registerFail > 0 {
+		s.registerFail--
+		http.Error(w, `{"error":"unavailable"}`, 503)
+		return
+	}
 	s.registers++
 	if s.agentID == "" || s.revoked {
 		s.agentID = fmt.Sprintf("agent-%d", s.registers)
@@ -200,6 +208,28 @@ func (s *fakeSaaS) rotate(w http.ResponseWriter, r *http.Request) {
 	}
 	if !s.authLocked(bearer(r)) {
 		http.Error(w, `{"error":"agent unknown or revoked"}`, 401)
+		return
+	}
+	body, _ := io.ReadAll(r.Body)
+	mac := hmac.New(sha256.New, []byte(s.secret))
+	mac.Write(body)
+	if !hmac.Equal([]byte(hex.EncodeToString(mac.Sum(nil))), []byte(r.Header.Get("X-OpenRisk-Signature"))) {
+		s.badProofs++
+		http.Error(w, `{"error":"unauthorized"}`, 401)
+		return
+	}
+	var proof struct {
+		AgentID   string    `json:"agent_id"`
+		Timestamp time.Time `json:"timestamp"`
+	}
+	if json.Unmarshal(body, &proof) != nil || proof.AgentID != s.agentID {
+		s.badProofs++
+		http.Error(w, `{"error":"unauthorized"}`, 401)
+		return
+	}
+	if d := s.clock.Now().Sub(proof.Timestamp); d > 5*time.Minute || d < -5*time.Minute {
+		s.skewed++
+		http.Error(w, `{"error":"clock_skew","code":"clock_skew"}`, 401)
 		return
 	}
 	s.pending = s.mint()
@@ -321,7 +351,7 @@ func TestAgent_KeepsWorkingPastTokenTTL(t *testing.T) {
 func TestAgent_RotationPersistsBeforeFirstUse_AndIgnoresClockSkew(t *testing.T) {
 	agentClock := newClock()
 	serverClock := newClock()
-	serverClock.Advance(48 * time.Hour) // the SaaS clock runs 2 days ahead
+	serverClock.Advance(2 * time.Minute) // the SaaS clock runs 2 minutes ahead (inside the 5 minute window)
 	saas := newFakeSaaS(t, serverClock)
 	ta := newTestAgent(t, saas, agentClock)
 	ta.enrol(t)
@@ -825,5 +855,92 @@ func TestWriteStateAtomic_RoundTrip(t *testing.T) {
 	}
 	if entries, _ := os.ReadDir(filepath.Dir(path)); len(entries) != 1 {
 		t.Fatalf("leftover files: %v", entries)
+	}
+}
+
+// The signed proof: every rotation the agent makes carries an HMAC body naming it.
+func TestAgent_RotationBodyIsSignedAndNamesTheAgent(t *testing.T) {
+	clock := newClock()
+	saas := newFakeSaaS(t, clock)
+	ta := newTestAgent(t, saas, clock)
+	ta.enrol(t)
+	clock.Advance(fakeTTL/2 + time.Minute)
+	if rotated, err := ta.maybeRotate(); err != nil || !rotated {
+		t.Fatalf("rotated=%v err=%v", rotated, err)
+	}
+	if saas.badProofs != 0 || saas.skewed != 0 {
+		t.Fatalf("badProofs=%d skewed=%d", saas.badProofs, saas.skewed)
+	}
+}
+
+// A host clock more than 5 minutes off is a transient problem with a clear log
+// line, never a revocation: the token is kept and nothing exits.
+func TestAgent_ClockSkewOnRotationIsTransientNotRevocation(t *testing.T) {
+	agentClock, serverClock := newClock(), newClock()
+	serverClock.Advance(30 * time.Minute)
+	saas := newFakeSaaS(t, serverClock)
+	ta := newTestAgent(t, saas, agentClock)
+	ta.enrol(t)
+	tok := ta.token()
+	agentClock.Advance(fakeTTL/2 + time.Minute)
+	serverClock.Advance(fakeTTL/2 + time.Minute)
+
+	_, err := ta.maybeRotate()
+	if !errors.Is(err, errTransient) || errors.Is(err, errRevoked) {
+		t.Fatalf("err = %v, want transient", err)
+	}
+	if saas.skewed != 1 || ta.token() != tok || len(ta.codes) != 0 || ta.snapshot().Revoked {
+		t.Fatalf("skewed=%d codes=%v", saas.skewed, ta.codes)
+	}
+	if !strings.Contains(ta.logs.String(), "clock differs") {
+		t.Fatalf("no clear log line: %s", ta.logs.String())
+	}
+	if err := ta.heartbeat("online"); err != nil {
+		t.Fatalf("the old token must keep working: %v", err)
+	}
+}
+
+// A re-enrolment that fails transiently backs off instead of repeating the
+// rotation and the registration on every tick.
+func TestAgent_TransientReEnrolmentFailureBacksOff(t *testing.T) {
+	clock := newClock()
+	saas := newFakeSaaS(t, clock)
+	ta := newTestAgent(t, saas, clock)
+	ta.enrol(t)
+	clock.Advance(fakeTTL + time.Hour) // token expired: heartbeat and rotation both 401
+	saas.mu.Lock()
+	saas.registerFail = 100
+	saas.mu.Unlock()
+
+	if err := ta.heartbeat("online"); !errors.Is(err, errTransient) {
+		t.Fatalf("err = %v", err)
+	}
+	rot, regs := saas.rotateCalls, saas.requests
+	for i := 0; i < 5; i++ { // later ticks inside the window
+		clock.Advance(10 * time.Second)
+		_ = ta.heartbeat("online")
+	}
+	if saas.rotateCalls != rot {
+		t.Fatalf("rotation repeated inside the backoff window: %d -> %d", rot, saas.rotateCalls)
+	}
+	if saas.requests-regs > 5 {
+		t.Fatalf("%d extra requests inside the window; only the heartbeats are expected", saas.requests-regs)
+	}
+	ta.rotMu.Lock()
+	wait := ta.retryAt.Sub(clock.Now())
+	ta.rotMu.Unlock()
+	if wait <= 0 || wait > time.Minute {
+		t.Fatalf("backoff = %s", wait)
+	}
+	if len(ta.codes) != 0 {
+		t.Fatal("a transient failure must never exit")
+	}
+	// After the window and the SaaS recovering, the agent re-enrols.
+	saas.mu.Lock()
+	saas.registerFail = 0
+	saas.mu.Unlock()
+	clock.Advance(2 * time.Minute)
+	if err := ta.heartbeat("online"); err != nil {
+		t.Fatalf("after recovery: %v", err)
 	}
 }

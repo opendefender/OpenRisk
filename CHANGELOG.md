@@ -35,7 +35,10 @@ Git tags use the `vMAJOR.MINOR.PATCH[-rc.N]` convention; see [docs/VERSIONING.md
   enrolled, and on the first 401 it exited as if revoked. Agent 1.1.0 renews its own token
   at half its lifetime through the new `POST /scanner/agent/token/rotate` (6 per hour per
   agent). The new token is staged and the old one stays valid until the new one is first
-  used, so a lost response cannot strand an agent; a revoked agent cannot rotate. Revoking
+  used, so a lost response cannot strand an agent; a revoked agent cannot rotate. The
+  rotate request is signed with the agent's push secret (HMAC body), so a token captured
+  on the wire cannot be renewed; a host clock more than 5 minutes off cannot rotate until
+  it is fixed and the agent logs why. Revoking
   one agent used to make every agent of the tenant exit: the `agent.revoked` event now names
   the revoked agent and the others ignore it. An agent that cannot renew exits with status
   78 and the generated systemd unit does not restart it (`RestartPreventExitStatus=78`).

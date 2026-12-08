@@ -107,11 +107,16 @@ docker run -d --network host -e OPENRISK_SERVER=https://app.openrisk.io \
 
 The agent token is valid for 7 days. Every 30 s heartbeat tick, once half of that
 has passed on the agent's own clock, the agent calls
-`POST /api/v1/scanner/agent/token/rotate`, writes the new token to `state.json`
+`POST /api/v1/scanner/agent/token/rotate` (a JSON body with the agent id and the
+local time, signed with the push secret, so a token captured on the wire cannot
+be renewed), writes the new token to `state.json`
 (atomically, mode 0600) and only then uses it. The previous token keeps working
 until the new one is first used, so a lost response never strands the agent.
 Failures other than a 401 (429, 5xx, network) keep the current token and retry
-after 1 minute, doubling up to 1 hour.
+after 1 minute, doubling up to 1 hour. The signed timestamp must be within 5
+minutes of the server's clock: a host whose clock is further off logs
+`this host's clock differs from the server's by more than 5 minutes` and keeps
+retrying with its current token, which still works. Fix the clock (NTP).
 
 If both a request and a rotation are refused with 401, the agent re-enrols when
 `-token` / `OPENRISK_TOKEN` is set. Otherwise it writes `revoked: true` to the
@@ -122,6 +127,11 @@ registration token (Infrastructure → Deploy Agent):
 ```sh
 ./openrisk-agent -server https://app.openrisk.io -token <REGISTRATION_TOKEN>
 ```
+
+**Revoking an agent that started with `-token`.** An agent started with
+`-token` / `OPENRISK_TOKEN` re-enrols itself after it is revoked, as long as that
+registration token is within its 24 h life. If you revoke within 24 h of the
+install, also remove the token from the unit file or environment.
 
 ### Upgrading agents that are already deployed (1.0.0)
 

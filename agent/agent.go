@@ -9,7 +9,10 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -407,8 +410,18 @@ func (a *Agent) rotateLocked() error {
 		return fmt.Errorf("%w: next rotation attempt at %s", errTransient, a.retryAt.UTC().Format(time.RFC3339))
 	}
 	cur := a.snapshot()
-	req, _ := http.NewRequest(http.MethodPost, a.Server+"/api/v1/scanner/agent/token/rotate", nil)
+	// The body is signed with the push secret, like a push: a bearer token
+	// captured on the wire is not enough to rotate. The timestamp is the local
+	// clock, which the server checks within 5 minutes of its own.
+	body, _ := json.Marshal(map[string]string{
+		"agent_id": cur.AgentID, "timestamp": a.clock().UTC().Format(time.RFC3339),
+	})
+	mac := hmac.New(sha256.New, []byte(cur.PushSecret))
+	mac.Write(body)
+	req, _ := http.NewRequest(http.MethodPost, a.Server+"/api/v1/scanner/agent/token/rotate", bytes.NewReader(body))
 	req.Header.Set("Authorization", "Bearer "+cur.Token)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-OpenRisk-Signature", hex.EncodeToString(mac.Sum(nil)))
 	resp, err := a.client().Do(req)
 	if err != nil {
 		return a.failRotateLocked(fmt.Errorf("rotate: %w", err), 0)
@@ -433,6 +446,16 @@ func (a *Agent) rotateLocked() error {
 		log.Printf("token rotated, next rotation after %s", next.RotateAfter.UTC().Format(time.RFC3339))
 		return nil
 	case resp.StatusCode == http.StatusUnauthorized:
+		var out struct {
+			Error string `json:"error"`
+		}
+		_ = json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&out)
+		if out.Error == "clock_skew" {
+			// A signed request the server read but whose timestamp it rejects: this
+			// host's clock is more than 5 minutes off. Not a revocation.
+			log.Printf("token rotation refused: this host's clock differs from the server's by more than 5 minutes; fix the system clock (NTP). The current token is kept.")
+			return a.failRotateLocked(errors.New("rotate: clock skew"), 0)
+		}
 		return errRotateRefused
 	default:
 		wait := time.Duration(0)
@@ -471,7 +494,9 @@ func (a *Agent) terminalLocked() error {
 		}
 		var se *statusError
 		if !errors.As(err, &se) || (se.Status != http.StatusUnauthorized && se.Status != http.StatusForbidden) {
-			return fmt.Errorf("%w: %w", errTransient, err)
+			// Back off like a failed rotation: without it every 401 repeats the
+			// rotation and the registration on each tick.
+			return a.failRotateLocked(fmt.Errorf("re-enrolment: %w", err), 0)
 		}
 		log.Printf("the registration token was refused: %v", err)
 	}
