@@ -139,8 +139,13 @@ export function BillingPanel() {
       toast.info(`Le plan ${PLAN_LABEL[plan]} s'active via l'équipe OpenRisk.`);
       window.location.href = `mailto:sales@openrisk.io?subject=OpenRisk ${PLAN_LABEL[plan]}`;
     } catch (e: unknown) {
-      const err = e as { response?: { data?: { error?: string } } };
-      toast.error(err.response?.data?.error ?? 'Action impossible pour le moment.');
+      // Never surface the backend string: it is English and not meant for tenants.
+      const status = (e as { response?: { status?: number } }).response?.status;
+      toast.error(
+        plan === 'free' && status === 400
+          ? 'Aucun abonnement à résilier.'
+          : 'Action impossible pour le moment.',
+      );
     } finally {
       setBusyPlan(null);
     }
@@ -276,7 +281,7 @@ export function BillingPanel() {
                 ))}
               </ul>
               <button
-                disabled={isCurrent || busyPlan !== null}
+                disabled={isCurrent || busyPlan !== null || (plan === 'free' && !sub)}
                 onClick={() => act(plan)}
                 className="h-9 rounded-[10px] text-[13px] font-semibold transition disabled:opacity-50 disabled:pointer-events-none"
                 style={

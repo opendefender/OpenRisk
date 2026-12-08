@@ -11,9 +11,10 @@ import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 const posts = vi.hoisted(() => [] as string[]);
-const state = vi.hoisted(() => ({ plan: 'pro' as string }));
+const state = vi.hoisted(() => ({ plan: 'pro' as string, sub: true, cancelFails: false }));
 
-vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() } }));
+const toasts = vi.hoisted(() => ({ error: vi.fn() }));
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: toasts.error, info: vi.fn() } }));
 vi.mock('../../../lib/api', () => {
   const get = (url: string) => {
     if (url === '/entitlements')
@@ -30,14 +31,16 @@ vi.mock('../../../lib/api', () => {
     if (url === '/billing')
       return Promise.resolve({
         data: {
-          subscription: {
-            id: 's1',
-            organization_id: 'o1',
-            plan: state.plan,
-            status: 'active',
-            region: 'eu',
-            cancel_at_period_end: false,
-          },
+          subscription: !state.sub
+            ? null
+            : {
+                id: 's1',
+                organization_id: 'o1',
+                plan: state.plan,
+                status: 'active',
+                region: 'eu',
+                cancel_at_period_end: false,
+              },
           invoices: [],
           configured_providers: [],
         },
@@ -46,6 +49,10 @@ vi.mock('../../../lib/api', () => {
   };
   const post = (url: string) => {
     posts.push(url);
+    if (url === '/billing/cancel' && state.cancelFails)
+      return Promise.reject({
+        response: { status: 400, data: { error: 'billing: plan is not purchasable' } },
+      });
     return Promise.resolve({ data: {} });
   };
   return {
@@ -74,6 +81,8 @@ const renderPanel = () =>
 
 beforeEach(() => {
   posts.length = 0;
+  state.sub = true;
+  state.cancelFails = false;
   Object.defineProperty(window, 'location', {
     configurable: true,
     value: { href: 'http://localhost/' },
@@ -110,5 +119,21 @@ describe('BillingPanel plan changes (#1037)', () => {
     await userEvent.click(buttons[buttons.length - 1]);
     expect(window.location.href).toBe('mailto:sales@openrisk.io?subject=OpenRisk Enterprise');
     expect(posts).toEqual([]);
+  });
+
+  it('Free is disabled when there is no subscription to cancel', async () => {
+    state.sub = false;
+    renderPanel();
+    const btn = await screen.findByRole('button', { name: 'Rétrograder' });
+    expect((btn as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('a failed cancel shows a neutral French message, never the backend string', async () => {
+    state.cancelFails = true;
+    toasts.error.mockClear();
+    renderPanel();
+    await userEvent.click(await screen.findByRole('button', { name: 'Rétrograder' }));
+    await waitFor(() => expect(toasts.error).toHaveBeenCalledWith('Aucun abonnement à résilier.'));
+    expect(JSON.stringify(toasts.error.mock.calls)).not.toContain('purchasable');
   });
 });
