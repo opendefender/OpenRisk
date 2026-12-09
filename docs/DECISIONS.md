@@ -5,7 +5,7 @@ recommends, and surfaces these in the daily brief. Run `/decide` to clear them.
 
 ## Open
 
-No open decision on 2026-12-08.
+No open decision on 2026-12-09.
 
 ---
 
@@ -36,7 +36,9 @@ happens to a member who belongs to another organisation; (4) the audit trail.
    **The audit trail is kept (owner, 2026-12-09: "la purge efface le journal d'audit, il ne
    devrait pas l'effacer").** `audit_events`, `audit_chain_seals`, `audit_logs` and
    `auth_audit_logs` are not erased, nor `audit_retention_policies`, so the audit retention
-   worker keeps pruning the trail past the organisation's window. Everything else goes.
+   worker keeps pruning `audit_events` past the organisation's window. Nothing prunes
+   `audit_logs` or `auth_audit_logs` today. Kept rows keep the ids of accounts the purge
+   erased. Everything else goes.
    **The subscription is cancelled, not kept (owner, 2026-12-09: "Faut annuler l'abonnement
    mais pas supprimer les factures").** At the lockout, a Stripe subscription is ended at
    Stripe (`DELETE /v1/subscriptions/{id}`, `pkg/billing/gateways.go`) and marked canceled, so
@@ -53,9 +55,13 @@ happens to a member who belongs to another organisation; (4) the audit trail.
 4. Since the audit trail is kept, the purge never needs the append-only override
    (`openrisk.audit_maintenance`, migration 0055) and does not set it. The kept trail
    holds personal data (actor ids, IP addresses, user agents, before/after snapshots). It
-   leaves through the retention window only. An organisation that set no window keeps it
-   indefinitely: nobody is left in it to set one. Open question for the owner, not decided
-   here: give an erased organisation a default window at the purge.
+   leaves `audit_events` through the retention window only, and never leaves `audit_logs`
+   or `auth_audit_logs`. An organisation that set no window keeps its trail indefinitely:
+   nobody is left in it to set one. **Owner, 2026-12-09: "garder le journal tel quel"** —
+   no default window and no pseudonymisation at the purge; the trail is kept as it is.
+   Options weighed: keep as is (chosen); give an erased organisation a default window and
+   extend pruning to `audit_logs` and `auth_audit_logs`; pseudonymise the trail at the
+   purge. The owner can overturn it here.
 5. Access tokens are stateless and live 15 minutes, so a token minted just before the
    lockout could write a row for the organisation after its erasure, and that row would
    survive. The first sweep that finds a request due only locks the organisation out

@@ -92,13 +92,15 @@ var RetainedTables = map[string]string{
 	"invoices":              "accounting records kept for the statutory retention period (Code de commerce L123-22, OHADA AUDCIF art. 24); amounts and provider ids only, the hosted invoice link cleared",
 	// The audit trail outlives the organisation (owner, 2026-12-09): it is the
 	// record of what was done in it, the erasure request included. It is not
-	// erased by the purge; the audit retention worker prunes it past the
-	// organisation's retention window, which is kept for that reason.
+	// erased by the purge. The audit retention worker prunes audit_events past
+	// the organisation's retention window, which is kept for that reason; nothing
+	// prunes audit_logs or auth_audit_logs today. Rows keep the ids of accounts
+	// the purge erased.
 	"audit_events":             "audit trail (append-only, hash-chained): kept, pruned by the retention worker",
 	"audit_chain_seals":        "seals that let the kept audit chain be verified across pruned gaps",
 	"audit_retention_policies": "the retention window the audit retention worker applies to the kept trail",
-	"audit_logs":               "audit trail: kept with audit_events",
-	"auth_audit_logs":          "authentication audit trail: kept with audit_events",
+	"audit_logs":               "audit trail: kept with audit_events (no retention prunes it today)",
+	"auth_audit_logs":          "authentication audit trail: kept with audit_events (no retention prunes it today)",
 }
 
 // ChildRule erases a table with no tenant column through its parent: rows whose
