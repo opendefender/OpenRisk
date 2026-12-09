@@ -30,7 +30,7 @@ func TestCrossTenant_Artefacts(t *testing.T) {
 		t.Fatal("cannot seed an invitation for tenant B")
 	}
 	h.seedBoth(t)
-	h.runProbes(t, artefactProbes)
+	h.runProbes(t, artefactProbes, nil)
 
 	// POST /ai/assistant/query names no id: it searches the caller's register
 	// for the question's words. Each tenant gets a risk titled with its canary

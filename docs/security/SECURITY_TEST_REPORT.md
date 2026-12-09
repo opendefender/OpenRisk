@@ -53,7 +53,14 @@ canary in A's body is A's own (`TestEvaluate_SharedNameOwnCanariesOnly`).
 table from `cmd/server/main.go` and fails when a route has neither a probe nor a
 written exemption, when a group has no passing probe, when a probe names a route
 that no longer exists, or when an exemption cites a register row that is not in
-this file.
+this file. `TestRatchet_NoOpenRRRows` (#1521) is the closing gate of D-130: the
+exemptions still carried by RR-01, RR-03, RR-04, RR-05, RR-06, RR-08 and RR-09
+may only go down. Each child issue (#1528 to #1532) lowers its count in
+`openRRRemaining` in the PR that adds its probes. The test fails if an exemption
+is re-added under one of these rows, or if a row shrinks without its count being
+lowered. Since #1531 closed RR-05, RR-06 and RR-08 on 2026-12-09, every row is
+at 0 and `openRRRemaining` is empty: RR-01 (#1529, #1530), RR-03 (#1518), RR-04
+and RR-09 (#1519), RR-05, RR-06 and RR-08 (#1531).
 
 **Coverage** (499 routes in 60 groups, counted by the ratchet's own classifier,
 recounted after #1528, #1529, #527, #1519, #1530 and #1531 on 2026-12-09):
@@ -152,6 +159,20 @@ kind is seeded through the API except one synthetic row of the CVE catalogue,
 `cti_vulnerabilities`, which is deployment-wide (no tenant column) and written only
 by the feed sync (`SQLSeeds` in `probes.go`).
 
+**Result on #1521** (2026-11-27). Two consecutive runs of `make test-cross-tenant`
+on a fresh database, with the four new tests and the F9 fixes:
+```
+--- PASS: TestCrossTenant_CookieSession (16.61s)
+--- PASS: TestCrossTenant_TwoTenantPrincipal (8.20s)
+--- PASS: TestCrossTenant_OwnObjectForeignBodyID (1.79s)
+--- PASS: TestCrossTenant_MFABranches (17.64s)
+--- PASS: TestCrossTenant_Seeds (1.12s)
+--- PASS: TestCrossTenant (8.16s)
+ok  	github.com/opendefender/openrisk/internal/security/crosstenant	53.519s
+```
+Each run reported 0 FAIL, 2026 PASS and 1 SKIP. The skip is the `asset_ids` probe,
+blocked on #1517: `blocked on #1517: the control with A's own ids answers 500`.
+
 **The suite is not vacuous.** With the production fixes below stashed, the same
 script exits 1. Ten probes fail, and the guard logs two refused queries.
 
@@ -165,8 +186,9 @@ script exits 1. Ten probes fail, and the guard logs two refused queries.
 | F4 | Incident update and delete answered 500 and 204 for a foreign id; no data reached | low | Fixed in #1319: typed `ErrNotFound`, 404 |
 | F5 | Five mitigation routes answered 400 with the typed error text for a foreign id; no data reached | low | Fixed in #1319: one 404 body |
 | F6 | Cross-tenant read and write of scoring configurations | critical (policy) · CVSS medium | Fixed in #1319, GHSA-m6gp-q4m7-27c6 |
-| F7 | One run in eight echoed a B canary in A's response on `POST /score-engine/configs`. Not reproduced in 12 later runs, and no path from the config store to that response was traced. Leading hypothesis: fasthttp aliasing (Fiber returns views of the request buffer, and F6's store kept such a string as a map key) | high (unconfirmed) → most likely a checker false positive | Hardened in #1319: `Immutable: true` in `fiber.Config` makes Fiber's accessors (`c.Params`, `c.Query`, `c.Get`, `c.Body`, ...) return copies (D-129). Raw fasthttp calls are not covered; the two in the code copy or hash at once (`asset_handler.go:100`, `pkg/cache/decoration.go:118`). A test pins the setting. **Explained by #1529:** a run on 2026-11-30 reproduced it with the hardening in place, and the body named only the id A had put in its own query (`{"ID":"xt-…-b-scoreconfig-8d56d3",…}`). The checker removes the ids A supplied before it searches for B's data, and it had first removed an earlier integer incident id (`8`), which cut the longer id and left B's canary prefix. The checker now ignores supplied values under 8 characters and removes the longest first (`TestEvaluate_ShortSuppliedIdsDoNotCutLongerOnes`); 3 runs since are clean. The body of the original #1319 occurrence was not kept, so that one is attributed to this cause by mechanism, not by evidence |
+| F7 | One run in eight echoed a B canary in A's response on `POST /score-engine/configs`. Not reproduced in 12 later runs, and no path from the config store to that response was traced. Leading hypothesis: fasthttp aliasing (Fiber returns views of the request buffer, and F6's store kept such a string as a map key) | high (unconfirmed) → most likely a checker false positive | Hardened in #1319: `Immutable: true` in `fiber.Config` makes Fiber's accessors (`c.Params`, `c.Query`, `c.Get`, `c.Body`, ...) return copies (D-129). Raw fasthttp calls are not covered; the two in the code copy or hash at once (`asset_handler.go:100`, `pkg/cache/decoration.go:118`). A test pins the setting. **Explained by #1529:** a run on 2026-11-30 reproduced it with the hardening in place, and the body named only the id A had put in its own query (`{"ID":"xt-…-b-scoreconfig-8d56d3",…}`). The checker removes the ids A supplied before it searches for B's data, and it had first removed an earlier integer incident id (`8`), which cut the longer id and left B's canary prefix. The checker now ignores supplied values under 8 characters and removes the longest first (`TestEvaluate_ShortSuppliedIdsDoNotCutLongerOnes`); 3 runs since are clean. #1521 reproduced it independently, 1 run in 4, with the same fragment (F9). The body of the original #1319 occurrence was not kept, so that one is attributed to this cause by mechanism, not by evidence |
 | F8 | Found in security review, not by the suite. A workflow step's `approver_user_ids` are stored unchecked, and the approval notifier loaded those users across tenants: it e-mailed and notified another tenant's user an attacker-titled request | medium | Fixed in #1319: the notifier resolves only active members of the request's tenant, test `approval_notifier_tenant_test.go` |
+| F9 | Found in #1521, in the harness rather than in the product. Each verification read used the same URL as its before-read, so it hit the 5-minute response cache. That cache is cleared only for the tenant that writes, so B's after-read replayed the before-read, and a mutation check could pass while the row had changed. Once the cache was bypassed, two further false positives appeared. A fresh risk's `updated_at` moves by less than 10 ms after its create with no other request (5 of 20 risks). The echo scan cut a long id the attacker had supplied with a short one, leaving a fragment of B's canary | medium (assurance) | Fixed in #1521. Every verification read gets its own query string (`uncached`). The before-read waits for two identical reads (`settled`). The echo scan strips supplied ids of 8 characters or more, longest first. `TestEvaluate_SuppliedIdsStripLongestFirst` fails on the previous code. The suite was re-run with the fix: no mutation and no leak |
 
 `SECURITY.md` treats any flaw that lets one tenant read or change another tenant's
 data as critical, whatever its CVSS score: F1, F2, F3 and F6 are critical by that
@@ -268,7 +290,7 @@ lands, or the stated reason. The owner signed this register on 2026-11-27 (D-130
 | RR-SAST-1 | Uploaded files are written 0640 and the CTI data directory 0755. Group and other read access on a shared host | low | #1521 | Accept: the image runs as one non-root user, `openrisk` (`Dockerfile:51`) |
 | RR-SAST-2 | 21 low gosec issues not triaged one by one | low | #1521 | Accept |
 | RR-DAST-1 | DAST is passive only, and it covers only the routes documented in `docs/openapi.yaml`. No active scan (injection, fuzzing) was run against a live stack | medium | #1121 (documentation); active scan not planned | Accept for v1.0: the cross-tenant suite and the input-validation audit (#1316) cover the active classes that matter most |
-| RR-SCOPE-1 | Not covered by the suite: cookie sessions (Bearer only, except `/realtime/events`, probed with the session cookie and Bearer since #1531), a principal in both tenants, the attacker's own object carrying B's id in the body, and the MFA enrolment branch (a new root is in its 7-day grace period) | medium | #1521 | Accept until #1521 |
+| RR-SCOPE-1 | Closed by #1521. The suite now also runs: with a cookie session (`or_access` and double-submit CSRF, the same answers as Bearer on every probe of `sessionProbes()`, `TestCrossTenant_CookieSession`); with a user who is a member of both tenants and holds a token scoped to A (`TestCrossTenant_TwoTenantPrincipal`); for a root in its MFA grace period and an enrolled one (`TestCrossTenant_MFABranches`); with A's own object carrying B's id in the body on 5 routes (`TestCrossTenant_OwnObjectForeignBodyID`). The cookie-session, two-tenant and both MFA runs leave out three probe sets, each of which runs in its own test: the 14 operations probes of #1530 (`probe_ops.go`, seeded on demand, Bearer only, #1601); the 15 artefact probes of #1531 (own seeding, `TestCrossTenant_Artefacts`, Bearer only, #1601); and the stream probe of #1531 (own runner, `TestCrossTenant_SSE_Bounded`, session cookie and Bearer). A sixth body-id probe, `PATCH /risks/:id` `asset_ids`, is written: the route drops a foreign id without an error, so it passes on 200 only if the control links A's own asset and a query on `risk_assets` (gated through the tenant of the parent risk) finds no link to B's asset. A's own read cannot show such a link, because it filters assets by tenant. That probe is skipped while #1517 stays open, because the route answers 500 for every caller, A's own asset included | — | #1521 | Closed |
 
 ### RR-02 and RR-12: closure proof (#1520)
 
