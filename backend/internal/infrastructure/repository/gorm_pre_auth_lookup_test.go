@@ -53,9 +53,9 @@ func TestPasswordResetRepository_PreAuthFlowRunsUnderTheGuard(t *testing.T) {
 	assert.False(t, again, "a token is claimed exactly once")
 }
 
-// #808: MarkCompleted carries the organisation, so a request id paired with the
-// wrong organisation completes nothing.
-func TestOrgDeletionRepository_MarkCompleted_CarriesTheOrganisation(t *testing.T) {
+// #1533: Cancel carries the organisation, and refuses a request the purge has
+// locked out, in the statement itself.
+func TestOrgDeletionRepository_Cancel_CarriesTheOrganisationAndRespectsTheLock(t *testing.T) {
 	db, err := testdb.Open(t, sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
 	require.NoError(t, db.Exec(`CREATE TABLE org_deletion_requests (id TEXT PRIMARY KEY)`).Error)
@@ -64,18 +64,24 @@ func TestOrgDeletionRepository_MarkCompleted_CarriesTheOrganisation(t *testing.T
 	ctx := context.Background()
 
 	orgA, orgB := uuid.New(), uuid.New()
-	req := &domain.OrgDeletionRequest{ID: uuid.New(), OrganizationID: orgA, RequestedBy: uuid.New(), Status: domain.DeletionPending, ScheduledPurgeAt: time.Now().Add(-time.Hour)}
-	require.NoError(t, db.Create(req).Error)
+	locked := time.Now().Add(-time.Hour)
+	reqA := &domain.OrgDeletionRequest{ID: uuid.New(), OrganizationID: orgA, RequestedBy: uuid.New(), Status: domain.DeletionPending, ScheduledPurgeAt: time.Now().Add(-time.Hour), LockedAt: &locked}
+	reqB := &domain.OrgDeletionRequest{ID: uuid.New(), OrganizationID: orgB, RequestedBy: uuid.New(), Status: domain.DeletionPending, ScheduledPurgeAt: time.Now().Add(time.Hour)}
+	require.NoError(t, db.Create(reqA).Error)
+	require.NoError(t, db.Create(reqB).Error)
 
-	require.NoError(t, repo.MarkCompleted(ctx, orgB, req.ID, time.Now()))
-	due, err := repo.ListDue(ctx, time.Now())
+	assert.ErrorIs(t, repo.Cancel(ctx, orgA, uuid.New(), time.Now()), domain.ErrOrgDeletionLocked)
+	got, err := repo.GetActive(ctx, orgA)
 	require.NoError(t, err)
-	assert.Len(t, due, 1, "another organisation must not complete this request")
+	require.NotNil(t, got, "a locked request stays pending")
 
-	require.NoError(t, repo.MarkCompleted(ctx, orgA, req.ID, time.Now()))
-	due, err = repo.ListDue(ctx, time.Now())
+	require.NoError(t, repo.Cancel(ctx, orgB, uuid.New(), time.Now()))
+	got, err = repo.GetActive(ctx, orgB)
 	require.NoError(t, err)
-	assert.Empty(t, due)
+	assert.Nil(t, got)
+	got, err = repo.GetActive(ctx, orgA)
+	require.NoError(t, err)
+	assert.NotNil(t, got, "cancelling B does not touch A")
 }
 
 // #808: the OAuth sign-in resolves a link by provider subject before any tenant

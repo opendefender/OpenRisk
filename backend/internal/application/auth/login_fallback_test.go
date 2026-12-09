@@ -89,6 +89,40 @@ func TestLoginFallback_Unauthorized_WithdrawnDefaultWithNowhereElseIsRefused(t *
 	assert.Contains(t, err.Error(), "revoked")
 }
 
+// #1533 — an organisation locked out by its erasure grants no session, even to
+// a membership row still marked active (one added in the lockout window).
+func TestLoginFallback_Unauthorized_InactiveOrganizationIsRefused(t *testing.T) {
+	uc, users, _, _ := newLoginHarness(t, domain.RoleUser)
+	users.org.IsActive = false
+
+	out, err := uc.Execute(context.Background(), LoginInput{
+		Email: "admin@opendefender.io", Password: "Ancre-Vitrail7-Cobalt",
+	})
+	require.Error(t, err)
+	assert.Nil(t, out)
+	assert.Contains(t, err.Error(), "revoked")
+}
+
+// The same with no membership row at all (a legacy account whose default is
+// the locked organisation), by password and by SSO.
+func TestLoginFallback_Unauthorized_InactiveOrganizationWithoutMembership(t *testing.T) {
+	uc, users, _, _ := newLoginHarness(t, domain.RoleUser)
+	users.org.IsActive = false
+	users.member = nil
+
+	out, err := uc.Execute(context.Background(), LoginInput{
+		Email: "admin@opendefender.io", Password: "Ancre-Vitrail7-Cobalt",
+	})
+	require.Error(t, err)
+	assert.Nil(t, out)
+	assert.Contains(t, err.Error(), "revoked")
+
+	sso, err := uc.SSOSecondFactor(context.Background(), users.user.ID)
+	require.Error(t, err)
+	assert.Nil(t, sso)
+	assert.Contains(t, err.Error(), "revoked")
+}
+
 func TestLoginFallback_ListingErrorIsNotASession(t *testing.T) {
 	uc := &LoginUseCase{userRepo: &listingUsers{err: errors.New("db down")}}
 	got, err := uc.fallbackMembership(context.Background(), uuid.New(), uuid.New())

@@ -93,8 +93,6 @@ export const entitlementService = {
     api.post<Subscription>('/billing/trial', { plan, region }).then((r) => r.data),
   checkout: (plan: PlanKey, region: RegionKey, provider?: string) =>
     api.post<CheckoutSession>('/billing/checkout', { plan, region, provider }).then((r) => r.data),
-  changePlan: (plan: PlanKey, region: RegionKey) =>
-    api.post<Subscription>('/billing/change-plan', { plan, region }).then((r) => r.data),
   cancel: () => api.post<Subscription>('/billing/cancel', {}).then((r) => r.data),
 };
 

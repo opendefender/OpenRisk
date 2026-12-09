@@ -5,11 +5,115 @@ recommends, and surfaces these in the daily brief. Run `/decide` to clear them.
 
 ## Open
 
-No open decision on 2026-12-08.
+No open decision on 2026-12-09.
 
 ---
 
 ## Resolved
+
+### D-141 — The organisation purge reads its tables from the live schema, cancels the subscription, keeps invoices, the audit trail and the request as proof (#1533) · decided 2026-12-09
+**Decided (agent, 2026-12-09)** — #1533. Tenant isolation and erasure design, recorded
+under D-089 so the owner can overturn it.
+
+**Questions** — (1) where the purge takes its table list from; (2) what it keeps; (3) what
+happens to a member who belongs to another organisation; (4) the audit trail.
+
+**Options and choice**
+1. The isolation registry (`internal/security/isolation/tables.go`), as the issue says,
+   **or** the live schema. The registry names 11 control-chain tables; `risks`, `assets`,
+   `evidences` and about 75 other tenant tables are not in it. A purge that follows it
+   erases almost nothing and still passes the issue's criteria. **Chose the live schema**:
+   every base table with a `tenant_id` or `organization_id` column, read from
+   `information_schema` at each purge, so a new table cannot be forgotten. The registry
+   becomes a subset a test checks (criterion 6). Tables with no tenant column are listed in
+   `ChildTables`, `AccountTables` or `GlobalTables` (`backend/internal/infrastructure/orgdeletion/purger.go`),
+   and `TestTablePurger_EveryTableIsClassified_Postgres` fails on a table in none of them.
+2. Keep `invoices` only (accounting retention, Code de commerce L123-22 and OHADA AUDCIF
+   art. 24; amounts and provider ids, the provider's hosted invoice link cleared), and the
+   `org_deletion_requests` rows, anonymised (reason, typed name, export path and user ids
+   cleared). The completed request carries the proof: rows erased per table, files removed,
+   timestamp.
+   **The audit trail is kept (owner, 2026-12-09: "la purge efface le journal d'audit, il ne
+   devrait pas l'effacer").** `audit_events`, `audit_chain_seals`, `audit_logs` and
+   `auth_audit_logs` are not erased, nor `audit_retention_policies`, so the audit retention
+   worker keeps pruning `audit_events` past the organisation's window. Nothing prunes
+   `audit_logs` or `auth_audit_logs` today. Kept rows keep the ids of accounts the purge
+   erased. Everything else goes.
+   **The subscription is cancelled, not kept (owner, 2026-12-09: "Faut annuler l'abonnement
+   mais pas supprimer les factures").** At the lockout, a Stripe subscription is ended at
+   Stripe (`DELETE /v1/subscriptions/{id}`, `pkg/billing/gateways.go`) and marked canceled, so
+   billing stops when the grace window ends; the row is then erased with the organisation. A
+   provider error fails the purge, which the next sweep retries. Notchpay and CinetPay take
+   one-off payments and manual subscriptions are invoiced by hand: nothing recurs there.
+   Today no code records a Stripe subscription id (no webhook writes
+   `provider_subscription_id`), so in practice no call reaches Stripe until one does.
+3. A person with an active membership in another active organisation keeps their account.
+   Their `default_org_id`, `tenant_id` and account-level stamps (`mfa_secrets`,
+   `mfa_backup_codes`, `user_oauth_providers`) move to that organisation. Everyone else's
+   account is deleted with its own rows, a revoked membership elsewhere included. The
+   classification is read again inside the erasure transaction.
+4. Since the audit trail is kept, the purge never needs the append-only override
+   (`openrisk.audit_maintenance`, migration 0055) and does not set it. The kept trail
+   holds personal data (actor ids, IP addresses, user agents, before/after snapshots). It
+   leaves `audit_events` through the retention window only, and never leaves `audit_logs`
+   or `auth_audit_logs`. An organisation that set no window keeps its trail indefinitely:
+   nobody is left in it to set one. **Owner, 2026-12-09: "garder le journal tel quel"** —
+   no default window and no pseudonymisation at the purge; the trail is kept as it is.
+   Options weighed: keep as is (chosen); give an erased organisation a default window and
+   extend pruning to `audit_logs` and `auth_audit_logs`; pseudonymise the trail at the
+   purge. The owner can overturn it here.
+5. Access tokens are stateless and live 15 minutes, so a token minted just before the
+   lockout could write a row for the organisation after its erasure, and that row would
+   survive. The first sweep that finds a request due only locks the organisation out
+   (memberships and pending invitations revoked, refresh lineages, personal access tokens and
+   vendor questionnaire links deleted, scanner agents revoked, the organisation deactivated,
+   which sign-in now refuses) and stamps `locked_at`. A locked request can no longer be
+   cancelled (409 `purge_underway`); the erasure runs at a later sweep, at least `LockoutSettle` (token lifetime
+   plus 5 minutes) after it. With the 6-hour sweep, an erasure lands about 6 hours after the
+   grace window ends.
+6. On `risks`, `assets` and `mitigations`, which carry both columns, a row is the
+   organisation's through `tenant_id`; `organization_id` only claims a row whose `tenant_id`
+   is empty. A row where the two name different organisations stops the purge for a person
+   to resolve.
+
+**Reason** — a false completion of an erasure request is the defect #1533 exists to fix. A
+list kept by hand drifts the day a table is added; the schema cannot. The issue's links to
+D-131 and to ADR 0014 point at nothing relevant (D-131 is about approver references; no ADR
+0014 exists on `develop`), so this entry is the design record.
+
+**Not covered** — backups, Redis caches keyed by the tenant (they expire), and recording the
+Stripe subscription id at checkout (no webhook exists yet).
+### D-140 — Operator credential for manual plan changes (#1037) · decided 2026-12-08
+**Decided (agent, 2026-12-08)** — **b: a separate operator key.** `POST /billing/change-plan`
+requires, besides a valid login, the header `X-OpenRisk-Operator-Key` whose SHA-256 matches
+`OPENRISK_OPERATOR_KEY_HASH` (constant-time compare). Unset hash or wrong key: 403 for everyone.
+
+**Question** — a tenant `admin`/`root` could call `change-plan` and grant itself a paid plan
+without paying (#1037). What identifies the operator who may apply a plan by hand?
+
+**Options**
+- **a — a `platform_operator` flag on the user.** Needs a schema change and a way to set the
+  flag; a compromised or mis-provisioned user row (or a tenant root promoting itself through
+  any future user-edit path) becomes a platform-wide credential.
+- **b — a separate operator key**, held only by whoever runs the instance, never stored in
+  the database, no migration, closed by default (unset = nobody).
+
+**Reason** — the operator of an instance is not a tenant user; the credential must live
+outside tenant data so no tenant role, however high, can reach it. b needs no migration and
+works identically for self-hosted and hosted.
+
+**Sub-decisions**
+- The route stays on the authenticated group: a valid login (JWT, MFA guard, rate limit, CSRF)
+  AND the key are both required. The JWT user id is recorded as the accountable person.
+- The operator may set `free` through it (ending an Enterprise agreement); tenant users go
+  through `POST /billing/cancel`.
+- Unknown plan or unknown tenant: 404, nothing written. The plan is parsed strictly (no
+  default-to-Free). Tenant comes from the body, by design, since the operator acts on any tenant.
+- Every change writes an `audit_events` row in the target tenant (actor type `operator`,
+  previous and new plan), in the same transaction as the plan change.
+- Nothing presents a paid plan as purchasable (D-136); the key does not create a payment path.
+
+**Overturn by** — adding a platform-operator role in a later release, keeping the key as fallback.
 
 ### D-139 — A running scanner agent renews its own token through a staged rotation (#1594) · decided 2026-12-08
 **Decided (agent: tech-lead, 2026-12-08)** — #1594, addendum to ADR 0015.

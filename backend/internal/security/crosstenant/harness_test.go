@@ -16,6 +16,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"os"
 	"strings"
@@ -50,6 +51,9 @@ type principal struct {
 	// recorded in ids so the echo scan knows all of this tenant's data.
 	memo map[Kind]map[Kind]string
 	ids  map[string]struct{}
+	// second is another user of the same tenant, for a control that the root
+	// user cannot run on its own request (seed_artefacts_test.go).
+	second *principal
 }
 
 func (p *principal) learn(id string) {
@@ -92,6 +96,37 @@ type harness struct {
 
 	roleMu  sync.Mutex
 	roleIDs map[string]string // predefined role name (lower case) -> id
+
+	// notBefore holds, per seeded id, the earliest time its control can
+	// succeed: a throttle window that must run out first (#1531).
+	readyMu   sync.Mutex
+	notBefore map[string]time.Time
+}
+
+// readyAt records that the control on id cannot succeed before t.
+func (h *harness) readyAt(id string, t time.Time) {
+	h.readyMu.Lock()
+	defer h.readyMu.Unlock()
+	if h.notBefore == nil {
+		h.notBefore = map[string]time.Time{}
+	}
+	h.notBefore[id] = t
+}
+
+// waitReady sleeps until every id in ids may be acted on by its control.
+func (h *harness) waitReady(ids map[Kind]string) {
+	h.readyMu.Lock()
+	var until time.Time
+	for _, id := range ids {
+		if t, ok := h.notBefore[id]; ok && t.After(until) {
+			until = t
+		}
+	}
+	h.readyMu.Unlock()
+	if d := time.Until(until); d > 0 {
+		h.t.Logf("waiting %s for a throttle window to run out before the control", d.Round(time.Second))
+		time.Sleep(d)
+	}
 }
 
 // predefinedRole is the id of a predefined RBAC role ("viewer", "analyst"). The
@@ -165,16 +200,50 @@ func (h *harness) raw(method, path, token, body string) (int, string) {
 
 // send is raw with an optional hook on the request, for the cookie session.
 func (h *harness) send(method, path, token, body string, mod func(*http.Request)) (int, string) {
+	return h.sendUpload(method, path, token, body, nil, mod)
+}
+
+// rawUpload is raw with an optional file: with up set the request is
+// multipart/form-data, carrying the file and every top-level string of the
+// JSON body as a form value.
+func (h *harness) rawUpload(method, path, token, body string, up *Upload) (int, string) {
+	return h.sendUpload(method, path, token, body, up, nil)
+}
+
+// sendUpload is the one request builder: an optional multipart file and an
+// optional hook on the request.
+func (h *harness) sendUpload(method, path, token, body string, up *Upload, mod func(*http.Request)) (int, string) {
 	var rdr io.Reader
-	if body != "" {
-		rdr = strings.NewReader(body)
+	contentType := ""
+	switch {
+	case up != nil:
+		var buf bytes.Buffer
+		mw := multipart.NewWriter(&buf)
+		var fields map[string]any
+		if body != "" {
+			_ = json.Unmarshal([]byte(body), &fields)
+		}
+		for k, v := range fields {
+			if sv, ok := v.(string); ok {
+				_ = mw.WriteField(k, sv)
+			}
+		}
+		fw, err := mw.CreateFormFile(up.Field, up.Filename)
+		if err != nil {
+			h.t.Fatalf("build multipart %s %s: %v", method, path, err)
+		}
+		_, _ = fw.Write(up.Content)
+		_ = mw.Close()
+		rdr, contentType = &buf, mw.FormDataContentType()
+	case body != "":
+		rdr, contentType = strings.NewReader(body), "application/json"
 	}
 	req, err := http.NewRequest(method, h.base+path, rdr)
 	if err != nil {
 		h.t.Fatalf("build request %s %s: %v", method, path, err)
 	}
-	if body != "" {
-		req.Header.Set("Content-Type", "application/json")
+	if contentType != "" {
+		req.Header.Set("Content-Type", contentType)
 	}
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
@@ -194,10 +263,15 @@ func (h *harness) send(method, path, token, body string, mod func(*http.Request)
 // do calls the API as p. On a 401 it logs p in again once; a second 401 is
 // returned as is, and Evaluate reports it as a suite defect, not a pass.
 func (h *harness) do(p *principal, method, path, body string) (int, string) {
-	status, resp := h.once(p, method, path, body)
+	return h.doUpload(p, method, path, body, nil)
+}
+
+// doUpload is do with an optional multipart file.
+func (h *harness) doUpload(p *principal, method, path, body string, up *Upload) (int, string) {
+	status, resp := h.once(p, method, path, body, up)
 	if status == http.StatusUnauthorized {
 		h.login(p)
-		status, resp = h.once(p, method, path, body)
+		status, resp = h.once(p, method, path, body, up)
 	}
 	return status, resp
 }
@@ -205,18 +279,24 @@ func (h *harness) do(p *principal, method, path, body string) (int, string) {
 // once sends one request with p's current session, as Bearer or, in cookie mode,
 // as the or_access cookie with the or_csrf double-submit cookie and header. The
 // cookie mode sends no Authorization header at all.
-func (h *harness) once(p *principal, method, path, body string) (int, string) {
+func (h *harness) once(p *principal, method, path, body string, up *Upload) (int, string) {
 	p.mu.Lock()
 	tok, csrf := p.access, p.csrf
 	p.mu.Unlock()
 	if !h.cookie {
-		return h.raw(method, path, tok, body)
+		return h.rawUpload(method, path, tok, body, up)
 	}
-	return h.send(method, path, "", body, func(r *http.Request) {
+	return h.sendUpload(method, path, "", body, up, func(r *http.Request) {
 		r.AddCookie(&http.Cookie{Name: "or_access", Value: tok})
 		r.AddCookie(&http.Cookie{Name: "or_csrf", Value: csrf})
 		r.Header.Set("X-CSRF-Token", csrf)
 	})
+}
+
+func (p *principal) token() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.access
 }
 
 func (h *harness) provision(name string) *principal {
@@ -370,8 +450,6 @@ func (h *harness) idOf(p *principal, resp string) string {
 }
 
 func newUUID() string { return uuid.NewString() }
-
-var _ = bytes.NewBuffer
 
 // totpCode returns a code for the first time step after the last one this
 // principal spent, waiting when that step is more than one ahead of the clock

@@ -47,6 +47,10 @@ export PORT
 export RATE_LIMIT_IP_PER_MINUTE="${RATE_LIMIT_IP_PER_MINUTE:-100000}"
 export RATE_LIMIT_TENANT_PER_MINUTE="${RATE_LIMIT_TENANT_PER_MINUTE:-100000}"
 export RATE_LIMIT_AUTH_DISABLED=true
+# The AI probes send tenant canaries to the server's assistant. Without a key it
+# is the in-process template assistant (D-132); with one, canaries would leave
+# for an external LLM, so the key never reaches this server.
+unset ANTHROPIC_API_KEY
 export BUILD_SCHEMA_KEEP_RUNNING=1
 export BUILD_SCHEMA_WORKDIR="$WORK"
 

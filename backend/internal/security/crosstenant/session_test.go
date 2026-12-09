@@ -37,12 +37,12 @@ func TestCrossTenant_CookieSession(t *testing.T) {
 	t.Run("bearer", func(t *testing.T) {
 		hb := newHarness(t)
 		hb.seedBoth(t)
-		bearer = hb.runProbes(t, allProbes(), nil)
+		bearer = hb.runProbes(t, sessionProbes(), nil)
 	})
 	h := newHarness(t)
 	h.cookie = true
 	h.seedBoth(t)
-	t.Run("cookie", func(t *testing.T) { cookie = h.runProbes(t, allProbes(), nil) })
+	t.Run("cookie", func(t *testing.T) { cookie = h.runProbes(t, sessionProbes(), nil) })
 	h.cookie = false
 
 	if len(bearer) == 0 || len(cookie) != len(bearer) {
@@ -164,7 +164,7 @@ func TestCrossTenant_TwoTenantPrincipal(t *testing.T) {
 	// answers 200 for a member and 403 for anyone else), so this one probe cannot
 	// answer as for a random id here. It is probed in the single-membership runs.
 	skip := map[string]string{"POST /api/v1/auth/switch-org": "a member of B may switch into B"}
-	h.runProbes(t, allProbes(), skip)
+	h.runProbes(t, sessionProbes(), skip)
 
 	// The session must still be A's after the whole run.
 	h.A.mu.Lock()
@@ -344,7 +344,7 @@ func TestCrossTenant_MFABranches(t *testing.T) {
 			t.Fatalf("a fresh root must hold a session at once inside the grace period: token=%v mfa_token=%v", tok, mfa)
 		}
 		h.seedBoth(t)
-		h.runProbes(t, allProbes(), nil)
+		h.runProbes(t, sessionProbes(), nil)
 	})
 	t.Run("enrolled", func(t *testing.T) {
 		h := newHarness(t)
@@ -356,6 +356,15 @@ func TestCrossTenant_MFABranches(t *testing.T) {
 		h.login(h.A)
 		h.login(h.B)
 		h.seedBoth(t)
-		h.runProbes(t, allProbes(), nil)
+		h.runProbes(t, sessionProbes(), nil)
 	})
+}
+
+// sessionProbes is every probe the plain evaluator runs on what seedBoth seeds.
+// The artefact probes need their own seeding and the stream probes their own
+// runner, so they stay in TestCrossTenant_Artefacts and TestCrossTenant_SSE_Bounded
+// (#1531), as in TestCrossTenant. The ops probes are left out by runProbes
+// itself (#1601).
+func sessionProbes() []Probe {
+	return without(allProbes(), artefactProbes, streamProbes)
 }

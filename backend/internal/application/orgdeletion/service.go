@@ -20,6 +20,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/opendefender/openrisk/internal/domain"
+	"github.com/rs/zerolog/log"
 )
 
 var (
@@ -31,6 +32,9 @@ var (
 	ErrAlreadyPending = errors.New("org deletion: a deletion is already scheduled")
 	// ErrNoActiveRequest — nothing to cancel.
 	ErrNoActiveRequest = errors.New("org deletion: no active deletion request")
+	// ErrPurgeUnderway — the purge has locked the organisation out; it can no
+	// longer be cancelled (#1533).
+	ErrPurgeUnderway = domain.ErrOrgDeletionLocked
 )
 
 // Store persists deletion requests (tenant-scoped).
@@ -39,7 +43,6 @@ type Store interface {
 	Create(ctx context.Context, req *domain.OrgDeletionRequest) error
 	Cancel(ctx context.Context, tenant uuid.UUID, by uuid.UUID, at time.Time) error
 	ListDue(ctx context.Context, now time.Time) ([]domain.OrgDeletionRequest, error)
-	MarkCompleted(ctx context.Context, organizationID, id uuid.UUID, at time.Time) error
 }
 
 // OrgReader returns the organization's exact name (for the typed confirmation).
@@ -59,9 +62,18 @@ type MFAGate interface {
 	VerifyRequired(ctx context.Context, user, tenant uuid.UUID, code string) error
 }
 
-// Purger irreversibly erases a tenant's data.
+// Purger irreversibly erases the data of the request's organisation and, in the
+// same transaction as the erasure, marks the request completed with its proof
+// (#1533). Completion and erasure cannot drift apart: a purge that fails leaves
+// the request pending, so the next sweep retries it.
 type Purger interface {
-	PurgeTenant(ctx context.Context, tenant uuid.UUID) error
+	PurgeTenant(ctx context.Context, req domain.OrgDeletionRequest, at time.Time) (*domain.OrgPurgeReport, error)
+}
+
+// PurgeObserver records the outcome of each purge, for metrics. Optional.
+type PurgeObserver interface {
+	PurgeCompleted(report *domain.OrgPurgeReport)
+	PurgeFailed()
 }
 
 // AdminNotifier notifies every admin of the org (best-effort, optional).
@@ -77,6 +89,7 @@ type Service struct {
 	mfa      MFAGate
 	purger   Purger
 	notifier AdminNotifier
+	observer PurgeObserver
 	now      func() time.Time
 }
 
@@ -86,6 +99,9 @@ func NewService(store Store, orgs OrgReader, exporter Exporter, mfa MFAGate, pur
 
 // WithNotifier attaches the admin notifier (optional).
 func (s *Service) WithNotifier(n AdminNotifier) *Service { s.notifier = n; return s }
+
+// WithObserver attaches the purge outcome observer (optional).
+func (s *Service) WithObserver(o PurgeObserver) *Service { s.observer = o; return s }
 
 // GetActive returns the pending deletion request for a tenant, or nil.
 func (s *Service) GetActive(ctx context.Context, tenant uuid.UUID) (*domain.OrgDeletionRequest, error) {
@@ -153,6 +169,9 @@ func (s *Service) Cancel(ctx context.Context, tenant, by uuid.UUID) error {
 	if active == nil {
 		return ErrNoActiveRequest
 	}
+	if active.LockedAt != nil {
+		return ErrPurgeUnderway
+	}
 	if err := s.store.Cancel(ctx, tenant, by, s.now()); err != nil {
 		return err
 	}
@@ -164,7 +183,9 @@ func (s *Service) Cancel(ctx context.Context, tenant, by uuid.UUID) error {
 }
 
 // RunDuePurges purges every tenant whose grace window has elapsed. Called by a
-// scheduled worker. Best-effort per tenant: one failure does not stop the sweep.
+// scheduled worker. Best-effort per tenant: one failure does not stop the sweep,
+// is logged with the request id (no personal data) and counted, and leaves the
+// request pending so the next sweep retries it.
 func (s *Service) RunDuePurges(ctx context.Context) (int, error) {
 	due, err := s.store.ListDue(ctx, s.now())
 	if err != nil {
@@ -173,12 +194,33 @@ func (s *Service) RunDuePurges(ctx context.Context) (int, error) {
 	purged := 0
 	for i := range due {
 		req := due[i]
-		if err := s.purger.PurgeTenant(ctx, req.OrganizationID); err != nil {
+		report, err := s.purger.PurgeTenant(ctx, req, s.now())
+		if errors.Is(err, domain.ErrOrgPurgeDeferred) {
+			log.Info().
+				Str("request_id", req.ID.String()).
+				Str("organization_id", req.OrganizationID.String()).
+				Msg("org deletion: organisation locked out; erased at a later sweep")
 			continue
 		}
-		if err := s.store.MarkCompleted(ctx, req.OrganizationID, req.ID, s.now()); err != nil {
+		if err != nil {
+			log.Error().Err(err).
+				Str("request_id", req.ID.String()).
+				Str("organization_id", req.OrganizationID.String()).
+				Msg("org deletion purge failed; the request stays pending and is retried by the next sweep")
+			if s.observer != nil {
+				s.observer.PurgeFailed()
+			}
 			continue
 		}
+		if s.observer != nil {
+			s.observer.PurgeCompleted(report)
+		}
+		log.Info().
+			Str("request_id", req.ID.String()).
+			Str("organization_id", req.OrganizationID.String()).
+			Int64("rows", report.Total).
+			Int("files", report.Files).
+			Msg("org deletion purge completed")
 		purged++
 	}
 	return purged, nil

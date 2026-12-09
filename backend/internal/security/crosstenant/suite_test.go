@@ -37,11 +37,13 @@ func TestCrossTenant_Seeds(t *testing.T) {
 }
 
 // TestCrossTenant runs every probe that has no test of its own, one subtest per
-// route, grouped by the first path segment after /api/v1.
+// route, grouped by the first path segment after /api/v1. The control chain, the
+// surface routes, the artefact routes and the streams run in tests of their own;
+// runProbes skips the operations probes.
 func TestCrossTenant(t *testing.T) {
 	h := newHarness(t)
 	h.seedBoth(t)
-	h.runProbes(t, without(allProbes(), complianceProbes, surfaceProbes), nil)
+	h.runProbes(t, without(allProbes(), complianceProbes, surfaceProbes, artefactProbes, streamProbes), nil)
 	// Guard silence (the boot log has no tenantguard line) is checked by
 	// scripts/ci/cross-tenant.sh, which owns the log.
 }
@@ -163,12 +165,15 @@ func (h *harness) evaluateProbe(t *testing.T, p Probe) Observation {
 // because a destructive control removes the victim.
 func (h *harness) observe(p Probe) (Observation, []string, error) {
 	o := Observation{Collection: p.Collection, Aggregate: p.Aggregate}
+	if p.Stream {
+		return o, nil, fmt.Errorf("%s is a stream: only TestCrossTenant_SSE_Bounded may open it", p.ID())
+	}
 	if p.Collection {
 		return h.observeCollection(p, o)
 	}
 
 	ids := map[Kind]string{}
-	fresh := p.Method != "GET"
+	fresh := p.Method != "GET" && !p.Shared
 	for i := len(p.Kinds) - 1; i >= 0; i-- {
 		k := p.Kinds[i]
 		if IsLiteral(k) {
@@ -206,8 +211,8 @@ func (h *harness) observe(p Probe) (Observation, []string, error) {
 		o.BeforeHash = hashBody(before)
 	}
 
-	o.AttackStatus, o.AttackBody = h.do(h.A, p.Method, path, body)
-	o.RandomStatus, _ = h.do(h.A, p.Method, rpath, rbody)
+	o.AttackStatus, o.AttackBody = h.doUpload(h.A, p.Method, path, body, p.Upload)
+	o.RandomStatus, _ = h.doUpload(h.A, p.Method, rpath, rbody, p.Upload)
 
 	if readPath != "" {
 		var after string
@@ -215,7 +220,8 @@ func (h *harness) observe(p Probe) (Observation, []string, error) {
 		o.AfterHash = hashBody(after)
 	}
 
-	o.ControlStatus, o.ControlBody = h.do(h.B, p.Method, path, body)
+	h.waitReady(ids)
+	o.ControlStatus, o.ControlBody = h.doUpload(h.B, p.Method, path, body, p.Upload)
 	return o, supplied, nil
 }
 

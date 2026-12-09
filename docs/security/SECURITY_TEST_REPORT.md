@@ -40,7 +40,7 @@ a per-run canary. Tenant A's token is then pointed at B's ids.
 - The boot log holds no `tenantguard` line.
 
 Any 2xx, 5xx, 401 or 429 fails. A 400 or 422 fails unless that probe allows it,
-with a reason and a row below. `TestHarness_DetectsLeak` feeds 18 known-bad
+with a reason and a row below. `TestHarness_DetectsLeak` feeds 19 known-bad
 responses to the checker and requires each one to be rejected.
 
 A few values are not B's object but a name every tenant addresses the same way:
@@ -58,30 +58,30 @@ exemptions still carried by RR-01, RR-03, RR-04, RR-05, RR-06, RR-08 and RR-09
 may only go down. Each child issue (#1528 to #1532) lowers its count in
 `openRRRemaining` in the PR that adds its probes. The test fails if an exemption
 is re-added under one of these rows, or if a row shrinks without its count being
-lowered. On 2026-12-09, 21 exemptions remain: RR-05 19, RR-06 1, RR-08 1, all
-owned by #1531. RR-01 (#1529, #1530), RR-03 (#1518), RR-04 and RR-09 (#1519) are
-at 0.
+lowered. Since #1531 closed RR-05, RR-06 and RR-08 on 2026-12-09, every row is
+at 0 and `openRRRemaining` is empty: RR-01 (#1529, #1530), RR-03 (#1518), RR-04
+and RR-09 (#1519), RR-05, RR-06 and RR-08 (#1531).
 
-**Coverage** (498 routes in 60 groups, counted by the ratchet's own classifier,
-recounted after #1528, #1529, #527, #1519 and #1530 on 2026-12-04):
+**Coverage** (499 routes in 60 groups, counted by the ratchet's own classifier,
+recounted after #1528, #1529, #527, #1519, #1530 and #1531 on 2026-12-09):
 
 | Route class | Total | Probed live | of which allowed (row) | Exempt (row) | Exempt, nothing to name | Auto-exempt¹ |
 |---|---|---|---|---|---|---|
-| Parameterised | 233 | 201 | 13² | 17 | 1 | 14 |
-| Collection GET | 150 | 115 | 0 | 2 | 0 | 33 |
-| Write without an id in the path | 115 | 33 | 13 | 5 | 68 | 9 |
-| **Total** | **498** | **349** | **26** | **24** | **69** | **56** |
+| Parameterised | 233 | 215 | 13² | 3 | 1 | 14 |
+| Collection GET | 150 | 117 | 0 | 0 | 0 | 33 |
+| Write without an id in the path | 116 | 33 | 13 | 1 | 72 | 10 |
+| **Total** | **499** | **365** | **26** | **4** | **73** | **57** |
 
 ¹ The isolation registry records the route as public by design, machine-authenticated
 or self-scoped.
 ² 11 with an allowed attack status, 2 with an allowed control status (RR-17).
 
 These counts are recomputed with the ratchet's own classifier (`needsCoverage`,
-`IsParameterised`) from `probes.go` and `exemptions.go`. Check: 349 + 24 + 69 + 56 =
-498, and 201 + 17 + 1 + 14 = 233, 115 + 2 + 0 + 33 = 150, 33 + 5 + 68 + 9 = 115.
-The 24 exemptions by row: RR-05 18, RR-06 1, RR-08 1, RR-14 1, RR-15 1, RR-19 1,
-RR-24 1. The 26 allowances by row: RR-15 4, RR-16 4, RR-10 3, RR-11 3, RR-13 3,
-RR-17 2 (control status), RR-18 2, RR-20 2, RR-21 1, RR-22 1, RR-23 1.
+`IsParameterised`) from `probes.go` and `exemptions.go`. Check: 365 + 4 + 73 + 57 =
+499, and 215 + 3 + 1 + 14 = 233, 117 + 0 + 0 + 33 = 150, 33 + 1 + 72 + 10 = 116.
+The 4 exemptions by row: RR-14 1, RR-15 1, RR-19 1, RR-24 1. The 26 allowances by
+row: RR-15 4, RR-16 4, RR-10 3, RR-11 3, RR-13 3, RR-17 2 (control status), RR-18 2,
+RR-20 2, RR-21 1, RR-22 1, RR-23 1.
 
 **Operations probes (#1530).** Automation runs, bulk operations, notifications,
 reports, evidence links, incident actions, risk acceptance and onboarding are in
@@ -96,18 +96,39 @@ RR-01 to probed (5 of them with an allowance, RR-20 to RR-23); `POST
 /automation/dry-runs/:id/cancel` stays exempt under RR-24. With #1529, this
 closes RR-01.
 
-The suite probes every parameterised and collection route except the 24
+The suite probes every parameterised and collection route except the 4
 exemptions listed against a register row in
-`backend/internal/security/crosstenant/exemptions.go` and the one group
-exempted as a whole (`ai`). The control chain (compliance sub-resources,
-`controls`, `control-exceptions` and a risk's control mappings, 25 routes) runs
-as `TestCrossTenant_Compliance` since #1528, and the vulnerability, CTI,
+`backend/internal/security/crosstenant/exemptions.go`; no group is exempted as a
+whole. The control chain (compliance sub-resources, `controls`,
+`control-exceptions` and a risk's control mappings, 25 routes) runs as
+`TestCrossTenant_Compliance` since #1528, and the vulnerability, CTI,
 attack-surface, integration and vendor-link routes as
 `TestCrossTenant_Vulnerabilities_Cti_AttackSurface` since #1529.
+The artefact routes (#1531, 15 routes) run as `TestCrossTenant_Artefacts`: the
+harness uploads an evidence file, an avatar and a logo (a PNG carrying B's canary
+in a text chunk, stored byte for byte), waits for a report and a report job to
+finish rendering, has a second user of B request the approval that B's root user
+then decides or defers, and seeds the throttled invitation first so that its
+control runs once the 60 s resend cooldown is over. The AI routes answer through
+the deterministic template assistant that production uses without an
+`ANTHROPIC_API_KEY`; no provider is stubbed. `POST /ai/assistant/query` names no id:
+each tenant gets a risk titled with its canary and a shared search word, both ask
+for that word, each answer must cite its own tenant's risk, and A's must hold
+none of B's data. The event stream runs as
+`TestCrossTenant_SSE_Bounded`: A subscribes to `/realtime/events` (session
+cookie and Bearer, with a replay cursor), B's tenant emits an event while A
+listens (a risk created through the API), and the read stops after 2 s and the
+client closes the connection (the test does not observe the server side
+releasing it). A's stream must carry nothing of B's; B's own subscription with
+the same trigger must carry, live, the event that trigger emitted (the created
+risk's id). The test fails when it takes over 60 s (checked at its end). A token
+in the query string alone is refused (401): #527 removed that fallback, and
+`/mitigations/events` with it.
 It does not prove "all routes".
 
-**What a collection probe proves.** Of the 115 collection probes, 29 are lists of
-a seeded kind and 86 are aggregates (dashboards, stats, counts). An aggregate probe
+**What a collection probe proves.** Of the 117 collection probes, 30 are lists of
+a seeded kind, 86 are aggregates (dashboards, stats, counts) and 1 is the event
+stream above. An aggregate probe
 proves that B gets a 2xx and that A's body holds no B id and no B canary. It cannot
 see a numeric leak: a count or an average that includes B's rows. F1 was such a
 leak; the evaluator did not see it, and the tenant guard log did. For aggregates,
@@ -245,9 +266,9 @@ lands, or the stated reason. The owner signed this register on 2026-11-27 (D-130
 | RR-02 | Closed. Seven routes used to answer 200 with an empty body, or touched nothing, for a foreign parent or user id instead of 404: five list routes, and `DELETE /rbac/users/:user_id` and `PATCH /rbac/users/:user_id/role` (added to this row by #1518). Each now answers 404, with one body for a foreign and an unknown id (proof below) | low | #1520 | Closed by #1520 |
 | RR-03 | Closed by #1518. 17 `/rbac` routes were unprobed because registration wrote no `tenants` row and no `user_tenants` row, so a new root got 403 there. Registration now writes both in its transaction (the root as Admin, no restart). Of the 17: 15 are live probes (4 of them allowed, under RR-15; the 2 that were allowed under RR-02 now answer 404, #1520; `POST /rbac/users` is a plain probe: it now answers 404 for a user outside the caller's organisation), `POST /rbac/roles` is exempt as having no id to name, and `DELETE /rbac/tenants/:tenant_id` is exempt under RR-15 | medium | #1518 | Closed |
 | RR-04 | Closed by #1519. `/audit-logs` answered 500 on Postgres (the `inet` address could not be scanned into `net.IP`) and `/rbac/users/stats` was shadowed by `/:user_id`. Both now answer 200 and are live probes (`probe_org.go`, `probe_rbac.go`). The two dashboard routes it also listed, `GET /dashboard/complete` and `GET /dashboard/top-risks`, were removed by #1169 | medium | #1519 | Closed by #1519 |
-| RR-05 | 18 routes and the `ai` group need an artefact the harness does not create (uploaded file, rendered document, second approver, AI provider). `POST /compliance/controls/:controlId/evidences` moved here from RR-01 with #1528: it is a multipart upload | low | #1531 (child of #1521) | Accept until #1531 |
-| RR-06 | 1 server-sent-event stream (`/realtime/events`) is not probed; `/mitigations/events` was removed by #527 | low | #1531 (child of #1521) | Accept until #1531 |
-| RR-08 | 1 route's own throttle makes repeated control runs answer 429 | low | #1531 (child of #1521) | Accept until #1531 |
+| RR-05 | Closed by #1531. 18 routes and the `ai` group needed an artefact the harness did not create. 14 are live probes in `TestCrossTenant_Artefacts` (its 15th route, `GET /organization/logo`, was never an RR-05 exemption); `PUT` and `DELETE /organization/logo`, `POST /ai/assistant/query` and `POST /ai/emerging-risks` name no id and are exempt as having nothing to name (the assistant query is also asked for B's canary, see section 1). No AI provider was missing: the template assistant answers | low | #1531 | Closed |
+| RR-06 | Closed by #1531. The server-sent-event stream `/realtime/events` is read for 2 s per variant in `TestCrossTenant_SSE_Bounded`; `/mitigations/events` was removed by #527 | low | #1531 | Closed |
+| RR-08 | Closed by #1531. The invitation resend's control runs once, after the 60 s cooldown | low | #1531 | Closed |
 | RR-09 | Closed by #1519. The 2 dead incident-risk routes that parsed a UUID as an integer (`GET /risks/:id/incidents`, `POST /incidents/:id/risks/:riskId`) are removed and answer 404 | low | #1519 | Closed by #1519 |
 | RR-10 | 3 bulk preview routes answer 200 with "missing" for a foreign id. The body is the same as for a random id, and nothing is read or written | low | #1520 | Accept |
 | RR-11 | 3 routes refuse foreign body ids with 400 rather than 404 (`POST /compliance/control-mappings` added by #1528: "source control not found"). The answer is the same for a random id, and nothing is written | low | #1520 | Accept |
@@ -269,7 +290,7 @@ lands, or the stated reason. The owner signed this register on 2026-11-27 (D-130
 | RR-SAST-1 | Uploaded files are written 0640 and the CTI data directory 0755. Group and other read access on a shared host | low | #1521 | Accept: the image runs as one non-root user, `openrisk` (`Dockerfile:51`) |
 | RR-SAST-2 | 21 low gosec issues not triaged one by one | low | #1521 | Accept |
 | RR-DAST-1 | DAST is passive only, and it covers only the routes documented in `docs/openapi.yaml`. No active scan (injection, fuzzing) was run against a live stack | medium | #1121 (documentation); active scan not planned | Accept for v1.0: the cross-tenant suite and the input-validation audit (#1316) cover the active classes that matter most |
-| RR-SCOPE-1 | Closed by #1521. The suite now also runs: with a cookie session (`or_access` and double-submit CSRF, the same answers as Bearer, `TestCrossTenant_CookieSession`); with a user who is a member of both tenants and holds a token scoped to A (`TestCrossTenant_TwoTenantPrincipal`); with A's own object carrying B's id in the body on 5 routes (`TestCrossTenant_OwnObjectForeignBodyID`). The 14 operations routes of #1530 (`probe_ops.go`) are seeded on demand by their own test and run with a Bearer token only: the cookie-session and two-tenant runs skip them. A sixth probe, `PATCH /risks/:id` `asset_ids`, is written: the route drops a foreign id without an error, so it passes on 200 only if the control links A's own asset and a query on `risk_assets` (gated through the tenant of the parent risk) finds no link to B's asset. A's own read cannot show such a link, because it filters assets by tenant. That probe is skipped while #1517 stays open, because the route answers 500 for every caller, A's own asset included; and for a root in its MFA grace period and an enrolled one (`TestCrossTenant_MFABranches`) | — | #1521 | Closed |
+| RR-SCOPE-1 | Closed by #1521. The suite now also runs: with a cookie session (`or_access` and double-submit CSRF, the same answers as Bearer, `TestCrossTenant_CookieSession`); with a user who is a member of both tenants and holds a token scoped to A (`TestCrossTenant_TwoTenantPrincipal`); with A's own object carrying B's id in the body on 5 routes (`TestCrossTenant_OwnObjectForeignBodyID`). The 14 operations routes of #1530 (`probe_ops.go`) are seeded on demand by their own test and run with a Bearer token only: the cookie-session and two-tenant runs skip them (#1601). The artefact and stream probes of #1531 are left out of those runs too, as they are of `TestCrossTenant`: they need their own seeding and runner (`TestCrossTenant_Artefacts`, Bearer; `TestCrossTenant_SSE_Bounded`, session cookie and Bearer). A sixth probe, `PATCH /risks/:id` `asset_ids`, is written: the route drops a foreign id without an error, so it passes on 200 only if the control links A's own asset and a query on `risk_assets` (gated through the tenant of the parent risk) finds no link to B's asset. A's own read cannot show such a link, because it filters assets by tenant. That probe is skipped while #1517 stays open, because the route answers 500 for every caller, A's own asset included; and for a root in its MFA grace period and an enrolled one (`TestCrossTenant_MFABranches`) | — | #1521 | Closed |
 
 ### RR-02 and RR-12: closure proof (#1520)
 
