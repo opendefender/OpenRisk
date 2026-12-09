@@ -175,7 +175,7 @@ func seedOrg(t *testing.T, db *gorm.DB, org uuid.UUID, tables []tenantTable) map
 				over[c.ColumnName] = "'" + org.String() + "/evidence.pdf'"
 			}
 		}
-		if err := insertRow(db, cols, tt.name, over, ""); err == nil {
+		if err := db.Transaction(func(sp *gorm.DB) error { return insertRow(sp, cols, tt.name, over, "") }); err == nil {
 			seeded[tt.name] = true
 		}
 	}
@@ -190,7 +190,7 @@ func seedOrg(t *testing.T, db *gorm.DB, org uuid.UUID, tables []tenantTable) map
 		require.NotEmpty(t, pcol, "parent %s of %s has no tenant column", r.Parent, r.Table)
 		over := map[string]string{r.Column: "p." + r.ParentKey}
 		from := fmt.Sprintf("(SELECT * FROM %s WHERE %s = ? LIMIT 1) p", r.Parent, pcol)
-		if err := insertRow(db, cols, r.Table, over, from, org.String()); err == nil {
+		if err := db.Transaction(func(sp *gorm.DB) error { return insertRow(sp, cols, r.Table, over, from, org.String()) }); err == nil {
 			seeded[r.Table] = true
 		}
 	}
@@ -231,8 +231,15 @@ func (r *recordingFiles) Delete(_ context.Context, key string) error {
 }
 
 // TestTablePurger_Postgres covers #1533 criteria 1 to 5 on the real schema.
+//
+// It runs inside one transaction that is rolled back at the end: the purge's own
+// transactions become savepoints. The generic rows it seeds in every table (queues
+// and outboxes included) are never visible to the packages tested in parallel on
+// the same database, and nothing is left behind.
 func TestTablePurger_Postgres(t *testing.T) {
-	db := migratedDB(t)
+	db := migratedDB(t).Begin()
+	require.NoError(t, db.Error)
+	t.Cleanup(func() { db.Rollback() })
 	ctx := context.Background()
 	tables, err := DiscoverTenantTables(ctx, db)
 	require.NoError(t, err)
