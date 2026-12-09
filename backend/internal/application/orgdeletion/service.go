@@ -3,8 +3,8 @@
 // This program is free software: you can redistribute it and/or modify it under
 // the terms of the GNU Affero General Public License v3.0 (see LICENSE).
 
-// Package orgdeletion implements the danger-zone organization erasure with the
-// guardrails RGPD and Cameroon law 2024/017 both favour: a mandatory full export
+// Package orgdeletion implements the danger-zone organization erasure with these
+// guardrails (no regulatory text is claimed, #1187): a mandatory full export
 // BEFORE anything is scheduled, exact-name confirmation, an MFA check for enrolled
 // admins, a 30-day cancelable grace window, a notification to every admin, and a
 // logged purge. Nothing is destroyed synchronously — a worker purges only after

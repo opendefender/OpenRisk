@@ -26,8 +26,8 @@ const (
 )
 
 // OrgDeletionGraceDays is the cancelable grace period before a purge runs.
-// RGPD / Cameroon law 2024/017 both favour a reversible, auditable erasure over
-// an instant irreversible one.
+// The erasure is reversible during this window and its purge is logged, rather
+// than instant and irreversible. No regulatory text is claimed here (#1187).
 const OrgDeletionGraceDays = 30
 
 // OrgDeletionRequest records a requested tenant erasure. Creating one requires

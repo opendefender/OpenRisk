@@ -2642,5 +2642,8 @@
     "owner": {
       "none": "Unassigned"
     }
+  },
+  "dangerZone": {
+    "deleteNotice": "Irreversible once the grace period ends. An export is made automatically, every administrator is notified, and you have {days} days to cancel."
   }
 }

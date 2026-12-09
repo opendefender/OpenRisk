@@ -2985,8 +2985,8 @@ func main() {
 	// Danger zone (spec §6): hardened organization erasure. Unlike the immediate
 	// DELETE /rbac/tenants/:id above, this flow forces a full export first, an
 	// exact-name confirmation, an MFA check for enrolled admins, a 30-day cancelable
-	// grace window, an admin notification and a logged purge (RGPD / Cameroon law
-	// 2024/017). A daily worker purges only after the grace window elapses.
+	// grace window, an admin notification and a logged purge. A daily worker
+	// purges only after the grace window elapses.
 	orgExporter := orgexport.New(database.DB, os.Getenv("EXPORT_DIR"))
 	orgDeletionService := orgdeletion.NewService(
 		repository.NewGormOrgDeletionRepository(database.DB),
