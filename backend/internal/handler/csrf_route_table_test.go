@@ -95,6 +95,7 @@ var mutatingRouteDefences = map[string]csrfDefence{
 	"POST /scanner/agent/push":              notCookie("agent token and HMAC signature"),
 	"POST /scanner/agent/inventory":         notCookie("agent token and HMAC signature"),
 	"POST /scanner/agent/heartbeat":         notCookie("agent token"),
+	"POST /scanner/agent/token/rotate":      notCookie("agent token"),
 	"POST /vulnerabilities/webhook/:source": notCookie("the integration's webhook token"),
 
 	// --- Behind the Protected gate ---------------------------------------

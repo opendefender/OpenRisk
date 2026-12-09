@@ -29,7 +29,36 @@ Git tags use the `vMAJOR.MINOR.PATCH[-rc.N]` convention; see [docs/VERSIONING.md
 >   keeps working, and the value moves into the Secret. Staging compose: set
 >   `STAGING_SCANNER_CREDENTIAL_KEY` in `.env.staging`.
 
+### Fixed
+- **Scanner agents no longer stop 7 days after enrolment (#1594, D-139).** The agent token
+  is valid for 7 days and nothing renewed it, so every agent went dark a week after it was
+  enrolled, and on the first 401 it exited as if revoked. Agent 1.1.0 renews its own token
+  at half its lifetime through the new `POST /scanner/agent/token/rotate` (6 per hour per
+  agent). The new token is staged and the old one stays valid until the new one is first
+  used, so a lost response cannot strand an agent; a revoked agent cannot rotate. The
+  rotate request is signed with the agent's push secret (HMAC body), so a token captured
+  on the wire cannot be renewed; a host clock more than 5 minutes off cannot rotate until
+  it is fixed and the agent logs why. Revoking
+  one agent used to make every agent of the tenant exit: the `agent.revoked` event now names
+  the revoked agent and the others ignore it. An agent that cannot renew exits with status
+  78 and the generated systemd unit does not restart it (`RestartPreventExitStatus=78`).
+  **Agents already deployed (1.0.0) cannot be rescued by the server**: replace the binary
+  within 7 days of the last enrolment (the state file is kept); an agent that has already
+  stopped needs a fresh registration token and one run with `-token`; for a 1.0.0 binary,
+  delete `state.json` first. See `agent/README.md`.
+
 ### Security
+- **Scanner tokens no longer open a user session (#1052).** The scanner registration
+  token (24 h, embedded in the Agent download) and the agent token (7 days) were
+  ordinary access tokens, so every `/api/v1` route without a permission guard answered
+  them, `/export/pdf` and `/stats/risk-matrix` included. They are now typed
+  (`SCANNER_REGISTRATION`, `SCANNER_AGENT`): `Protected` answers them 401, and the
+  scanner endpoints accept only the matching type with an exact scope, so a user token
+  holding `*` or `scanner:*` can no longer enrol an agent. Enrolled agents keep working:
+  tokens issued before the upgrade are refused as a session at once but are still
+  accepted by their own scanner endpoint until they expire, and registration tokens
+  issued before the upgrade still enrol for 24 h. No operator action is needed
+  (ADR 0015, D-138).
 - **Tenant credentials are no longer encrypted with a public key in production (#1200).**
   When `SCANNER_CREDENTIAL_KEY` was unset, the server encrypted every tenant's cloud,
   scanner-agent, vulnerability-tool and ITSM credentials with a constant from this

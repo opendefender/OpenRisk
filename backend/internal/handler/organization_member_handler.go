@@ -383,10 +383,5 @@ func isOrgAdmin(c *fiber.Ctx) bool {
 	if claims.HasPermission("*") || claims.HasPermission("organization:update") {
 		return true
 	}
-	for _, role := range claims.OrgRoles {
-		if role == string(domain.RoleAdmin) || role == string(domain.RoleRoot) {
-			return true
-		}
-	}
-	return false
+	return middleware.IsActiveOrgAdmin(c)
 }

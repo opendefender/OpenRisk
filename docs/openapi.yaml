@@ -7019,6 +7019,68 @@ paths:
         '403':
           description: The caller lacks the scanner:read permission
 
+  /scanner/agent/token/rotate:
+    post:
+      tags:
+        - Scanner
+      summary: A running scanner agent renews its own token (D-139)
+      description: >-
+        Called by the agent itself, not by a user. Authenticated by the agent's
+        current `SCANNER_AGENT` token (a user session token is refused). The new
+        token is staged: the current one stays valid until the new one is first
+        presented, and that first use promotes it. The tenant and subject of the
+        new token are those of the authenticated agent. The push secret does not
+        change. The body is signed with the agent's push secret
+        (`X-OpenRisk-Signature` = hex HMAC-SHA256 of the raw body), so a bearer
+        token captured on the wire cannot be renewed. At most 6 rotations per
+        agent per hour; a request refused for its proof does not spend the budget.
+      operationId: rotateScannerAgentToken
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: X-OpenRisk-Signature
+          in: header
+          required: true
+          description: Hex HMAC-SHA256 of the raw request body under the agent's push secret
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ScannerAgentTokenRotationRequest'
+      responses:
+        '200':
+          description: The new token. Shown once; the response is never cached.
+          headers:
+            Cache-Control:
+              schema: { type: string, example: no-store }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScannerAgentTokenRotation'
+        '401':
+          description: >-
+            The token is missing, expired, of another type, or belongs to a revoked
+            or unknown agent; or the body is unsigned, badly signed, names another
+            agent or has a malformed timestamp. A correctly signed body whose
+            timestamp is more than 5 minutes from the server clock gets
+            `{"error":"clock_skew"}`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: More than 6 rotations by this agent within an hour. Sets Retry-After.
+          headers:
+            Retry-After:
+              schema: { type: integer }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
 # ==================== COMPONENTS ====================
 components:
   securitySchemes:
@@ -10589,6 +10651,27 @@ components:
         What an agent scan looks for. discovery finds live hosts and their
         service versions; vulnerability also runs the nmap vulnerability
         scripts. Jobs from before scan types existed read as vulnerability.
+    ScannerAgentTokenRotationRequest:
+      type: object
+      required: [agent_id, timestamp]
+      properties:
+        agent_id: { type: string, format: uuid, description: The authenticated agent's own id }
+        timestamp:
+          type: string
+          format: date-time
+          description: The agent's local time, RFC 3339; accepted within 5 minutes of the server clock
+    ScannerAgentTokenRotation:
+      type: object
+      required: [token, expires_at, rotate_after, rotate_in_seconds]
+      properties:
+        token: { type: string, description: The new SCANNER_AGENT token }
+        expires_at: { type: string, format: date-time }
+        rotate_after: { type: string, format: date-time, description: When the agent should rotate again (half the lifetime) }
+        rotate_in_seconds:
+          type: integer
+          format: int64
+          description: rotate_after relative to issue, for the agent to add to its own clock
+
     ScanJob:
       type: object
       required: [id, tenant_id, config_id, provider, status, scan_type, targets, assets_found, findings_found, triggered_by, created_at, updated_at]

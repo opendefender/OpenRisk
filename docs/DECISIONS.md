@@ -5,7 +5,499 @@ recommends, and surfaces these in the daily brief. Run `/decide` to clear them.
 
 ## Open
 
-### D-124 — Launch scope: reverse D-054 to option A · raised 2026-11-24
+No open decision on 2026-12-08.
+
+---
+
+## Resolved
+
+### D-139 — A running scanner agent renews its own token through a staged rotation (#1594) · decided 2026-12-08
+**Decided (agent: tech-lead, 2026-12-08)** — #1594, addendum to ADR 0015.
+
+**Question** — the agent token (`SCANNER_AGENT`, 7 days) is minted once, at enrolment. No
+endpoint renews it. The agent never reads `rotate_after`, and register sets it equal to the
+expiry anyway. Re-enrolment needs a 24 h registration token the host no longer has. The agent
+reads any 401 as revocation and exits. systemd restarts it, it resumes from the state file,
+and it dies again. So every agent stops for good 7 days after enrolment. The owner's goal: a
+running agent renews its credential before it expires, with no user action, and a revoked
+agent is still refused. How should rotation work, and how do we survive a response lost
+between the server and the agent's disk?
+
+**Options**
+- (A) Immediate swap. Rotation replaces `token_hash` at once, keeps `previous_token_hash`,
+  and accepts the previous token for a fixed grace window.
+- (B) Staged rotation. Rotation writes only `pending_token_hash`. The current token stays
+  valid until the pending one is first presented, and that first use promotes it.
+- (C) Re-enrolment with a long-lived registration token kept on the host.
+- (D) A longer agent TTL, or a token that never expires.
+
+**Choice** — **B.** The new token replaces the old one only when the server has seen the
+agent use it.
+- **Endpoint.** `POST /api/v1/scanner/agent/token/rotate` is mounted on `app` next to the
+  other agent routes, outside the `/api/v1` user middleware.
+  - It authenticates with `authenticateAgent(c, ScopeStream)`. A legacy untyped token is
+    accepted here while #1593 keeps the dual-accept, and it is exchanged for a typed one.
+  - It is rate-limited per agent after authentication, through `heartbeatLimiter`. The key is
+    `scanner-agent-rotate:<agent id>`, the limit 6 per hour, and a refusal is a 429 with
+    `Retry-After`.
+  - The response is `200 {token, expires_at, rotate_after, rotate_in_seconds}` with
+    `Cache-Control: no-store`. The push secret is unchanged. The token is never logged.
+  - `POST /api/v1/scanner/agents/register` returns the same four fields, which fixes
+    `rotate_after`.
+- **Schedule.** `scanner.AgentTokenRotateAfter = AgentTokenTTL / 2`, so 3.5 days. That
+  leaves 3.5 days of retries before expiry.
+- **Column.** `domain.ScannerAgent.PendingTokenHash string` maps to
+  `gorm:"size:64;not null;default:'';index"` and `json:"-"`. GORM AutoMigrate adds it
+  (`schema.go`), and no SQL migration is needed.
+- **Use case.** `application/scanner/rotate_agent_token.go` defines
+  `RotateAgentTokenUseCase.Execute(ctx, agent *domain.ScannerAgent)`.
+  - The agent passed in is the authenticated row. The tenant and subject come from that row,
+    never from the request.
+  - It mints with `MintAgentToken(keys, agent.TenantID, agent.ID)`, then calls
+    `StagePendingToken`.
+  - The use case is one statement, so it needs no transaction.
+- **Repository additions**, declared on `domain.ScannerAgentRepository`:
+  - `StagePendingToken(ctx, id, tenantID uuid.UUID, currentHash, pendingHash string) error`
+    sets `pending_token_hash` (and `updated_at`). Its WHERE clause is
+    `id=? AND tenant_id=? AND token_hash=? AND token_hash<>'' AND status<>'revoked'`. Zero
+    rows return `ErrNotFound`, which the handler answers with 401.
+  - `PromotePendingToken(ctx, id, tenantID uuid.UUID, hash string, at time.Time) error` sets
+    `token_hash=hash`, `pending_token_hash=''` and `token_rotated_at=at`. Its WHERE clause is
+    `id=? AND tenant_id=? AND pending_token_hash=? AND pending_token_hash<>'' AND
+    status<>'revoked'`. Zero rows return `ErrNotFound`.
+- **Repository changes.**
+  - `GetByTokenHash` matches `(token_hash=? OR pending_token_hash=?) AND status<>'revoked'`.
+    It stays `tenantguard.CrossTenant`, with the same justification as today.
+  - `Revoke` also clears `pending_token_hash`.
+  - `Reenroll` also writes `pending_token_hash=''`.
+- **`authenticateAgent`** performs the promotion. It looks the agent up and checks the
+  tenant/sub binding as today.
+  - If `agent.TokenHash == h`, the request proceeds.
+  - Otherwise, if `agent.PendingTokenHash == h`, it calls `PromotePendingToken`. On
+    `ErrNotFound` it repeats the lookup once and accepts only if `TokenHash == h` (a
+    concurrent request promoted first). Anything else is a 401.
+  - After a promotion it sets `agent.TokenHash = h` in memory. Liveness writes and the SSE
+    `agentStillValid` check then stay keyed to the current token, unchanged.
+- **The resulting semantics.**
+  - The old token works until the new one is first used, and never past its own `exp`.
+  - A rotate retried with the old token overwrites the pending hash, which kills the earlier
+    pending token.
+  - An open stream on the old token is closed at the next keepalive after the promotion, and
+    the agent reconnects with the new token.
+- **Revocation fan-out (found while deciding, fixed in the same PR).**
+  - `RevokeAgentUseCase` publishes `agent.revoked` on the tenant channel with no `AgentIDs`.
+    The agent acts on it without `forMe`. Revoking one agent therefore makes every agent of
+    the tenant exit today.
+  - Fix: the event carries `AgentIDs: [agentID]`. The agent ignores an `agent.revoked` that
+    does not name it explicitly (an empty list is not "me" for this event). Even when the
+    event names it, the event only closes the stream, and the reconnect decides.
+- **Agent state.** `State` gains `rotate_after` (RFC 3339, local clock) and `revoked` (bool).
+  The file is written atomically: a temporary file in the same directory, 0600, fsync, then
+  rename. Token use is serialised under a mutex. The token is persisted *before* it is used
+  for the first time.
+- **Agent rotation loop.**
+  - On every heartbeat tick (30 s), if `now ≥ rotate_after`, the agent rotates.
+  - On a 200 it computes `rotate_after = local now + rotate_in_seconds`, so it is immune to
+    clock skew. It persists the new token, swaps it in memory, and sends an immediate
+    heartbeat with the new token to promote it.
+  - A state file from before this decision has no `rotate_after`. The agent derives it from
+    the JWT `iat`/`exp`, decoded without verification on the client only, as the halfway
+    point. If decoding fails, it rotates at once.
+- **Agent failure table.**
+  - A 401 on any request whose token is no longer the current one: retry at once with the
+    current token, with no rotation.
+  - A 401 with the current token: a single-flight call to rotate with the current token.
+    - A 200 recovers.
+    - A 401 is terminal, and the next item says what follows.
+    - A 429, a 5xx or a network error is transient. The agent keeps its token and backs off
+      from 1 minute doubling to 1 hour, and nothing exits.
+  - Terminal:
+    - If `-token`/`OPENRISK_TOKEN` is set, the agent re-registers. `findReenrollable` keeps
+      the agent id if the row is not revoked.
+    - Otherwise it writes `revoked: true` and logs "revoked or expired (offline > 7 days):
+      re-enrol with -token <registration token>". It exits with code 78.
+  - At start-up, a `revoked: true` state with no `-token` exits 78 with no network call.
+  - The printed systemd unit gains `RestartPreventExitStatus=78`.
+  - A push or inventory 401 goes through the same path and is re-sent once after recovery.
+    The HMAC is unchanged, and a 401 means the server processed nothing.
+- **Agents already deployed (1.0.0)** have no rotation code, and no server change can save
+  them.
+  - `AgentVersion` becomes `1.1.0`.
+  - The release note and `agent/README.md` say three things:
+    - replace the binary within 7 days of the last enrolment, and the state is kept;
+    - an agent that has already stopped needs a fresh registration token: run the new binary
+      once with `-token`;
+    - for a 1.0.0 binary, delete `state.json` first.
+  - A follow-up issue shows each agent's credential expiry and its version (below 1.1.0) in
+    the agent list.
+
+**Reason**
+- B never leaves the agent without a valid token. If the agent crashes or loses the response
+  before writing to disk, it keeps the old token, which is still current, and rotates again.
+  If it crashes after writing, the new token promotes itself on first use. No timing guess is
+  involved.
+- A needs a grace window. Too short, and a lost response kills the agent. Too long, and two
+  tokens stay live for a fixed time whatever happens. A crash before the write that outlasts
+  the window leaves the agent with a dead token.
+- B keeps every existing guard unchanged: one `token_hash` is current, the liveness writes and
+  the stream check stay keyed to it, and `Revoke` stays one unconditional statement.
+- Rotation authenticates exactly like heartbeat. The new credential's tenant and subject come
+  from the row that authenticated. A revoked agent matches no row, so it cannot rotate, and
+  its pending token is erased with it.
+- C puts a long-lived enrolment credential on every scanned host, which is wider than the
+  token it would renew. D gives up the bounded lifetime that is the point of an expiring
+  token.
+- The push secret is not rotated. It lives in the same file as the token, so rotating it
+  removes no exposure, and it would need a second staged credential.
+- Accepted cost: a stolen agent token can now be renewed until the agent is revoked, where
+  before it lasted at most 7 days. Any self-renewal has this property. The theft also shows
+  itself: the thief's promotion makes the real agent's next request fail rotation, so the real
+  agent stops and its unit fails.
+- Rejected: revoking an agent when a superseded token is presented. That is reuse detection,
+  as for OAuth refresh tokens. A push still in flight with the old token after the promotion
+  would trigger it falsely. It is a possible later hardening, not v1.
+
+**Overturn by** — a new decision before the #1594 PR merges. After the merge, agents at
+1.1.0 depend on the endpoint and the staged semantics. Removing either needs another agent
+release first.
+
+**Amended (agent, 2026-12-08) after security review.**
+- A bearer token alone could renew itself forever: one captured in proxy or access logs
+  would let a thief rotate and displace the real agent. The rotate request now carries a
+  JSON body `{agent_id, timestamp}` (RFC 3339) signed with the push secret, sent as
+  `X-OpenRisk-Signature = HMAC-SHA256(push_secret, body)`, as for a push. After
+  `authenticateAgent`, the handler asks `RotateAgentTokenUseCase.VerifyProof` (the HMAC, an
+  `agent_id` equal to the authenticated row's, a timestamp within 5 minutes of the server
+  clock). Any failure is a 401 and nothing is staged. The rate limit counts after the proof,
+  so a thief holding only the bearer token cannot burn the real agent's 6 rotations an hour.
+- A host clock more than 5 minutes off cannot rotate. Only a correctly signed request gets
+  the distinguishable answer `401 {"error":"clock_skew"}`; the agent treats it as transient
+  (backoff, a log line asking to fix the clock) and never as revocation. The 30 s heartbeat
+  and the old token keep working meanwhile.
+- The agent backs off, as for a failed rotation, when re-enrolment with `-token` fails
+  transiently, so a 401 no longer repeats rotation and registration on every tick.
+- An agent started with `-token`/`OPENRISK_TOKEN` re-enrols itself after revocation while
+  that registration token is within its 24 h life: revoking within 24 h of install also
+  means removing the token from the unit.
+
+### D-138 — Scanner credentials get their own token types, and only the scanner endpoints accept them (#1052) · decided 2026-12-08
+**Decided (agent: tech-lead, 2026-12-08)** — #1052, ADR 0015.
+
+**Question** — the scanner registration token (24 h, shipped inside the agent download) and
+the agent token (7 days, stored on the scanned host) are minted by `GenerateAccessToken`.
+They are ordinary access tokens with an empty `Type`, and `Protected` gives them a session on
+every `/api/v1` route that has no `RequirePermission`. The live audit on the issue got
+`GET /export/pdf` and `GET /stats/risk-matrix` to answer 200. The reverse also holds:
+`ValidateScannerToken` applies the wildcard `HasPermission`, so a user token holding `*` or
+`scanner:*` passes it. How should the two kinds of token be told apart, and what happens to
+the tokens agents already hold?
+
+**Options**
+- (A) A dedicated `Type` for scanner tokens. `ValidateAccessToken`/`Protected` refuse it,
+  and `ValidateScannerToken` requires it.
+- (B) A dedicated audience (`openrisk-scanner`) with its own validator.
+- (C) Keep the tokens as they are and add `RequirePermission` to the 84 unguarded routes.
+
+For the tokens already issued:
+- (i) a hard cut-over;
+- (ii) the scanner endpoints accept the legacy untyped shape until it expires, while
+  session-granting validators refuse it at once.
+
+**Choice** — **A with two types, plus (ii).**
+- `pkg/auth` gains `TokenTypeScannerRegistration = "SCANNER_REGISTRATION"` and
+  `TokenTypeScannerAgent = "SCANNER_AGENT"`. `MintRegistrationToken` and `MintAgentToken`
+  mint them through `GenerateTypedToken`.
+- `ValidateScannerToken` requires the type that matches the scope. It matches the scope
+  exactly (no `*`, no `scanner:*`), refuses `org_roles`, a `sid` and a nil tenant or subject,
+  and maps each type to exactly one scope set.
+- Untyped tokens shaped like the legacy scanner tokens are refused at once, with no window,
+  by `ValidateAccessToken`, by `Protected` (the check is repeated there, as in #944) and by
+  `MFAEnrollmentMiddleware`. The legacy shape is: empty `Type`, no `sid`, no `org_roles`, and
+  permissions that are exactly the minted scope set.
+- The scanner endpoints alone keep accepting that legacy shape. It expires by TTL within
+  7 days of the deploy (24 h for registration tokens), and the branch is deleted in the next
+  release.
+
+**Reason**
+- A type is the mechanism #944 already built: every validator switches on it, and the
+  `ValidateToken` caller ratchet and the every-gated-route test already enforce it. Each new
+  route is covered on the day it is added, without anyone remembering a guard.
+- B adds a second discriminator for the same question. It also needs audience checking
+  turned on for every token, and nothing verifies `aud` today.
+- C leaves the next unguarded route open. It also misses `MFAEnrollmentMiddleware` and
+  `OptionalAuth`, which accept any access token.
+- Two types instead of one mean the type alone says what the credential is. A registration
+  token can never act as an agent token, even if a scope check regresses.
+- A hard cut-over would 401 every enrolled agent on deploy day. The agent reads a 401 as
+  revocation and exits for good. Recovery would mean a re-enrolment per host for a defect the
+  customer did not cause.
+- The window costs nothing in exposure. The legacy shape is refused everywhere except the
+  endpoints it was minted for, and only the server could mint it, which it no longer does.
+
+**Found while deciding, not fixed here** — the agent never rotates its token, and no
+endpoint lets it. `rotate_after` is returned and never read, and a 401 is treated as
+revocation. Every agent therefore stops for good 7 days after enrolment, whatever this
+decision says. This needs its own issue.
+
+**Overturn by** — choosing B or a hard cut-over before the #1052 PR merges. After the merge,
+a new decision is needed, because agents will hold typed tokens.
+
+### D-137 — Who pays for the production hosting of 18 January · raised and decided 2026-12-08
+**Decided (owner, 2026-12-08)** — **A: the owner pays a VPS personally** for the hosted
+launch (one server, PostgreSQL with backups, off-site backup storage, domain and TLS), moved
+to the legal entity once it exists (D-136). Option B (free credits) is not pursued.
+
+**Rationale (owner)** — keeps a hosted launch on 18 January at a cost the owner carries.
+
+**Consequence recorded by po-openrisk** — provisioning is #1591, ready before the freeze on
+4 January; the owner buys the VPS, domain and storage, agents never enter payment details
+or create the provider account. The provider and region are recorded on #1591 because data
+location matters for the pilots' jurisdictions.
+
+**Overturn by** — moving to another provider through the restore runbook of #1591.
+
+**Raised by** — `/decide` on 2026-12-08, left open by D-136. Spends money: owner only.
+
+**Context** — the hosted service opens on 18 January without revenue (D-136). It needs a
+server, PostgreSQL with backups, off-site backup storage and a domain with TLS, and its
+restore must be timed before the freeze on 4 January (#488, #320).
+
+**Options**
+- **A — the owner pays a small VPS budget personally** (one server plus off-site backups,
+  sized for the pilots), moved to the entity when it exists.
+- **B — use free credits** of a cloud provider (startup or open-source programmes); time to
+  approval is uncertain.
+- **C — no hosted service on 18 January**: the launch is the open-source v1.1.0 and
+  self-hosted pilots; hosting opens with the entity.
+
+**Recommendation** — **A**, with B applied for in parallel: it is the only option that keeps
+a hosted launch on 18 January.
+
+**Cost of delay** — High. The stack must exist before 4 January for #1589 and #488 to run
+against it.
+
+**Blocks** — the hosted production stack on #815, #488 on production, #1589 timing.
+
+### D-136 — Invoicing entity and hosting budget for the hosted paid GA (D-125 b) · raised and decided 2026-12-08
+**Decided (owner, 2026-12-08)** — **C for the paid part: no legal entity exists, and none is
+created before the launch.** The entity is created after the launch, once the product has
+traction. Until then nothing is invoiced.
+
+**Rationale (owner)** — no fixed costs before the product proves itself.
+
+**Consequence recorded by po-openrisk** — 18 January is a **hosted launch without
+invoicing**: the hosted service opens for the pilots and early users free of charge. D-125 (b)
+stands for the date and the hosted service; its "paid" part waits for the entity. No public
+surface may offer a paid plan, take a payment or show a price as purchasable before the entity
+exists (rule 12); `PRICING.md` and the billing routes stay inert for payment (#1037 stays a
+launch fix). The privacy policy and terms name the owner as the person responsible until the
+entity exists (legal-counsel to confirm). The hosting budget is not settled by this answer:
+raised as **D-137**.
+
+**Overturn by** — creating the entity; invoicing then starts from the next billing cycle.
+
+**Raised by** — `/decide` on 2026-12-08: split from D-135, which settled the pentest only.
+Spends money and is a legal commitment: owner only.
+
+**Context** — a paid GA on 18 January needs a legal entity that issues invoices (and its
+country, which sets VAT and data-protection duties) and a production hosting budget with
+backups and a tested restore (#488, #320).
+
+**Options**
+- **A — use an existing entity of the owner** and a hosting budget sized for the pilots;
+  invoices start on 18 January.
+- **B — create the entity first**; the hosted service opens on 18 January, invoicing starts
+  when the entity exists.
+- **C — move the paid part of the GA** to when both exist; the hosted service runs free for
+  the pilots until then.
+
+**Recommendation** — **B** if no entity exists today: it keeps the date for the product and
+avoids invoicing without a valid entity.
+
+**Cost of delay** — High. Hosting must be provisioned and its restore timed before the freeze
+on 4 January.
+
+**Blocks** — #1504 as a paid GA, #1090, the hosted production stack on #815.
+
+### D-135 — Spend the hosted paid GA of 18 January needs (D-125 b) · raised and decided 2026-12-08
+**Decided (owner, 2026-12-08)** — **neither A, B nor C as written: the launch penetration
+test is run by the owner and by a second tester the owner names, not by a firm.** An
+independent firm tests later, once the product has traction and revenue.
+
+**Rationale (owner)** — no spend before revenue; the firm test comes when the product's
+importance justifies it.
+
+**What this changes in D-051** — D-051 said "an external penetration test" before production
+data. From 2026-12-08 the gate before production data is the internal and peer test of
+#1589 (scope of D-051 unchanged, staging and synthetic data only, written authorisation for
+the second tester, no critical or high finding open). The independent test is #1590, with
+its trigger.
+
+**Consequence recorded by po-openrisk** — no public surface may call the launch test
+independent, external or third-party (rule 12); `SECURITY.md` and the claim matrix say
+"internal and peer test" with its date (#1589 criterion 5). A supervised buyer that asks for
+an independent report is a trigger of #1590.
+
+**Not decided here** — the invoicing entity and the hosting budget, raised as **D-136**.
+
+**Overturn by** — the owner commissioning a firm at any time (#1590).
+
+**Raised by** — `/decide` on 2026-12-08, as the consequence of D-125 (b). Spends money:
+owner only.
+
+**Context** — D-051 requires an external penetration test before any production data; its
+scope is fixed (auth and sessions, tenant isolation, file and import endpoints, Helm and
+self-host) but no quote was collected. A paid GA also needs a legal entity that invoices,
+and production hosting with backups (#488, #320). Six weeks remain; a pentest is usually
+booked two to four weeks ahead and runs one to two weeks, plus fix time.
+
+**Options**
+- **A — commission the pentest this week** (collect two quotes, book the earliest slot),
+  confirm the invoicing entity and the hosting budget; GA on 18 January if the report has
+  no open critical or high finding.
+- **B — keep 18 January for the GA, take customers on synthetic data only until the
+  pentest report** (D-051 holds; invoices start after the report).
+- **C — move the hosted GA** to the first date the pentest report allows.
+
+**Recommendation** — **A**, with **B** as the fallback if no slot is available before
+4 January: D-051 is a promise already made to the pilots and cannot be skipped.
+
+**Cost of delay** — Very high. Every week without a booked pentest pushes the date at which
+production data may enter the platform.
+
+**Blocks** — taking production data on the hosted service; #1504 as a GA release; #1090.
+
+### D-134 — Code signing for OpenRisk Desktop installers (#1582) · decided 2026-12-08
+**Decided (owner, 2026-12-08)** — **B for now: no purchase.** Signing (Apple Developer
+Program, Windows signing) is bought later, once the product has revenue.
+
+**Question** — buy code signing so the desktop preview installs without SmartScreen and
+Gatekeeper warnings, or ship unsigned?
+
+**Options** — A: Apple Developer Program (99 USD/year) and Azure Trusted Signing (about
+10 USD/month) or an OV certificate, signed preview on Windows, macOS and Linux. B: no
+purchase, unsigned Linux and Windows preview, no macOS build.
+
+**Consequence** — the 18 January desktop release, if any, is an **unsigned preview** for
+Linux and Windows only, stated in the release notes; no macOS build is published (#1584
+criterion 2, rule 12). The auto-update signature of #1584 does not depend on this purchase.
+
+**Overturn by** — the owner buying signing; #1584 then signs from the next release.
+
+### D-127 — Wave-P0 gates that do not block an open-source launch · raised 2026-11-24, decided 2026-12-08
+**Decided (owner, 2026-12-08)** — **A, as recommended**: #340, #351, #346 and #232 do not
+block 18 January and keep `priority:P1-high` (the wave-family P0 was already retired by
+D-128, so no label changes). Each carries a comment naming this decision.
+
+**Rationale (owner)** — the date does not move (option B was "keep them P0 and move the
+date").
+
+**Note** — the recommendation assumed D-125 (a). With D-125 (b) these four are hosted
+hardening gates that the owner chose to ship without; they stay on the board right after
+the launch, and no public claim covers them (rule 12).
+
+**Overturn by** — relabelling the four issues; cheap.
+
+**Raised by** — `/plan-milestone`. The meaning of the wave-family `priority:P0` (D-003,
+"blocks the launch") changes by owner decision only.
+
+**Context** — #340 (enterprise-scale benchmarks: 10 tenants, 500k evidence records),
+#351 (real mobile and WebKit E2E), #346 (alert rules fired on a real Prometheus stack)
+and #232 (WCAG 2.1 gate, subsumed by #339) carry `priority:P0`. Under D-125 (a) they gate
+the hosted GA, not the open-source v1.1.0. Wave 7 holds 134 issues; only the launch keepers
+left it.
+
+**Options**
+- **A — move the four to `priority:P1`**, comment "hosted-GA gate, D-125/D-127" on each,
+  keep Wave 7 as the post-launch polish bucket.
+- **B — keep them P0 and move the date.**
+
+**Recommendation** — **A.** No `tier:` label changes in either option.
+
+**Cost of delay** — Medium. The board keeps ordering work that does not ship on 18 January.
+
+**Blocks** — the label change on #340, #351, #346, #232 (not applied).
+
+### D-126 — Signing key of the sealed audit pack (#489) · raised 2026-11-24, decided 2026-12-08
+**Decided (owner, 2026-12-08)** — **A, as recommended**: a per-instance Ed25519 key generated
+at install, the public key published by the instance, a standalone offline verifier, Go
+standard library only (`crypto/ed25519`). Two stages: export plus a SHA-256 manifest first,
+signature second. If stage 2 misses 9 January, the release ships with the manifest only and
+the claim matrix says so (rule 12).
+
+**Rationale** — no spend, no new dependency, and a third party can verify a pack without
+reaching our infrastructure.
+
+**Overturn by** — before #489 stage 2 merges; after that, a key-format migration and an ADR.
+
+**Raised by** — tech-lead sequencing review. Crypto design: agents may decide it under
+D-089 with an ADR; it is listed here so the owner can overturn it.
+
+**Context** — #489 (sealed audit pack) is on the launch critical path and asks for a
+detached signature. The repository has no signing-key infrastructure: no Ed25519 or ECDSA
+signer outside `internal/auth/token.go`. Undecided: whose key signs, how a self-hoster
+generates and rotates it, how a third party verifies a pack offline.
+
+**Options**
+- **A — per-instance Ed25519 key generated at install**, public key published by the
+  instance, standalone offline verifier script. Go standard library only (`crypto/ed25519`).
+- **B — operator-supplied key** only.
+- **C — hosted signing service.** Costs money; escalation required.
+
+**Recommendation** — **A**, shipped in two stages: export plus a SHA-256 manifest first,
+signature second. If stage 2 misses 9 January, v1.1.0 ships with the manifest only and the
+claim matrix says so (rule 12).
+
+**Cost of delay** — High. #489 is on the critical path; it must be refined by 28 November.
+
+**Blocks** — #489 stage 2.
+
+### D-125 — What 18 January 2027 is · raised 2026-11-24, decided 2026-12-08
+**Decided (owner, 2026-12-08)** — **(b): 18 January 2027 is the hosted, paid GA**, against
+the recommendation (a).
+
+**Rationale (owner)** — the launch is a commercial one, not only an open-source release.
+
+**Consequence recorded by po-openrisk** — D-051 says an external penetration test happens
+before any production data enters the platform; a paid hosted GA takes production data. The
+pentest, the legal entity that invoices, and the hosting spend are therefore launch
+prerequisites. They spend money and are raised as **D-135** under Open. #1504 (v1.1.0 stable)
+and #1090 (announce kit) are planned against a hosted GA.
+
+**Overturn by** — choosing (a) before the announcement; nothing public depends on it yet.
+
+**Raised by** — `/plan-milestone`. The GA date is the owner's (D-054 asked for it and
+never received it).
+
+**Context** — D-054 proposed 18 January as the GA. A paid hosted GA needs the external
+penetration test of D-051, which has not been quoted yet, and a legal entity to invoice.
+
+**Options**
+- **(a) 18 January = open-source v1.1.0 stable + Design Partner pilots on synthetic data
+  (D-051).** Hosted paid GA in Q2 2027, after the pentest.
+- **(b) 18 January = hosted paid GA.**
+
+**Recommendation** — **(a).**
+
+**Cost of delay** — Medium. The pilots (#494) and the announce kit (#1090) are organised
+around a date.
+
+**Blocks** — #1504 (v1.1.0 stable cut), #1090.
+
+### D-124 — Launch scope: reverse D-054 to option A · raised 2026-11-24, decided 2026-12-08
+**Decided (owner, 2026-12-08)** — **C: keep every release train in scope**, against the
+recommendation A. D-054 stands. Nothing moves out of `v1.0 — Launch` and no train is cut.
+
+**Rationale (owner)** — the launch keeps its full promise; the board orders the work, the
+owner accepts that trains may be partly done on 18 January.
+
+**Consequence recorded by po-openrisk** — the measured load (about 92 PR-equivalents
+against 90–110 of capacity, before the buffer weeks) does not fit; under rule 12 anything
+unfinished on 18 January is not announced as shipped. The critical path #1450 → #489 →
+#488/#233 keeps first place on the board (#815).
+
+**Overturn by** — `gh issue edit <n> --milestone "<train>"` on the issues A would cut.
+
 **Raised by** — `/plan-milestone` for `v1.0 — Launch` (milestone #21), po-openrisk with
 tech-lead on sequencing. Reversing an owner decision is the owner's call.
 
@@ -30,71 +522,6 @@ and audit proofs a pilot tests first.
 
 **Blocks** — nothing already applied is lost if overturned: issues moved into #21 go back
 to their train with `gh issue edit <n> --milestone "<train>"`.
-
-### D-125 — What 18 January 2027 is · raised 2026-11-24
-**Raised by** — `/plan-milestone`. The GA date is the owner's (D-054 asked for it and
-never received it).
-
-**Context** — D-054 proposed 18 January as the GA. A paid hosted GA needs the external
-penetration test of D-051, which has not been quoted yet, and a legal entity to invoice.
-
-**Options**
-- **(a) 18 January = open-source v1.1.0 stable + Design Partner pilots on synthetic data
-  (D-051).** Hosted paid GA in Q2 2027, after the pentest.
-- **(b) 18 January = hosted paid GA.**
-
-**Recommendation** — **(a).**
-
-**Cost of delay** — Medium. The pilots (#494) and the announce kit (#1090) are organised
-around a date.
-
-**Blocks** — #1504 (v1.1.0 stable cut), #1090.
-
-### D-126 — Signing key of the sealed audit pack (#489) · raised 2026-11-24
-**Raised by** — tech-lead sequencing review. Crypto design: agents may decide it under
-D-089 with an ADR; it is listed here so the owner can overturn it.
-
-**Context** — #489 (sealed audit pack) is on the launch critical path and asks for a
-detached signature. The repository has no signing-key infrastructure: no Ed25519 or ECDSA
-signer outside `internal/auth/token.go`. Undecided: whose key signs, how a self-hoster
-generates and rotates it, how a third party verifies a pack offline.
-
-**Options**
-- **A — per-instance Ed25519 key generated at install**, public key published by the
-  instance, standalone offline verifier script. Go standard library only (`crypto/ed25519`).
-- **B — operator-supplied key** only.
-- **C — hosted signing service.** Costs money; escalation required.
-
-**Recommendation** — **A**, shipped in two stages: export plus a SHA-256 manifest first,
-signature second. If stage 2 misses 9 January, v1.1.0 ships with the manifest only and the
-claim matrix says so (rule 12).
-
-**Cost of delay** — High. #489 is on the critical path; it must be refined by 28 November.
-
-**Blocks** — #489 stage 2.
-
-### D-127 — Wave-P0 gates that do not block an open-source launch · raised 2026-11-24
-**Raised by** — `/plan-milestone`. The meaning of the wave-family `priority:P0` (D-003,
-"blocks the launch") changes by owner decision only.
-
-**Context** — #340 (enterprise-scale benchmarks: 10 tenants, 500k evidence records),
-#351 (real mobile and WebKit E2E), #346 (alert rules fired on a real Prometheus stack)
-and #232 (WCAG 2.1 gate, subsumed by #339) carry `priority:P0`. Under D-125 (a) they gate
-the hosted GA, not the open-source v1.1.0. Wave 7 holds 134 issues; only the launch keepers
-left it.
-
-**Options**
-- **A — move the four to `priority:P1`**, comment "hosted-GA gate, D-125/D-127" on each,
-  keep Wave 7 as the post-launch polish bucket.
-- **B — keep them P0 and move the date.**
-
-**Recommendation** — **A.** No `tier:` label changes in either option.
-
-**Cost of delay** — Medium. The board keeps ordering work that does not ship on 18 January.
-
-**Blocks** — the label change on #340, #351, #346, #232 (not applied).
-
-## Resolved
 
 ### D-133 — Remove the legacy SSE endpoints in the next release, not "1.2.0" (#527) · decided 2026-12-02
 **Decided (agent, 2026-12-02)** — #527.

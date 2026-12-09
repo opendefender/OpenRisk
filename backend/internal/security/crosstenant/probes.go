@@ -388,5 +388,6 @@ func allProbes() []Probe {
 	out = append(out, complianceProbes...)
 	out = append(out, artefactProbes...)
 	out = append(out, streamProbes...)
+	out = append(out, opsProbes...)
 	return out
 }

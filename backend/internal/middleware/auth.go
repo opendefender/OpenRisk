@@ -91,12 +91,32 @@ func AuthMiddlewareRS256(rsaKeys *authpkg.RSAKeys, redisBlacklistChecker func(jt
 				"message": "Invalid token",
 			})
 		}
+		// #1052 — an untyped token of the legacy scanner shape is a scanner
+		// credential, not a session. Repeats ValidateAccessToken on purpose, as
+		// #944 does above; same body as the type check so no oracle tells them
+		// apart. Typed SCANNER_* tokens are already refused by the check above.
+		if claims.IsLegacyScannerToken() {
+			return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{
+				"code":    "TOKEN_INVALID",
+				"message": "Invalid token",
+			})
+		}
 
 		// Validate required tenant_id
 		if claims.TenantID == uuid.Nil {
 			return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{
 				"code":    "UNAUTHORIZED",
 				"message": "Missing tenant_id in token",
+			})
+		}
+
+		// An access token names exactly one organisation: the active one. Every
+		// issuer honours that; refuse a token that does not, so a future issuer
+		// cannot turn the role guards into an any-organisation check (#1034).
+		if !singleActiveOrgRole(claims.OrgRoles, claims.TenantID) {
+			return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{
+				"code":    "TOKEN_INVALID",
+				"message": "Invalid token",
 			})
 		}
 
@@ -176,20 +196,18 @@ func RoleGuard(allowedRoles ...string) fiber.Handler {
 			})
 		}
 
-		orgRoles, ok := c.Locals("org_roles").(map[uuid.UUID]string)
-		if !ok || len(orgRoles) == 0 {
+		role, ok := ActiveOrgRole(c)
+		if !ok {
 			return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{
 				"code":    "UNAUTHORIZED",
 				"message": "No role in token",
 			})
 		}
 
-		// Check if any role is in allowed list
-		for _, role := range orgRoles {
-			for _, allowed := range allowedRoles {
-				if role == allowed {
-					return c.Next()
-				}
+		// Only the role held in the active organisation counts (#1034).
+		for _, allowed := range allowedRoles {
+			if role != "" && role == allowed {
+				return c.Next()
 			}
 		}
 
@@ -504,4 +522,18 @@ func OptionalAuth(rsaKeys *authpkg.RSAKeys, redisBlacklistChecker func(jti strin
 		SetContext(c, &RequestContext{UserID: claims.Sub})
 		return c.Next()
 	}
+}
+
+// singleActiveOrgRole reports whether org_roles is empty or holds exactly one
+// entry, keyed by the active tenant. An empty map stays valid: a member row may
+// legitimately yield no role, and the role guards then refuse it.
+func singleActiveOrgRole(roles map[uuid.UUID]string, tenant uuid.UUID) bool {
+	if len(roles) == 0 {
+		return true
+	}
+	if len(roles) > 1 {
+		return false
+	}
+	_, ok := roles[tenant]
+	return ok
 }

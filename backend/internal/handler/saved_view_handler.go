@@ -65,10 +65,8 @@ func savedViewCaller(c *fiber.Ctx) savedviewapp.Caller {
 	if claims.HasPermission("*") {
 		caller.IsAdmin = true
 	}
-	for _, r := range claims.OrgRoles {
-		if r == "admin" || r == "root" {
-			caller.IsAdmin = true
-		}
+	if middleware.IsActiveOrgAdmin(c) {
+		caller.IsAdmin = true
 	}
 	return caller
 }

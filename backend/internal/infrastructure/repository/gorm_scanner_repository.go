@@ -148,17 +148,18 @@ func (r *GormScannerAgentRepository) GetByID(ctx context.Context, id, tenantID u
 	return &agent, nil
 }
 
-// GetByTokenHash resolves an agent from its scoped-token hash. This runs BEFORE
+// GetByTokenHash resolves an agent from its scoped-token hash, current or pending
+// (D-139: a rotated token authenticates before it is promoted). This runs BEFORE
 // we know the tenant (the agent authenticates by token), so it is intentionally
-// not tenant-scoped — but revoked agents are excluded so a rotated/revoked token
-// can never authenticate.
+// not tenant-scoped — but revoked agents are excluded so a revoked token, and the
+// pending token Revoke clears, can never authenticate.
 func (r *GormScannerAgentRepository) GetByTokenHash(ctx context.Context, tokenHash string) (*domain.ScannerAgent, error) {
 	if tokenHash == "" {
 		return nil, nil
 	}
 	var agent domain.ScannerAgent
 	err := tenantguard.CrossTenant(r.db.WithContext(ctx), "agent authentication: the token hash resolves the tenant").
-		Where("token_hash = ? AND status <> ?", tokenHash, domain.AgentRevoked).
+		Where("(token_hash = ? OR pending_token_hash = ?) AND status <> ?", tokenHash, tokenHash, domain.AgentRevoked).
 		First(&agent).Error
 	if err != nil {
 		if err == gorm.ErrRecordNotFound {
@@ -247,7 +248,7 @@ func (r *GormScannerAgentRepository) Revoke(ctx context.Context, id, tenantID uu
 		Model(&domain.ScannerAgent{}).
 		Where("id = ? AND tenant_id = ?", id, tenantID).
 		UpdateColumns(map[string]interface{}{
-			"status": domain.AgentRevoked, "token_hash": "", "push_secret_enc": "",
+			"status": domain.AgentRevoked, "token_hash": "", "pending_token_hash": "", "push_secret_enc": "",
 		})
 	if result.Error != nil {
 		return fmt.Errorf("failed to revoke agent: %w", result.Error)
@@ -269,13 +270,58 @@ func (r *GormScannerAgentRepository) Reenroll(ctx context.Context, agent *domain
 		Model(&domain.ScannerAgent{}).
 		Where("id = ? AND tenant_id = ? AND status <> ?", agent.ID, agent.TenantID, domain.AgentRevoked).
 		Select("name", "version", "ip", "hostname", "os", "status", "last_heartbeat",
-			"token_hash", "push_secret_enc", "token_rotated_at").
+			"token_hash", "pending_token_hash", "push_secret_enc", "token_rotated_at").
 		Updates(agent)
 	if result.Error != nil {
 		return fmt.Errorf("failed to re-enrol agent: %w", result.Error)
 	}
 	if result.RowsAffected == 0 {
 		return domain.ErrConflict
+	}
+	return nil
+}
+
+// StagePendingToken stores the hash of a freshly minted token as pending (D-139).
+// The WHERE clause carries the tenant, the caller's current token hash and the
+// revocation check, so a revoked agent, a replaced token or another tenant's
+// agent matches no row and nothing is written.
+func (r *GormScannerAgentRepository) StagePendingToken(ctx context.Context, id, tenantID uuid.UUID, currentHash, pendingHash string) error {
+	if tenantID == uuid.Nil {
+		return fmt.Errorf("tenant_id is required")
+	}
+	result := r.db.WithContext(ctx).
+		Model(&domain.ScannerAgent{}).
+		Where("id = ? AND tenant_id = ? AND token_hash = ? AND token_hash <> '' AND status <> ?",
+			id, tenantID, currentHash, domain.AgentRevoked).
+		UpdateColumns(map[string]interface{}{"pending_token_hash": pendingHash, "updated_at": time.Now()})
+	if result.Error != nil {
+		return fmt.Errorf("failed to stage pending token: %w", result.Error)
+	}
+	if result.RowsAffected == 0 {
+		return domain.ErrNotFound
+	}
+	return nil
+}
+
+// PromotePendingToken makes the pending token current when the agent first
+// presents it (D-139). One UPDATE: exactly one token_hash is current afterwards,
+// and a concurrent second promotion of the same hash matches no row.
+func (r *GormScannerAgentRepository) PromotePendingToken(ctx context.Context, id, tenantID uuid.UUID, hash string, at time.Time) error {
+	if tenantID == uuid.Nil {
+		return fmt.Errorf("tenant_id is required")
+	}
+	result := r.db.WithContext(ctx).
+		Model(&domain.ScannerAgent{}).
+		Where("id = ? AND tenant_id = ? AND pending_token_hash = ? AND pending_token_hash <> '' AND status <> ?",
+			id, tenantID, hash, domain.AgentRevoked).
+		UpdateColumns(map[string]interface{}{
+			"token_hash": hash, "pending_token_hash": "", "token_rotated_at": at, "updated_at": at,
+		})
+	if result.Error != nil {
+		return fmt.Errorf("failed to promote pending token: %w", result.Error)
+	}
+	if result.RowsAffected == 0 {
+		return domain.ErrNotFound
 	}
 	return nil
 }

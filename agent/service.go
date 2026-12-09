@@ -25,7 +25,14 @@ func defaultStatePath() string {
 // boot-started agent (Linux). Windows/macOS install notes live in README.md.
 func printSystemdUnit(server, statePath string) {
 	exe, _ := os.Executable()
-	fmt.Printf(`# Save as /etc/systemd/system/openrisk-agent.service, then:
+	fmt.Print(systemdUnit(exe, server, statePath))
+}
+
+// systemdUnit renders the unit. Exit status 78 is the agent saying its
+// credentials are gone and only a new registration token helps, so systemd must
+// not restart it (D-139).
+func systemdUnit(exe, server, statePath string) string {
+	return fmt.Sprintf(`# Save as /etc/systemd/system/openrisk-agent.service, then:
 #   sudo systemctl daemon-reload && sudo systemctl enable --now openrisk-agent
 #
 [Unit]
@@ -39,6 +46,8 @@ Type=simple
 ExecStart=%s -server %s -state %s
 Restart=always
 RestartSec=10
+# 78: credentials refused and not renewable. Re-enrol with -token, do not loop.
+RestartPreventExitStatus=78
 # Least privilege; add AmbientCapabilities=CAP_NET_RAW to enable nmap -O (OS detect).
 NoNewPrivileges=true
 ProtectSystem=strict
