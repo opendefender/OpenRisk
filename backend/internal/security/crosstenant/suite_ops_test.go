@@ -19,8 +19,9 @@ import (
 // allowance, the same answer as for a random id, B's object unchanged, no B data
 // in the body, and a 2xx control as B).
 //
-// TestCrossTenant skips these rows, so each route runs once. The test keeps its
-// own tenants: a probe here never changes what the general suite reads.
+// TestCrossTenant leaves these rows out, so the Bearer suite runs each route
+// once; the cookie-session and two-tenant runs run them again (#1601). The test
+// keeps its own tenants: a probe here never changes what the general suite reads.
 //
 // Beyond the shared rules it asserts what a status cannot show:
 //   - POST /reports/jobs: A's job is "failed", so no document was produced;
@@ -127,15 +128,6 @@ func TestCrossTenant_Automation_Bulk_Notifications_Reports(t *testing.T) {
 			t.Errorf("B's risk changed after A's bulk update over its whole register")
 		}
 	})
-}
-
-// opsProbeSet is the IDs of opsProbes, for TestCrossTenant to skip them.
-func opsProbeSet() map[string]bool {
-	out := make(map[string]bool, len(opsProbes))
-	for _, p := range opsProbes {
-		out[p.ID()] = true
-	}
-	return out
 }
 
 // opsKindSet are the kinds that the ops test seeds on demand. seedBoth does not
