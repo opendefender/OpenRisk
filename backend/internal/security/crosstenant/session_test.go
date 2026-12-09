@@ -363,8 +363,9 @@ func TestCrossTenant_MFABranches(t *testing.T) {
 // sessionProbes is every probe the plain evaluator runs on what seedBoth seeds.
 // The artefact probes need their own seeding and the stream probes their own
 // runner, so they stay in TestCrossTenant_Artefacts and TestCrossTenant_SSE_Bounded
-// (#1531), as in TestCrossTenant. The ops probes are left out by runProbes
-// itself (#1601).
+// (#1531), as in TestCrossTenant. Unlike TestCrossTenant, the session runs keep
+// the compliance and surface probes on purpose. The ops probes are left out by
+// runProbes itself. Bringing the ops and artefact probes into these runs is #1601.
 func sessionProbes() []Probe {
 	return without(allProbes(), artefactProbes, streamProbes)
 }
