@@ -67,6 +67,7 @@ Budgets read `requests/window`.
 | `POST /api/v1/scanner/agent/push` | token | `ipQuota` 300/1m | |
 | `POST /api/v1/scanner/agent/inventory` | token | `ipQuota` 300/1m | |
 | `POST /api/v1/scanner/agent/heartbeat` | token | `ipQuota` 300/1m | 12 per agent per minute (`handler/scanner_agent_handler.go`) |
+| `POST /api/v1/scanner/agent/token/rotate` | token | `ipQuota` 300/1m | 6 per agent per hour, key `scanner-agent-rotate:<agent id>` (`handler/scanner_agent_handler.go`, D-139) |
 | `GET /api/v1/invitations/preview` | token | `ipQuota` 300/1m | |
 | `POST /api/v1/invitations/accept` | token | `ipQuota` 300/1m | |
 | `GET /api/v1/public/vendor-assessment` | token | `ipQuota` 300/1m; `vendorPublicRateLimit` 60/1m | 300 per token per hour (`handler/public_vendor_assessment_handler.go`) |

@@ -16,6 +16,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"log"
@@ -27,7 +28,7 @@ import (
 )
 
 // AgentVersion is stamped into registrations and used by the updater.
-const AgentVersion = "1.0.0"
+const AgentVersion = "1.1.0"
 
 func main() {
 	log.SetFlags(log.LstdFlags | log.LUTC)
@@ -66,17 +67,12 @@ func main() {
 	}
 
 	// Load or create state (enrol).
-	if err := ag.loadState(); err != nil {
-		if *regToken == "" {
-			log.Fatalf("no saved state at %s and no -token to enrol with", *statePath)
+	if err := ag.bootstrap(*regToken); err != nil {
+		if errors.Is(err, errRevoked) {
+			log.Println("revoked or expired (offline > 7 days): re-enrol with -token <registration token>")
+			os.Exit(exitRevoked)
 		}
-		log.Printf("enrolling with %s …", ag.Server)
-		if err := ag.register(*regToken); err != nil {
-			log.Fatalf("registration failed: %v", err)
-		}
-		log.Printf("enrolled as agent %s", ag.State.AgentID)
-	} else {
-		log.Printf("resumed as agent %s (state: %s)", ag.State.AgentID, *statePath)
+		log.Fatalf("%v", err)
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -98,9 +94,8 @@ func (a *Agent) streamLoop(ctx context.Context) {
 	backoff := time.Second
 	for ctx.Err() == nil {
 		err := a.stream(ctx)
-		if err == errRevoked {
-			log.Println("this agent was revoked by the SaaS — exiting")
-			return
+		if errors.Is(err, errRevoked) {
+			return // exit status 78 already requested
 		}
 		if ctx.Err() != nil {
 			return
@@ -127,10 +122,20 @@ func (a *Agent) heartbeatLoop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			if err := a.heartbeat("online"); err != nil {
-				log.Printf("heartbeat failed: %v", err)
-			}
+			a.tick()
 		}
+	}
+}
+
+// tick is one heartbeat interval: renew the token if its time has come, then
+// heartbeat. After a rotation that heartbeat carries the new token, which is
+// what promotes it on the server (D-139).
+func (a *Agent) tick() {
+	if _, err := a.maybeRotate(); err != nil && !errors.Is(err, errRevoked) {
+		log.Printf("token rotation failed: %v", err)
+	}
+	if err := a.heartbeat("online"); err != nil && !errors.Is(err, errRevoked) {
+		log.Printf("heartbeat failed: %v", err)
 	}
 }
 

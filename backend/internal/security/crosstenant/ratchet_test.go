@@ -245,6 +245,24 @@ func TestRatchet_ProbesAreWellFormed(t *testing.T) {
 		if len(p.Allow) > 0 && (strings.TrimSpace(p.Reason) == "" || p.RegisterID == "") {
 			t.Errorf("%s: Allow needs a Reason and a RegisterID", id)
 		}
+		if len(p.ControlAllow) > 0 {
+			if strings.TrimSpace(p.Reason) == "" || p.RegisterID == "" {
+				t.Errorf("%s: ControlAllow needs a Reason and a RegisterID", id)
+			}
+			if strings.TrimSpace(p.ControlMust) == "" {
+				t.Errorf("%s: ControlAllow needs ControlMust, the refusal text past the ownership check", id)
+			}
+			if p.Collection {
+				t.Errorf("%s: a collection has no attack status to differ from, so it cannot use ControlAllow", id)
+			}
+		}
+		// Only a typed refusal past the ownership check can stand in for a 2xx:
+		// 403 and 404 are what the ownership check itself answers.
+		for _, s := range p.ControlAllow {
+			if s != 400 && s != 409 && s != 422 {
+				t.Errorf("%s: control status %d can never be allowed (only 400, 409, 422)", id, s)
+			}
+		}
 		for _, s := range p.Allow {
 			if s == 401 || s == 429 || s >= 500 {
 				t.Errorf("%s: %d can never be allowed", id, s)
@@ -371,17 +389,15 @@ func TestRatchet_OwnBodyProbesAreWellFormed(t *testing.T) {
 var closingRRs = []string{"RR-01", "RR-03", "RR-04", "RR-05", "RR-06", "RR-08", "RR-09"}
 
 // openRRRemaining is what is still exempt under a closing row, routes and
-// groups together, as of origin/develop 45a00c55 (2026-12-02). It may only
+// groups together, as of origin/develop 6eed1e4c (2026-12-09): #1519, #1529 and
+// #1530 closed RR-01, RR-04 and RR-09. It may only
 // shrink: each child issue lowers its row in the same PR that adds the probes,
 // and deletes the row when it reaches zero. AC5 of #1521 is met when this map
 // is empty, and then TestRatchet_NoOpenRRRows asserts zero for every row.
 var openRRRemaining = map[string]int{
-	"RR-01": 39, // #1529, #1530: 38 routes + the integrations group (#1528 merged)
-	"RR-04": 3,  // #1519 (the 2 dashboard routes were removed by #1169)
 	"RR-05": 19, // #1531: 18 routes + the ai group (#1528 moved the evidences upload here from RR-01)
 	"RR-06": 1,  // #1531 (#527 removed /mitigations/events)
 	"RR-08": 1,  // #1531
-	"RR-09": 2,  // #1532
 }
 
 // openRRDrift compares the exemptions counted under each closing row with what

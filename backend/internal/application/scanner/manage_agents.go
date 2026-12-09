@@ -41,6 +41,7 @@ func (uc *ListAgentsUseCase) Execute(ctx context.Context, tenantID uuid.UUID) ([
 	cutoff := time.Now().Add(-agentOfflineAfter)
 	for i := range agents {
 		agents[i].TokenHash = ""
+		agents[i].PendingTokenHash = ""
 		agents[i].PushSecretEnc = ""
 		if agents[i].Status == domain.AgentOnline && agents[i].LastHeartbeat.Before(cutoff) {
 			agents[i].Status = domain.AgentOffline
@@ -77,6 +78,9 @@ func (uc *RevokeAgentUseCase) Execute(ctx context.Context, tenantID, agentID uui
 	_ = uc.kv.Publish(ctx, scanpkg.AgentJobChannel(tenantID), scanpkg.AgentJobDispatch{
 		Type:     "agent.revoked",
 		TenantID: tenantID,
+		// Names the revoked agent: the tenant channel reaches every agent of the
+		// tenant, and an event with no AgentIDs once made them all exit (D-139).
+		AgentIDs: []string{agentID.String()},
 	})
 	return nil
 }

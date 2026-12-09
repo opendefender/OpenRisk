@@ -1122,6 +1122,8 @@ func main() {
 	// The host's software inventory (#910), same agent gate as push.
 	app.Post("/api/v1/scanner/agent/inventory", func(c *fiber.Ctx) error { return scannerHandler.AgentInventory(c) })
 	app.Post("/api/v1/scanner/agent/heartbeat", func(c *fiber.Ctx) error { return scannerHandler.AgentHeartbeat(c) })
+	// The agent renews its own token (D-139, #1594), same agent gate as heartbeat.
+	app.Post("/api/v1/scanner/agent/token/rotate", func(c *fiber.Ctx) error { return scannerHandler.AgentTokenRotate(c) })
 
 	// Invitation preview / acceptance — mounted on `app` BEFORE the /api/v1 JWT
 	// gate, for the same reason as the scanner agent routes: `api.Use(Protected)`
@@ -2741,11 +2743,9 @@ func main() {
 	incidentsGroup.Get("/:id/post-mortem", incidentHandler.GetPostMortem)
 	incidentsGroup.Put("/:id/post-mortem", incidentUpdate, incidentHandler.SavePostMortem)
 	incidentsGroup.Post("/:id/post-mortem/publish", incidentUpdate, incidentHandler.PublishPostMortem)
-	incidentsGroup.Post("/:id/risks/:riskId", incidentUpdate, incidentHandler.LinkRisk)
 	incidentsGroup.Post("/:id/actions", incidentUpdate, incidentHandler.CreateIncidentAction)
 	incidentsGroup.Get("/:id/actions", incidentHandler.GetIncidentActions)
 	incidentsGroup.Put("/:id/actions/:actionId", incidentUpdate, incidentHandler.UpdateIncidentAction)
-	protected.Get("/risks/:id/incidents", middleware.RequirePermission("risks:read"), incidentHandler.GetIncidentsForRisk)
 
 	// NOTE: the legacy /risk-management/* lifecycle subsystem (service +
 	// handler + duplicate RiskRegister/TreatmentPlan/… models) was removed. Its
@@ -2935,11 +2935,12 @@ func main() {
 	rbacUsers := protected.Group("/rbac/users", adminRole)
 	rbacUsers.Get("", rbacUserHandler.ListUsers)
 	rbacUsers.Post("", rbacUserHandler.AddUserToTenant)
+	// Static sub-path before /:user_id (Fiber trap): "stats" is not a user id (#1519).
+	rbacUsers.Get("/stats", rbacUserHandler.GetTenantUserStats)
 	rbacUsers.Get("/:user_id", rbacUserHandler.GetUser)
 	rbacUsers.Patch("/:user_id/role", rbacUserHandler.ChangeUserRole)
 	rbacUsers.Delete("/:user_id", rbacUserHandler.RemoveUserFromTenant)
 	rbacUsers.Get("/:user_id/permissions", rbacUserHandler.GetUserPermissions)
-	rbacUsers.Get("/stats", rbacUserHandler.GetTenantUserStats)
 
 	// Role Management Endpoints (admin-only)
 	rbacRoles := protected.Group("/rbac/roles", adminRole)
@@ -3314,6 +3315,7 @@ func main() {
 	}
 	scannerHandler.WithInventory(storeInventoryUC)
 	scannerHandler.WithHeartbeatLimiter(authLimiterStore)
+	scannerHandler.WithTokenRotation(scanapp.NewRotateAgentTokenUseCase(scanAgentRepo, rsaKeys, scannerCipher))
 
 	// User-facing routes (RS256 user token). Admin/root pass via the "*" wildcard.
 	scannerRead := middleware.RequirePermission("scanner:read")

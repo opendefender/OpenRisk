@@ -55,6 +55,7 @@ func agentTestRepo(t *testing.T) *repository.GormScannerAgentRepository {
 		id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, name TEXT NOT NULL,
 		version TEXT, status TEXT, last_heartbeat DATETIME, ip TEXT,
 		hostname TEXT, os TEXT, registered_at DATETIME, token_hash TEXT,
+		pending_token_hash TEXT NOT NULL DEFAULT '',
 		push_secret_enc TEXT, registration_config_id TEXT,
 		last_scan_job_id TEXT, token_rotated_at DATETIME,
 		created_at DATETIME, updated_at DATETIME, deleted_at DATETIME)`).Error)

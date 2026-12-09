@@ -72,7 +72,14 @@ func MFAEnrollmentMiddleware(rsaKeys *authpkg.RSAKeys, redisBlacklistChecker fun
 
 		switch claims.Type {
 		case authpkg.TokenTypeAccess, authpkg.TokenTypeMFAEnrollment:
-			// Allowed.
+			// Allowed, except a pre-D-138 scanner token (#1052), which is an
+			// untyped token of a recognisable shape and never a user.
+			if claims.IsLegacyScannerToken() {
+				return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{
+					"code":    "UNAUTHORIZED",
+					"message": "Invalid token type for MFA enrollment",
+				})
+			}
 		default:
 			return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{
 				"code":    "UNAUTHORIZED",
@@ -84,6 +91,15 @@ func MFAEnrollmentMiddleware(rsaKeys *authpkg.RSAKeys, redisBlacklistChecker fun
 			return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{
 				"code":    "UNAUTHORIZED",
 				"message": "Incomplete token",
+			})
+		}
+
+		// A full access token names exactly one organisation here too, as in
+		// AuthMiddlewareRS256 (#1034).
+		if claims.Type == authpkg.TokenTypeAccess && !singleActiveOrgRole(claims.OrgRoles, claims.TenantID) {
+			return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{
+				"code":    "TOKEN_INVALID",
+				"message": "Invalid token",
 			})
 		}
 

@@ -53,7 +53,11 @@ type ScannerHandler struct {
 	// until wired; the route then answers 503.
 	inventory *invapp.StoreInventoryUseCase
 
-	// heartbeatLimiter throttles POST /scanner/agent/heartbeat per agent.
+	// rotate mints the agent's next token (D-139). Nil until wired; the route
+	// then answers 503.
+	rotate *scanapp.RotateAgentTokenUseCase
+
+	// heartbeatLimiter throttles the heartbeat and token-rotate routes per agent.
 	heartbeatLimiter middleware.RateLimitBackend
 
 	// keepalive overrides the stream keepalive interval; zero keeps
@@ -65,6 +69,12 @@ type ScannerHandler struct {
 // (#1390). Without it the route is unthrottled, which only tests rely on.
 func (h *ScannerHandler) WithHeartbeatLimiter(l middleware.RateLimitBackend) *ScannerHandler {
 	h.heartbeatLimiter = l
+	return h
+}
+
+// WithTokenRotation wires POST /scanner/agent/token/rotate (D-139, #1594).
+func (h *ScannerHandler) WithTokenRotation(uc *scanapp.RotateAgentTokenUseCase) *ScannerHandler {
+	h.rotate = uc
 	return h
 }
 

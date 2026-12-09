@@ -36,22 +36,14 @@ func TestCrossTenant_Seeds(t *testing.T) {
 	}
 }
 
-// TestCrossTenant runs every probe outside the control chain, one subtest per
+// TestCrossTenant runs every probe that has no test of its own, one subtest per
 // route, grouped by the first path segment after /api/v1.
 func TestCrossTenant(t *testing.T) {
-	own := map[string]bool{}
-	for _, p := range complianceProbes {
-		own[p.ID()] = true
-	}
-	var probes []Probe
-	for _, p := range allProbes() {
-		if !own[p.ID()] {
-			probes = append(probes, p)
-		}
-	}
 	h := newHarness(t)
 	h.seedBoth(t)
-	h.runProbes(t, probes, nil)
+	h.runProbes(t, without(allProbes(), complianceProbes, surfaceProbes), nil)
+	// Guard silence (the boot log has no tenantguard line) is checked by
+	// scripts/ci/cross-tenant.sh, which owns the log.
 }
 
 // TestCrossTenant_Compliance runs the control-chain probes (#1528): compliance
@@ -63,12 +55,39 @@ func TestCrossTenant_Compliance(t *testing.T) {
 	h.runProbes(t, complianceProbes, nil)
 }
 
+// TestCrossTenant_Vulnerabilities_Cti_AttackSurface runs the vulnerability,
+// threat-intelligence, attack-surface, integration and vendor-link probes
+// (#1529), one subtest per route, on two tenants of their own.
+func TestCrossTenant_Vulnerabilities_Cti_AttackSurface(t *testing.T) {
+	h := newHarness(t)
+	h.seedBoth(t)
+	h.runProbes(t, surfaceProbes, nil)
+}
+
+// without returns probes minus those of every table in drop, by route.
+func without(probes []Probe, drop ...[]Probe) []Probe {
+	skip := map[string]bool{}
+	for _, table := range drop {
+		for _, p := range table {
+			skip[p.ID()] = true
+		}
+	}
+	var out []Probe
+	for _, p := range probes {
+		if !skip[p.ID()] {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
 // answers is what one probe observed, kept to compare two runs of the suite.
 type answers struct{ attack, random, control int }
 
 // runProbes runs probes as A against B, one subtest per route grouped by the
-// first path segment after /api/v1, and returns the statuses seen, by probe id.
-// skip names probes left out, with the reason a test states itself.
+// first path segment after /api/v1, in table order inside a group, and returns
+// the statuses seen, by probe id. skip names probes left out, with the reason a
+// test states itself.
 func (h *harness) runProbes(t *testing.T, probes []Probe, skip map[string]string) map[string]answers {
 	t.Helper()
 	seen := map[string]answers{}
@@ -83,44 +102,60 @@ func (h *harness) runProbes(t *testing.T, probes []Probe, skip map[string]string
 	}
 	sort.Strings(names)
 
+	// The operations probes (probe_ops.go) have their own test, so each runs once.
+	ops := opsProbeSet()
 	for _, g := range names {
 		t.Run(g, func(t *testing.T) {
 			for _, p := range groups[g] {
+				if ops[p.ID()] {
+					continue
+				}
 				if _, ok := skip[p.ID()]; ok {
 					continue
 				}
 				t.Run(p.ID(), func(t *testing.T) {
-					o, supplied, err := h.observe(p)
-					if err != nil {
-						t.Fatalf("suite defect: %v", err)
-					}
 					if _, dup := seen[p.ID()]; dup {
 						t.Fatalf("suite defect: two probes share the id %s, a comparison of runs would drop one", p.ID())
 					}
+					o := h.evaluateProbe(t, p)
 					seen[p.ID()] = answers{o.AttackStatus, o.RandomStatus, o.ControlStatus}
-					o.Allow = p.Allow
-					// Ids A supplied in any probe so far are not a leak when a
-					// later read shows them: A named them itself, so reading
-					// them back is not B's data surfacing. Writes that named a
-					// foreign id are refused with 404 since #1520, so this only
-					// covers ids a probe was allowed to echo.
-					h.supplied = append(h.supplied, supplied...)
-					o.Supplied = append([]string(nil), h.supplied...)
-					o.Foreign = h.B.foreign(h.run)
-					if fails := Evaluate(o); len(fails) > 0 {
-						for _, f := range fails {
-							t.Errorf("%s: %s", p.ID(), f)
-						}
-						t.Logf("evidence: attack=%d %.700q | random=%d | control=%d %.200q",
-							o.AttackStatus, o.AttackBody, o.RandomStatus, o.ControlStatus, o.ControlBody)
-					}
 				})
 			}
 		})
 	}
-	// Guard silence (the boot log has no tenantguard line) is checked by
-	// scripts/ci/cross-tenant.sh, which owns the log.
 	return seen
+}
+
+// evaluateProbe runs one probe and fails t with every rule it broke. It returns
+// the observation so a caller can assert more than the shared rules.
+func (h *harness) evaluateProbe(t *testing.T, p Probe) Observation {
+	t.Helper()
+	o, supplied, err := h.observe(p)
+	if err != nil {
+		t.Fatalf("suite defect: %v", err)
+	}
+	o.Allow, o.ControlAllow, o.ControlMust = p.Allow, p.ControlAllow, p.ControlMust
+	for _, k := range p.Kinds {
+		if Kinds[k].Shared {
+			o.OwnPrefix = "xt-" + h.run + "-" + h.A.name + "-"
+		}
+	}
+	// Ids A supplied in any probe so far are not a leak when a
+	// later read shows them: A named them itself, so reading
+	// them back is not B's data surfacing. Writes that named a
+	// foreign id are refused with 404 since #1520, so this only
+	// covers ids a probe was allowed to echo.
+	h.supplied = append(h.supplied, supplied...)
+	o.Supplied = append([]string(nil), h.supplied...)
+	o.Foreign = h.B.foreign(h.run)
+	if fails := Evaluate(o); len(fails) > 0 {
+		for _, f := range fails {
+			t.Errorf("%s: %s", p.ID(), f)
+		}
+		t.Logf("evidence: attack=%d %.700q | random=%d | control=%d %.200q",
+			o.AttackStatus, o.AttackBody, o.RandomStatus, o.ControlStatus, o.ControlBody)
+	}
+	return o
 }
 
 // observe runs one probe and records what happened. The order matters: B's read
@@ -218,6 +253,11 @@ func (h *harness) render(p Probe, ids map[Kind]string, random bool) (string, str
 	val := func(k Kind) string {
 		if IsLiteral(k) {
 			return strings.TrimPrefix(string(k), "=")
+		}
+		if Kinds[k].Shared {
+			// A name every tenant addresses the same way: the twin repeats it,
+			// and it is not an id A supplied (see KindSpec.Shared).
+			return ids[k]
 		}
 		if random {
 			if Kinds[k].IntID {
@@ -331,7 +371,11 @@ func (h *harness) settled(p *principal, path string) (string, error) {
 // empty and could not show a foreign row.
 func (h *harness) seedBoth(t *testing.T) {
 	t.Helper()
+	ops := opsKindSet()
 	for k := range seeders {
+		if ops[k] {
+			continue
+		}
 		switch k {
 		case KindMitigationInReview, KindSubActionDone, KindIncidentPM:
 			continue
