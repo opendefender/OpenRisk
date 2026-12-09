@@ -11,7 +11,7 @@ No open decision on 2026-12-08.
 
 ## Resolved
 
-### D-140 — The organisation purge reads its tables from the live schema, cancels the subscription, keeps invoices and the request as proof (#1533) · decided 2026-12-09
+### D-141 — The organisation purge reads its tables from the live schema, cancels the subscription, keeps invoices and the request as proof (#1533) · decided 2026-12-09
 **Decided (agent, 2026-12-09)** — #1533. Tenant isolation and erasure design, recorded
 under D-089 so the owner can overturn it.
 
@@ -69,6 +69,37 @@ D-131 and to ADR 0014 point at nothing relevant (D-131 is about approver referen
 
 **Not covered** — backups, Redis caches keyed by the tenant (they expire), and recording the
 Stripe subscription id at checkout (no webhook exists yet).
+### D-140 — Operator credential for manual plan changes (#1037) · decided 2026-12-08
+**Decided (agent, 2026-12-08)** — **b: a separate operator key.** `POST /billing/change-plan`
+requires, besides a valid login, the header `X-OpenRisk-Operator-Key` whose SHA-256 matches
+`OPENRISK_OPERATOR_KEY_HASH` (constant-time compare). Unset hash or wrong key: 403 for everyone.
+
+**Question** — a tenant `admin`/`root` could call `change-plan` and grant itself a paid plan
+without paying (#1037). What identifies the operator who may apply a plan by hand?
+
+**Options**
+- **a — a `platform_operator` flag on the user.** Needs a schema change and a way to set the
+  flag; a compromised or mis-provisioned user row (or a tenant root promoting itself through
+  any future user-edit path) becomes a platform-wide credential.
+- **b — a separate operator key**, held only by whoever runs the instance, never stored in
+  the database, no migration, closed by default (unset = nobody).
+
+**Reason** — the operator of an instance is not a tenant user; the credential must live
+outside tenant data so no tenant role, however high, can reach it. b needs no migration and
+works identically for self-hosted and hosted.
+
+**Sub-decisions**
+- The route stays on the authenticated group: a valid login (JWT, MFA guard, rate limit, CSRF)
+  AND the key are both required. The JWT user id is recorded as the accountable person.
+- The operator may set `free` through it (ending an Enterprise agreement); tenant users go
+  through `POST /billing/cancel`.
+- Unknown plan or unknown tenant: 404, nothing written. The plan is parsed strictly (no
+  default-to-Free). Tenant comes from the body, by design, since the operator acts on any tenant.
+- Every change writes an `audit_events` row in the target tenant (actor type `operator`,
+  previous and new plan), in the same transaction as the plan change.
+- Nothing presents a paid plan as purchasable (D-136); the key does not create a payment path.
+
+**Overturn by** — adding a platform-operator role in a later release, keeping the key as fallback.
 
 ### D-139 — A running scanner agent renews its own token through a staged rotation (#1594) · decided 2026-12-08
 **Decided (agent: tech-lead, 2026-12-08)** — #1594, addendum to ADR 0015.

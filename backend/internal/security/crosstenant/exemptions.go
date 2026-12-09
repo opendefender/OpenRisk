@@ -9,9 +9,6 @@ package crosstenant
 // The owner-facing table lives in docs/security/SECURITY_TEST_REPORT.md; the
 // ratchet checks that every id used here appears there once that report exists.
 var Register = map[string]string{
-	"RR-05": "The control cannot reach 2xx without an artefact the harness does not create (an uploaded file, a rendered document, a logo, a second approver, an asynchronous job).",
-	"RR-06": "Server-sent-event stream: unbounded body, authenticated by query token or session cookie; not probed.",
-	"RR-08": "Per-route throttle on the endpoint makes repeated control runs answer 429 and invalidates the run.",
 	"RR-10": "Bulk dry-run (preview) endpoints answer 200 with a per-id outcome (found:0, id under missing) instead of 404: the same body for a foreign id and a random id, nothing read or changed.",
 	"RR-11": "Body-addressed ids (users, controls) are validated against the caller's organisation and refused with a typed validation error (400) rather than 404: the same answer for a foreign and a random id, so no existence oracle, and nothing is written.",
 	"RR-13": "Scoring configurations are per tenant and ids are chosen by the caller. A write, compute or classify that names an id another tenant uses creates (or, for compute and classify, falls back from) the caller's own copy or the built-in default; the other tenant's configuration is neither read nor changed (verified by its unchanged read). The response carries the supplied id, so the live suite cannot tell a fallback from a read of B's copy by the body; the unit tests TestScoringConfig_CrossTenant and TestScoringConfig_NotFound pin that.",
@@ -33,11 +30,8 @@ var Register = map[string]string{
 // exempt automatically and does not appear here.
 var Exemptions = []Exemption{
 	{Method: "POST", Path: "/api/v1/activation/celebrated", Reason: "id not in body: records the caller's own milestone, tenant taken from the session", NotApplicable: true},
-	{Method: "POST", Path: "/api/v1/ai/assistant/query", Reason: "the control needs a configured AI provider, which the suite environment does not have", RegisterID: "RR-05"},
-	{Method: "POST", Path: "/api/v1/ai/audits/:id/report", Reason: "the control needs a configured AI provider, which the suite environment does not have", RegisterID: "RR-05"},
-	{Method: "POST", Path: "/api/v1/ai/emerging-risks", Reason: "the control needs a configured AI provider, which the suite environment does not have", RegisterID: "RR-05"},
-	{Method: "POST", Path: "/api/v1/ai/evidence/:id/analyze", Reason: "the control needs a configured AI provider, which the suite environment does not have", RegisterID: "RR-05"},
-	{Method: "POST", Path: "/api/v1/ai/risks/:id/treatment-plan", Reason: "the control needs a configured AI provider, which the suite environment does not have", RegisterID: "RR-05"},
+	{Method: "POST", Path: "/api/v1/ai/assistant/query", Reason: "id not in body: answers a free-text question over the caller's own register, tenant taken from the session; TestCrossTenant_Artefacts asks it for B's canary and scans the answer", NotApplicable: true},
+	{Method: "POST", Path: "/api/v1/ai/emerging-risks", Reason: "id not in body: analyses the text in the body against the caller's own risks, tenant taken from the session", NotApplicable: true},
 	{Method: "PUT", Path: "/api/v1/analytics/financial/appetite", Reason: "id not in body: sets the caller's own tenant setting, tenant taken from the session", NotApplicable: true},
 	{Method: "PUT", Path: "/api/v1/analytics/financial/currency", Reason: "id not in body: sets the caller's own tenant setting, tenant taken from the session", NotApplicable: true},
 	{Method: "POST", Path: "/api/v1/assets", Reason: "id not in body: creates an asset in the caller's tenant, tenant taken from the session", NotApplicable: true},
@@ -64,12 +58,9 @@ var Exemptions = []Exemption{
 	{Method: "POST", Path: "/api/v1/automation/channels/test", Reason: "id not in body: tests the caller's own channels, tenant taken from the session", NotApplicable: true},
 	{Method: "POST", Path: "/api/v1/automation/dry-runs/:id/cancel", Reason: "a dry run is registered, run and finished inside one request, and its id is returned only with the finished trace, so a client can never name a run that is still cancellable: the owner gets 409 (finished), not 2xx", RegisterID: "RR-24"},
 	{Method: "POST", Path: "/api/v1/billing/cancel", Reason: "id not in body: the caller's own subscription, tenant taken from the session", NotApplicable: true},
-	{Method: "POST", Path: "/api/v1/billing/change-plan", Reason: "id not in body: the caller's own subscription, tenant taken from the session", NotApplicable: true},
+	{Method: "POST", Path: "/api/v1/billing/change-plan", Reason: "operator-only (#1037, D-140): the target tenant is in the body by design because the caller is the operator of the instance, authorised by the operator key; a tenant user, root included, always gets 403 and nothing is read or written for them", NotApplicable: true},
 	{Method: "POST", Path: "/api/v1/billing/checkout", Reason: "id not in body: the caller's own subscription, tenant taken from the session", NotApplicable: true},
 	{Method: "POST", Path: "/api/v1/billing/trial", Reason: "id not in body: the caller's own subscription, tenant taken from the session", NotApplicable: true},
-	{Method: "POST", Path: "/api/v1/compliance/controls/:controlId/evidences", Reason: "multipart file upload: the control needs an uploaded file the JSON harness does not send (artefact routes, #1531)", RegisterID: "RR-05"},
-	{Method: "DELETE", Path: "/api/v1/compliance/evidences/:evidenceId", Reason: "the control needs an uploaded file, a logo, an avatar or a rendered document that the harness does not create", RegisterID: "RR-05"},
-	{Method: "GET", Path: "/api/v1/compliance/evidences/:evidenceId/download", Reason: "the control needs an uploaded file, a logo, an avatar or a rendered document that the harness does not create", RegisterID: "RR-05"},
 	{Method: "POST", Path: "/api/v1/compliance/frameworks", Reason: "id not in body: creates a framework in the caller's tenant, tenant taken from the session", NotApplicable: true},
 	{Method: "POST", Path: "/api/v1/compliance/frameworks/import", Reason: "id not in body: imports a framework document into the caller's tenant, tenant taken from the session", NotApplicable: true},
 	{Method: "POST", Path: "/api/v1/compliance/internal-controls", Reason: "creates an internal control in the caller's tenant; the owner ids in the body are checked against the tenant's members (validateOwners)", NotApplicable: true},
@@ -77,9 +68,6 @@ var Exemptions = []Exemption{
 	{Method: "POST", Path: "/api/v1/cti/sync", Reason: "id not in body: deployment-wide catalogue refresh, no tenant object, tenant taken from the session", NotApplicable: true},
 	{Method: "POST", Path: "/api/v1/custom-fields", Reason: "id not in body: creates a field in the caller's tenant, tenant taken from the session", NotApplicable: true},
 	{Method: "POST", Path: "/api/v1/custom-fields/templates/:id/apply", Reason: "the id names a catalogue template, not a tenant object; the route creates fields in the caller's tenant", NotApplicable: true},
-	{Method: "GET", Path: "/api/v1/evidence/:evidenceId/download", Reason: "the control needs an uploaded file, a logo, an avatar or a rendered document that the harness does not create", RegisterID: "RR-05"},
-	{Method: "POST", Path: "/api/v1/governance/approvals/:id/decide", Reason: "the requester cannot decide or defer their own request: the control needs a second approver principal", RegisterID: "RR-05"},
-	{Method: "POST", Path: "/api/v1/governance/approvals/:id/defer", Reason: "the requester cannot decide or defer their own request: the control needs a second approver principal", RegisterID: "RR-05"},
 	{Method: "PUT", Path: "/api/v1/governance/audit-retention", Reason: "id not in body: sets the caller's own retention, tenant taken from the session", NotApplicable: true},
 	{Method: "POST", Path: "/api/v1/governance/audit-retention/apply", Reason: "id not in body: applies the caller's own retention, tenant taken from the session", NotApplicable: true},
 	{Method: "POST", Path: "/api/v1/invitations/accept", Reason: "pre-authentication or credential-bound surface, or the caller's own session; it names no tenant object", NotApplicable: true},
@@ -93,19 +81,13 @@ var Exemptions = []Exemption{
 	{Method: "POST", Path: "/api/v1/organization/deletion", Reason: "id not in body: the caller's own organisation, tenant taken from the session", NotApplicable: true},
 	{Method: "POST", Path: "/api/v1/organization/deletion/cancel", Reason: "id not in body: the caller's own organisation, tenant taken from the session", NotApplicable: true},
 	{Method: "POST", Path: "/api/v1/organization/invitations", Reason: "id not in body: invites an e-mail address into the caller's organisation, tenant taken from the session", NotApplicable: true},
-	{Method: "POST", Path: "/api/v1/organization/invitations/:invitationId/resend", Reason: "resend is throttled per invitation, so repeated runs answer 429", RegisterID: "RR-08"},
-	{Method: "DELETE", Path: "/api/v1/organization/logo", Reason: "the control needs an uploaded file, a logo, an avatar or a rendered document that the harness does not create", RegisterID: "RR-05"},
-	{Method: "GET", Path: "/api/v1/organization/logo", Reason: "the control needs an uploaded file, a logo, an avatar or a rendered document that the harness does not create", RegisterID: "RR-05"},
-	{Method: "PUT", Path: "/api/v1/organization/logo", Reason: "the control needs an uploaded file, a logo, an avatar or a rendered document that the harness does not create", RegisterID: "RR-05"},
+	{Method: "DELETE", Path: "/api/v1/organization/logo", Reason: "id not in body: removes the caller's own organisation logo, tenant taken from the session", NotApplicable: true},
+	{Method: "PUT", Path: "/api/v1/organization/logo", Reason: "id not in body: replaces the caller's own organisation logo, tenant taken from the session", NotApplicable: true},
 	{Method: "PUT", Path: "/api/v1/public/vendor-assessment/answers", Reason: "pre-authentication or credential-bound surface, or the caller's own session; it names no tenant object", NotApplicable: true},
 	{Method: "POST", Path: "/api/v1/public/vendor-assessment/submit", Reason: "pre-authentication or credential-bound surface, or the caller's own session; it names no tenant object", NotApplicable: true},
 	{Method: "POST", Path: "/api/v1/rbac/roles", Reason: "id not in body: creates a custom role (name, description, level) in the caller's tenant, tenant taken from the session", NotApplicable: true},
 	{Method: "DELETE", Path: "/api/v1/rbac/tenants/:tenant_id", Reason: "the handler ignores the path id and soft-deletes the CALLER's own tenant (session tenant), so any run, attack or control, removes the tenant the rest of the suite is using; no disposable tenant can be named through this route", RegisterID: "RR-15"},
-	{Method: "GET", Path: "/api/v1/realtime/events", Reason: "SSE stream authenticated by session cookie or Bearer (no query-token fallback); an unbounded body cannot be read to completion", RegisterID: "RR-06"},
-	{Method: "GET", Path: "/api/v1/reports/:reportId/download", Reason: "the control needs an uploaded file, a logo, an avatar or a rendered document that the harness does not create", RegisterID: "RR-05"},
 	{Method: "POST", Path: "/api/v1/reports/board", Reason: "id not in body: creates a report from the caller's own data, tenant taken from the session", NotApplicable: true},
-	{Method: "GET", Path: "/api/v1/reports/jobs/:jobId", Reason: "the control needs an uploaded file, a logo, an avatar or a rendered document that the harness does not create", RegisterID: "RR-05"},
-	{Method: "GET", Path: "/api/v1/reports/jobs/:jobId/download", Reason: "the control needs an uploaded file, a logo, an avatar or a rendered document that the harness does not create", RegisterID: "RR-05"},
 	{Method: "PUT", Path: "/api/v1/risk-acceptance/policy", Reason: "id not in body: sets the caller's own policy, tenant taken from the session", NotApplicable: true},
 	{Method: "POST", Path: "/api/v1/risk-categories", Reason: "id not in body: creates a category in the caller's tenant, tenant taken from the session", NotApplicable: true},
 	{Method: "PUT", Path: "/api/v1/risk-scoring/weights", Reason: "id not in body: sets the caller's own weights, tenant taken from the session", NotApplicable: true},
@@ -116,7 +98,6 @@ var Exemptions = []Exemption{
 	{Method: "POST", Path: "/api/v1/teams", Reason: "id not in body: creates a team in the caller's tenant, tenant taken from the session", NotApplicable: true},
 	{Method: "PUT", Path: "/api/v1/telemetry", Reason: "writes the deployment-wide telemetry singleton, which has no tenant key: an admin of any tenant changes it for every tenant", RegisterID: "RR-14"},
 	{Method: "POST", Path: "/api/v1/users", Reason: "id not in body: creates a user in the caller's tenant, tenant taken from the session", NotApplicable: true},
-	{Method: "GET", Path: "/api/v1/users/:id/avatar", Reason: "the control needs an uploaded file, a logo, an avatar or a rendered document that the harness does not create", RegisterID: "RR-05"},
 	{Method: "DELETE", Path: "/api/v1/users/me/avatar", Reason: "id not in body: the caller's own avatar, tenant taken from the session", NotApplicable: true},
 	{Method: "PUT", Path: "/api/v1/users/me/avatar", Reason: "id not in body: the caller's own avatar, tenant taken from the session", NotApplicable: true},
 	{Method: "POST", Path: "/api/v1/vendor-questionnaire-templates", Reason: "id not in body: creates a template in the caller's tenant, tenant taken from the session", NotApplicable: true},
@@ -128,6 +109,4 @@ var Exemptions = []Exemption{
 }
 
 // GroupExemptions are groups with no probe at all.
-var GroupExemptions = []GroupExemption{
-	{Group: "ai", RegisterID: "RR-05", Reason: "every route needs a configured AI provider for its control run"},
-}
+var GroupExemptions = []GroupExemption{}
