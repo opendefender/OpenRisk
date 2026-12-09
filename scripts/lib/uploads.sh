@@ -72,12 +72,21 @@ helper() {
   local opts=()
   while [ $# -gt 0 ] && [ "$1" != "--" ]; do opts+=("$1"); shift; done
   shift
-  docker run --rm "${opts[@]}" --entrypoint sh "$UPLOADS_HELPER_IMAGE" -c "$1"
+  docker run --rm ${opts[@]+"${opts[@]}"} --entrypoint sh "$UPLOADS_HELPER_IMAGE" -c "$1"
 }
 
+# True when the marker is in the volume. A helper that cannot run (image not
+# pullable offline, daemon error) stops the caller rather than reading as
+# "not migrated", which would send backup.sh down the pre-migration path.
 uploads_migrated() {
-  volume_exists "$UPLOADS_VOLUME" &&
-    helper -v "$UPLOADS_VOLUME:/data:ro" -- "test -f /data/$UPLOADS_MARKER"
+  local out
+  volume_exists "$UPLOADS_VOLUME" || return 1
+  if ! out="$(helper -v "$UPLOADS_VOLUME:/data:ro" -- \
+      "if [ -f /data/$UPLOADS_MARKER ]; then echo yes; else echo no; fi")"; then
+    echo "cannot run the helper image $UPLOADS_HELPER_IMAGE to read $UPLOADS_VOLUME (set OPENRISK_HELPER_IMAGE to a local alpine-based image if you are offline)" >&2
+    exit 1
+  fi
+  [ "$out" = "yes" ]
 }
 
 # Backend containers of this project, running or stopped.

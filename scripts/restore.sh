@@ -10,6 +10,7 @@
 # but an exports.tgz: its exports are restored under /app/uploads/exports. Any
 # failed step, a hash mismatch included, stops with a non-zero exit.
 set -euo pipefail
+umask 077
 
 [ $# -ge 1 ] || { echo "usage: $0 <backup.tar.gz>"; exit 1; }
 BACKUP="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
@@ -56,20 +57,25 @@ $DC exec -T db psql -U "$DB_USER" -d "$DB_NAME" < "$WORK/database.sql" || fail "
 
 uploads_init || fail "resolving the compose project"
 ensure_uploads_volume || fail "creating volume $UPLOADS_VOLUME"
-if [ -f "$WORK/uploads.tgz" ]; then
-  [ -f "$WORK/uploads.sha256" ] || fail "uploads.tgz has no uploads.sha256 next to it"
+# The helper sees only the upload archives, never the dump, secrets/ or .env.
+mkdir "$WORK/u"
+for f in uploads.tgz uploads.sha256 exports.tgz; do
+  if [ -f "$WORK/$f" ]; then mv "$WORK/$f" "$WORK/u/"; fi
+done
+if [ -f "$WORK/u/uploads.tgz" ]; then
+  [ -f "$WORK/u/uploads.sha256" ] || fail "uploads.tgz has no uploads.sha256 next to it"
   echo "[restore] restoring uploaded files into $UPLOADS_VOLUME ..."
   # shellcheck disable=SC2016 # expanded by the helper's shell
-  n="$(helper -v "$UPLOADS_VOLUME:/data" -v "$WORK:/backup:ro" -- 'set -eu
+  n="$(helper -v "$UPLOADS_VOLUME:/data" -v "$WORK/u:/backup:ro" -- 'set -eu
     tar -C /data -xzf /backup/uploads.tgz
     cd /data
     if [ -s /backup/uploads.sha256 ]; then sha256sum -c -s /backup/uploads.sha256; fi
     wc -l < /backup/uploads.sha256')" ||
     fail "extracting uploads.tgz or a SHA-256 mismatch against uploads.sha256"
   echo "[restore] $n files restored, $n SHA-256 verified."
-elif [ -f "$WORK/exports.tgz" ]; then
+elif [ -f "$WORK/u/exports.tgz" ]; then
   echo "[restore] backup made before #1502: restoring its exports only into $UPLOADS_VOLUME/exports ..."
-  helper -v "$UPLOADS_VOLUME:/data" -v "$WORK:/backup:ro" -- \
+  helper -v "$UPLOADS_VOLUME:/data" -v "$WORK/u:/backup:ro" -- \
     'set -eu; mkdir -p /data/exports && tar -C /data/exports -xzf /backup/exports.tgz' ||
     fail "extracting exports.tgz"
   echo "[restore] exports restored (this backup format holds no evidence files and no hashes)."

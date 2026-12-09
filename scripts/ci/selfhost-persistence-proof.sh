@@ -9,6 +9,9 @@
 # scripts/install.sh. One line per check, PASS / FAIL / SKIP with the SHA-256
 # compared; the exit status is non-zero if any check failed.
 #
+# Without --destructive it still writes to the stack: it uploads one evidence
+# record ("persistence proof c5") as the administrator and recreates the backend.
+#
 # ⚠️ --destructive runs `docker compose down -v` (twice) and restores backups
 # over the stack: every database row and uploaded file of this stack is
 # destroyed. It is meant for CI and throwaway stacks, never for a stack with
@@ -203,7 +206,7 @@ else
 fi
 
 # --- C8 ----------------------------------------------------------------------
-if OPENRISK_HELPER_IMAGE=openrisk-proof/no-such-image:none bash "$ROOT/scripts/backup.sh" "$WORK/bad" > "$WORK/b8.log" 2>&1; then
+if OPENRISK_HELPER_IMAGE=localhost:1/openrisk-proof-none bash "$ROOT/scripts/backup.sh" "$WORK/bad" > "$WORK/b8.log" 2>&1; then
   fail "C8 backup.sh with a failing copy exited 0"
 else
   pass "C8 backup.sh with a failing copy exited non-zero: $(grep FAILED "$WORK/b8.log")"

@@ -9,6 +9,8 @@
 # SHA-256 of every file in uploads.tgz, checked again by restore.sh). Any failed
 # step stops the script with a non-zero exit and names the step (#1502).
 set -euo pipefail
+# The tarball and its work directory hold the DB dump and the keys: owner only.
+umask 077
 
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 COMPOSE_DIR="$HERE/deploy/selfhost"
@@ -41,6 +43,8 @@ cp -a .env "$WORK/.env" || fail "copying .env"
 # Hash every file, archive the directory, then prove the archive: extract it
 # and check every hash against it. A file changed between the hash and the
 # archive fails the backup instead of producing one restore.sh would reject.
+# The helper sees only $WORK/u, never the dump, secrets/ or .env next to it.
+mkdir "$WORK/u"
 # shellcheck disable=SC2016 # expanded by the helper's shell
 ARCHIVE_SH='set -eu
 cd /src
@@ -54,7 +58,7 @@ wc -l < /backup/uploads.sha256'
 uploads_init || fail "resolving the compose project"
 if uploads_migrated; then
   echo "[backup] archiving volume $UPLOADS_VOLUME (/app/uploads) ..."
-  n="$(helper -v "$UPLOADS_VOLUME:/src:ro" -v "$WORK:/backup" -- "$ARCHIVE_SH")" ||
+  n="$(helper -v "$UPLOADS_VOLUME:/src:ro" -v "$WORK/u:/backup" -- "$ARCHIVE_SH")" ||
     fail "archiving or verifying volume $UPLOADS_VOLUME"
 else
   # Not migrated yet (an upgrade, before scripts/migrate-uploads.sh): the
@@ -68,11 +72,13 @@ else
   echo "[backup] not migrated yet: archiving /app/uploads from backend container ${c:0:12} ..."
   legacy=()
   if volume_exists "$UPLOADS_LEGACY_VOLUME"; then legacy=(-v "$UPLOADS_LEGACY_VOLUME:/legacy:ro"); fi
-  n="$(docker cp "$c:/app/uploads" - | helper -i "${legacy[@]}" -v "$WORK:/backup" -- \
+  n="$(docker cp "$c:/app/uploads" - | helper -i ${legacy[@]+"${legacy[@]}"} -v "$WORK/u:/backup" -- \
     "set -eu; mkdir /stage && tar -x -C /stage && mv /stage/uploads /src && mkdir -p /src/exports
      if [ -d /legacy ]; then sh -c '$NOCLOBBER_SH' _ /legacy /src/exports >/dev/null; fi
      $ARCHIVE_SH")" || fail "archiving or verifying /app/uploads from container ${c:0:12}"
 fi
+mv "$WORK/u/uploads.tgz" "$WORK/u/uploads.sha256" "$WORK/" || fail "moving uploads.tgz into the backup"
+rmdir "$WORK/u" || fail "removing $WORK/u"
 echo "[backup] uploads.tgz: $n files, every SHA-256 checked against the archive (uploads.sha256)."
 
 mkdir -p "$OUT_DIR"
