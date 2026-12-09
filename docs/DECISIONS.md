@@ -11,12 +11,12 @@ No open decision on 2026-12-08.
 
 ## Resolved
 
-### D-141 — The organisation purge reads its tables from the live schema, cancels the subscription, keeps invoices and the request as proof (#1533) · decided 2026-12-09
+### D-141 — The organisation purge reads its tables from the live schema, cancels the subscription, keeps invoices, the audit trail and the request as proof (#1533) · decided 2026-12-09
 **Decided (agent, 2026-12-09)** — #1533. Tenant isolation and erasure design, recorded
 under D-089 so the owner can overturn it.
 
 **Questions** — (1) where the purge takes its table list from; (2) what it keeps; (3) what
-happens to a member who belongs to another organisation; (4) the append-only audit trail.
+happens to a member who belongs to another organisation; (4) the audit trail.
 
 **Options and choice**
 1. The isolation registry (`internal/security/isolation/tables.go`), as the issue says,
@@ -32,7 +32,11 @@ happens to a member who belongs to another organisation; (4) the append-only aud
    art. 24; amounts and provider ids, the provider's hosted invoice link cleared), and the
    `org_deletion_requests` rows, anonymised (reason, typed name, export path and user ids
    cleared). The completed request carries the proof: rows erased per table, files removed,
-   timestamp. Everything else goes, the tenant's audit trail included.
+   timestamp.
+   **The audit trail is kept (owner, 2026-12-09: "la purge efface le journal d'audit, il ne
+   devrait pas l'effacer").** `audit_events`, `audit_chain_seals`, `audit_logs` and
+   `auth_audit_logs` are not erased, nor `audit_retention_policies`, so the audit retention
+   worker keeps pruning the trail past the organisation's window. Everything else goes.
    **The subscription is cancelled, not kept (owner, 2026-12-09: "Faut annuler l'abonnement
    mais pas supprimer les factures").** At the lockout, a Stripe subscription is ended at
    Stripe (`DELETE /v1/subscriptions/{id}`, `pkg/billing/gateways.go`) and marked canceled, so
@@ -46,8 +50,11 @@ happens to a member who belongs to another organisation; (4) the append-only aud
    `mfa_backup_codes`, `user_oauth_providers`) move to that organisation. Everyone else's
    account is deleted with its own rows, a revoked membership elsewhere included. The
    classification is read again inside the erasure transaction.
-4. `audit_events` is append-only (migration 0055). The purge uses the same transaction-local
-   `openrisk.audit_maintenance` switch as the retention purge.
+4. Since the audit trail is kept, the purge never needs the append-only override
+   (`openrisk.audit_maintenance`, migration 0055) and does not set it. The kept trail
+   holds personal data (actor ids, IP addresses, user agents, before/after snapshots). It
+   leaves through the retention window only: an organisation that set no window keeps
+   it until someone sets one.
 5. Access tokens are stateless and live 15 minutes, so a token minted just before the
    lockout could write a row for the organisation after its erasure, and that row would
    survive. The first sweep that finds a request due only locks the organisation out

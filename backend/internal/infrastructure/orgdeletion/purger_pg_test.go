@@ -444,6 +444,12 @@ func TestTablePurger_Postgres(t *testing.T) {
 	_, err = os.Stat(filepath.Join(exportDir, fmt.Sprintf("org-export-%s-1.json", orgB)))
 	assert.NoError(t, err, "B's export is kept")
 
+	// The audit trail is kept, untouched (owner, 2026-12-09).
+	for _, k := range []string{"audit_events.tenant_id", "audit_chain_seals.tenant_id", "audit_logs.tenant_id", "auth_audit_logs.tenant_id", "audit_retention_policies.tenant_id"} {
+		assert.Equal(t, beforeA[k], afterA[k], "%s is kept", k)
+		assert.Positive(t, afterA[k], "%s was seeded", k)
+	}
+
 	// The subscription row goes with the organisation and is ended only once; the
 	// invoices stay, without their hosted link.
 	assert.Equal(t, []string{"stripe:sub_A"}, billing.cancelled, "a canceled subscription is not cancelled again")

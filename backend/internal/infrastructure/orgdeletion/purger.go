@@ -90,6 +90,15 @@ func NewTablePurger(db *gorm.DB, files FileStore, exportDir string) *TablePurger
 var RetainedTables = map[string]string{
 	"org_deletion_requests": "the erasure request is the proof of erasure: kept, its free text, name, export path and user ids cleared",
 	"invoices":              "accounting records kept for the statutory retention period (Code de commerce L123-22, OHADA AUDCIF art. 24); amounts and provider ids only, the hosted invoice link cleared",
+	// The audit trail outlives the organisation (owner, 2026-12-09): it is the
+	// record of what was done in it, the erasure request included. It is not
+	// erased by the purge; the audit retention worker prunes it past the
+	// organisation's retention window, which is kept for that reason.
+	"audit_events":             "audit trail (append-only, hash-chained): kept, pruned by the retention worker",
+	"audit_chain_seals":        "seals that let the kept audit chain be verified across pruned gaps",
+	"audit_retention_policies": "the retention window the audit retention worker applies to the kept trail",
+	"audit_logs":               "audit trail: kept with audit_events",
+	"auth_audit_logs":          "authentication audit trail: kept with audit_events",
 }
 
 // ChildRule erases a table with no tenant column through its parent: rows whose
@@ -225,13 +234,6 @@ func (p *TablePurger) PurgeTenant(ctx context.Context, req domain.OrgDeletionReq
 	report.Files = files
 
 	err = p.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		// The tenant's audit trail is append-only (migration 0055) and goes with
-		// the organisation: the privileged maintenance switch, local to this
-		// transaction, as the retention purge uses it.
-		// tenant: a transaction-local setting, it reads and writes no row.
-		if err := tx.Exec("SET LOCAL openrisk.audit_maintenance = 'on'").Error; err != nil {
-			return err
-		}
 		erased, survivors, err := classifyAccounts(tx, org)
 		if err != nil {
 			return fmt.Errorf("classify accounts: %w", err)
