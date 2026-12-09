@@ -28,6 +28,9 @@ var seeders map[Kind]seeder
 
 func init() {
 	seeders = seederTable()
+	for k, s := range artefactSeeders() {
+		seeders[k] = s
+	}
 	for k, s := range opsSeeders() {
 		seeders[k] = s
 	}

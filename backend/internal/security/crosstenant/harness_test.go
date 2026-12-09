@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"os"
 	"strings"
@@ -42,6 +43,9 @@ type principal struct {
 	// recorded in ids so the echo scan knows all of this tenant's data.
 	memo map[Kind]map[Kind]string
 	ids  map[string]struct{}
+	// second is another user of the same tenant, for a control that the root
+	// user cannot run on its own request (seed_artefacts_test.go).
+	second *principal
 }
 
 func (p *principal) learn(id string) {
@@ -76,6 +80,37 @@ type harness struct {
 
 	roleMu  sync.Mutex
 	roleIDs map[string]string // predefined role name (lower case) -> id
+
+	// notBefore holds, per seeded id, the earliest time its control can
+	// succeed: a throttle window that must run out first (#1531).
+	readyMu   sync.Mutex
+	notBefore map[string]time.Time
+}
+
+// readyAt records that the control on id cannot succeed before t.
+func (h *harness) readyAt(id string, t time.Time) {
+	h.readyMu.Lock()
+	defer h.readyMu.Unlock()
+	if h.notBefore == nil {
+		h.notBefore = map[string]time.Time{}
+	}
+	h.notBefore[id] = t
+}
+
+// waitReady sleeps until every id in ids may be acted on by its control.
+func (h *harness) waitReady(ids map[Kind]string) {
+	h.readyMu.Lock()
+	var until time.Time
+	for _, id := range ids {
+		if t, ok := h.notBefore[id]; ok && t.After(until) {
+			until = t
+		}
+	}
+	h.readyMu.Unlock()
+	if d := time.Until(until); d > 0 {
+		h.t.Logf("waiting %s for a throttle window to run out before the control", d.Round(time.Second))
+		time.Sleep(d)
+	}
 }
 
 // predefinedRole is the id of a predefined RBAC role ("viewer", "analyst"). The
@@ -144,16 +179,44 @@ func randHex(n int) string {
 }
 
 func (h *harness) raw(method, path, token, body string) (int, string) {
+	return h.rawUpload(method, path, token, body, nil)
+}
+
+// rawUpload is raw with an optional file: with up set the request is
+// multipart/form-data, carrying the file and every top-level string of the
+// JSON body as a form value.
+func (h *harness) rawUpload(method, path, token, body string, up *Upload) (int, string) {
 	var rdr io.Reader
-	if body != "" {
-		rdr = strings.NewReader(body)
+	contentType := ""
+	switch {
+	case up != nil:
+		var buf bytes.Buffer
+		mw := multipart.NewWriter(&buf)
+		var fields map[string]any
+		if body != "" {
+			_ = json.Unmarshal([]byte(body), &fields)
+		}
+		for k, v := range fields {
+			if sv, ok := v.(string); ok {
+				_ = mw.WriteField(k, sv)
+			}
+		}
+		fw, err := mw.CreateFormFile(up.Field, up.Filename)
+		if err != nil {
+			h.t.Fatalf("build multipart %s %s: %v", method, path, err)
+		}
+		_, _ = fw.Write(up.Content)
+		_ = mw.Close()
+		rdr, contentType = &buf, mw.FormDataContentType()
+	case body != "":
+		rdr, contentType = strings.NewReader(body), "application/json"
 	}
 	req, err := http.NewRequest(method, h.base+path, rdr)
 	if err != nil {
 		h.t.Fatalf("build request %s %s: %v", method, path, err)
 	}
-	if body != "" {
-		req.Header.Set("Content-Type", "application/json")
+	if contentType != "" {
+		req.Header.Set("Content-Type", contentType)
 	}
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
@@ -170,18 +233,23 @@ func (h *harness) raw(method, path, token, body string) (int, string) {
 // do calls the API as p. On a 401 it logs p in again once; a second 401 is
 // returned as is, and Evaluate reports it as a suite defect, not a pass.
 func (h *harness) do(p *principal, method, path, body string) (int, string) {
-	p.mu.Lock()
-	tok := p.access
-	p.mu.Unlock()
-	status, resp := h.raw(method, path, tok, body)
+	return h.doUpload(p, method, path, body, nil)
+}
+
+// doUpload is do with an optional multipart file.
+func (h *harness) doUpload(p *principal, method, path, body string, up *Upload) (int, string) {
+	status, resp := h.rawUpload(method, path, p.token(), body, up)
 	if status == http.StatusUnauthorized {
 		h.login(p)
-		p.mu.Lock()
-		tok = p.access
-		p.mu.Unlock()
-		status, resp = h.raw(method, path, tok, body)
+		status, resp = h.rawUpload(method, path, p.token(), body, up)
 	}
 	return status, resp
+}
+
+func (p *principal) token() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.access
 }
 
 func (h *harness) provision(name string) *principal {
@@ -325,5 +393,3 @@ func (h *harness) idOf(p *principal, resp string) string {
 }
 
 func newUUID() string { return uuid.NewString() }
-
-var _ = bytes.NewBuffer
