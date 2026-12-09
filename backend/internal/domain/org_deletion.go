@@ -26,8 +26,8 @@ const (
 )
 
 // OrgDeletionGraceDays is the cancelable grace period before a purge runs.
-// The erasure is reversible during this window and audited, rather than instant
-// and irreversible. No regulatory text is claimed here (#1187).
+// The erasure is reversible during this window and its purge is logged, rather
+// than instant and irreversible. No regulatory text is claimed here (#1187).
 const OrgDeletionGraceDays = 30
 
 // OrgDeletionRequest records a requested tenant erasure. Creating one requires
