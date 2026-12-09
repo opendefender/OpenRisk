@@ -3,9 +3,9 @@
 // This program is free software: you can redistribute it and/or modify it under
 // the terms of the GNU Affero General Public License v3.0 (see LICENSE).
 
-// Package orgdeletion (infrastructure) adapts existing services to the danger-zone
-// ports: the tenant purge to the deletion Purger, and admin fan-out notifications
-// to the AdminNotifier.
+// Package orgdeletion (infrastructure) implements the danger-zone ports: the
+// tenant purge (TablePurger, purger.go), its metrics (MetricsObserver), and admin
+// fan-out notifications (AdminNotifier).
 package orgdeletion
 
 import (
@@ -14,22 +14,9 @@ import (
 	"github.com/google/uuid"
 	notificationapp "github.com/opendefender/openrisk/internal/application/notification"
 	"github.com/opendefender/openrisk/internal/domain"
+	"github.com/opendefender/openrisk/pkg/monitoring"
 	"gorm.io/gorm"
 )
-
-// Purger adapts a tenant-delete function (e.g. TenantService.DeleteTenant) to the
-// orgdeletion.Purger port.
-type Purger struct {
-	deleter func(ctx context.Context, tenant uuid.UUID) error
-}
-
-func NewPurger(deleter func(ctx context.Context, tenant uuid.UUID) error) *Purger {
-	return &Purger{deleter: deleter}
-}
-
-func (p *Purger) PurgeTenant(ctx context.Context, tenant uuid.UUID) error {
-	return p.deleter(ctx, tenant)
-}
 
 // AdminNotifier fans an in-app notification out to every active admin/root member
 // of a tenant. Best-effort — a failed notification never blocks the flow.
@@ -57,3 +44,15 @@ func (n *AdminNotifier) NotifyAdmins(ctx context.Context, tenant uuid.UUID, subj
 	}
 	return nil
 }
+
+// MetricsObserver counts purge outcomes in Prometheus.
+type MetricsObserver struct{}
+
+func (MetricsObserver) PurgeCompleted(r *domain.OrgPurgeReport) {
+	monitoring.OrgPurgesTotal.WithLabelValues("completed").Inc()
+	if r != nil {
+		monitoring.OrgPurgeRowsTotal.Add(float64(r.Total))
+	}
+}
+
+func (MetricsObserver) PurgeFailed() { monitoring.OrgPurgesTotal.WithLabelValues("failed").Inc() }

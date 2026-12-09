@@ -11,6 +11,50 @@ No open decision on 2026-12-08.
 
 ## Resolved
 
+### D-140 — The organisation purge reads its tables from the live schema, keeps billing records and the request as proof (#1533) · decided 2026-12-09
+**Decided (agent, 2026-12-09)** — #1533. Tenant isolation and erasure design, recorded
+under D-089 so the owner can overturn it.
+
+**Questions** — (1) where the purge takes its table list from; (2) what it keeps; (3) what
+happens to a member who belongs to another organisation; (4) the append-only audit trail.
+
+**Options and choice**
+1. The isolation registry (`internal/security/isolation/tables.go`), as the issue says,
+   **or** the live schema. The registry names 11 control-chain tables; `risks`, `assets`,
+   `evidences` and about 75 other tenant tables are not in it. A purge that follows it
+   erases almost nothing and still passes the issue's criteria. **Chose the live schema**:
+   every base table with a `tenant_id` or `organization_id` column, read from
+   `information_schema` at each purge, so a new table cannot be forgotten. The registry
+   becomes a subset a test checks (criterion 6). Tables with no tenant column are listed in
+   `ChildTables`, `AccountTables` or `GlobalTables` (`backend/internal/infrastructure/orgdeletion/purger.go`),
+   and `TestTablePurger_EveryTableIsClassified_Postgres` fails on a table in none of them.
+2. Keep `invoices` and `subscriptions` (accounting retention, Code de commerce L123-22 and
+   OHADA AUDCIF art. 24; amounts and provider ids only) and the `org_deletion_requests` rows,
+   anonymised (reason, typed name, export path and user ids cleared). The completed request
+   carries the proof: rows erased per table, files removed, timestamp. Everything else goes,
+   the tenant's audit trail included.
+3. A person with a membership in another existing organisation keeps their account. Their
+   `default_org_id`, `tenant_id` and account-level stamps (`mfa_secrets`, `mfa_backup_codes`,
+   `user_oauth_providers`) move to that organisation. Everyone else's account is deleted
+   with its own rows.
+4. `audit_events` is append-only (migration 0055). The purge uses the same transaction-local
+   `openrisk.audit_maintenance` switch as the retention purge.
+5. Access tokens are stateless and live 15 minutes, so a token minted just before the
+   lockout could write a row for the organisation after its erasure, and that row would
+   survive. The first sweep that finds a request due only locks the organisation out
+   (memberships revoked, refresh lineages and personal access tokens deleted) and stamps
+   `locked_at`; the erasure runs at a later sweep, at least `LockoutSettle` (token lifetime
+   plus 5 minutes) after it. With the 6-hour sweep, an erasure lands about 6 hours after the
+   grace window ends.
+
+**Reason** — a false completion of an erasure request is the defect #1533 exists to fix. A
+list kept by hand drifts the day a table is added; the schema cannot. The issue's links to
+D-131 and to ADR 0014 point at nothing relevant (D-131 is about approver references; no ADR
+0014 exists on `develop`), so this entry is the design record.
+
+**Not covered** — backups, a billing provider's subscription (cancelled at the provider by
+nobody), and Redis caches keyed by the tenant (they expire).
+
 ### D-139 — A running scanner agent renews its own token through a staged rotation (#1594) · decided 2026-12-08
 **Decided (agent: tech-lead, 2026-12-08)** — #1594, addendum to ADR 0015.
 

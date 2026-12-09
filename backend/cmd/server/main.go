@@ -2974,8 +2974,13 @@ func main() {
 		repository.NewGormOrgDeletionRepository(database.DB), // OrgReader.Name
 		orgExporter,
 		authmfa.NewGate(mfaRepo, mfaKey[:]),
-		orgdeletioninfra.NewPurger(rbacTenantService.DeleteTenant),
-	).WithNotifier(orgdeletioninfra.NewAdminNotifier(database.DB, notificationUseCase))
+		// #1533: erases every tenant-scoped table of the organisation (read from
+		// the live schema), its files and its members' sessions, then completes
+		// the request in the same transaction. TenantService.DeleteTenant only
+		// soft-deleted the legacy tenants row.
+		orgdeletioninfra.NewTablePurger(database.DB, fileStorage, os.Getenv("EXPORT_DIR")),
+	).WithNotifier(orgdeletioninfra.NewAdminNotifier(database.DB, notificationUseCase)).
+		WithObserver(orgdeletioninfra.MetricsObserver{})
 	orgDeletionHandler := handlers.NewOrgDeletionHandler(orgDeletionService, orgExporter)
 	protected.Get("/organization/export", adminRole, orgDeletionHandler.ExportOrganization)
 	protected.Get("/organization/deletion", adminRole, orgDeletionHandler.GetDeletion)
