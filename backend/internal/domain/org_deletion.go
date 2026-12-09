@@ -101,4 +101,7 @@ type OrgPurgeReport struct {
 	Tables map[string]int64 `json:"tables"`
 	Files  int              `json:"files"`
 	Total  int64            `json:"total_rows"`
+	// Retained counts the organisation's rows kept on purpose (invoices, the
+	// audit trail), so the proof states what survived, not only what went.
+	Retained map[string]int64 `json:"retained,omitempty"`
 }

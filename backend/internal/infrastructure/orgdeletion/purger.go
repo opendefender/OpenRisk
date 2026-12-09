@@ -251,6 +251,21 @@ func (p *TablePurger) PurgeTenant(ctx context.Context, req domain.OrgDeletionReq
 		}
 		for _, t := range tables {
 			if _, keep := RetainedTables[t.name]; keep {
+				if t.name == "org_deletion_requests" {
+					continue
+				}
+				where, args := owned(t, org)
+				var n int64
+				// tenant: counts the organisation's own kept rows, bound to org (owned).
+				if err := tx.Raw(fmt.Sprintf("SELECT count(*) FROM %s WHERE %s", t.name, where), args...).Scan(&n).Error; err != nil {
+					return fmt.Errorf("%s: %w", t.name, err)
+				}
+				if n > 0 {
+					if report.Retained == nil {
+						report.Retained = map[string]int64{}
+					}
+					report.Retained[t.name] = n
+				}
 				continue
 			}
 			if err := checkOwnership(tx, t, org); err != nil {
