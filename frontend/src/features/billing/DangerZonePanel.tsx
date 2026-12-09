@@ -6,7 +6,7 @@
 // code (for enrolled admins), and shows the 30-day cancelable grace window with a
 // running countdown. Nothing is destroyed synchronously.
 
-import { useFormat } from '../../hooks/useI18n';
+import { useFormat, useI18n } from '../../hooks/useI18n';
 import { useState } from 'react';
 import { toast } from 'sonner';
 import { AlertTriangle, Download } from 'lucide-react';
@@ -16,6 +16,7 @@ import { useOrgDeletion, useRequestOrgDeletion, useCancelOrgDeletion } from './u
 
 export function DangerZonePanel() {
   const fmt = useFormat();
+  const { t } = useI18n();
   const user = useAuthStore((s) => s.user);
   const orgName = user?.org_name ?? '';
   const { data: state } = useOrgDeletion();
@@ -126,9 +127,7 @@ export function DangerZonePanel() {
           Supprimer l'organisation
         </div>
         <div className="text-[13px] text-ink-soft mb-4 max-w-[60ch]">
-          Action irréversible après le délai de grâce. Un export est effectué automatiquement, tous
-          les administrateurs sont notifiés, et vous disposez de 30 jours pour annuler. Conforme au
-          RGPD et à la loi camerounaise 2024/017.
+          {t('dangerZone.deleteNotice', { days: 30 })}
         </div>
 
         <label className="block text-[12px] text-ink-soft mb-1">

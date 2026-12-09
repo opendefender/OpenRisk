@@ -3,8 +3,8 @@
 // This program is free software: you can redistribute it and/or modify it under
 // the terms of the GNU Affero General Public License v3.0 (see LICENSE).
 
-// Package orgexport produces the full tenant data export required (RGPD / Cameroon
-// law 2024/017) BEFORE an organization can be deleted, and served on demand from
+// Package orgexport produces the full tenant data export the product requires
+// BEFORE an organization can be deleted, and served on demand from
 // the danger zone. It is tenant-scoped and best-effort per collection: a missing
 // table degrades that slice rather than failing the whole export.
 package orgexport

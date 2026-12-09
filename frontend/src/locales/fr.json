@@ -2642,5 +2642,8 @@
     "owner": {
       "none": "Non assigné"
     }
+  },
+  "dangerZone": {
+    "deleteNotice": "Action irréversible après le délai de grâce. Un export est effectué automatiquement, tous les administrateurs sont notifiés, et vous disposez de {days} jours pour annuler."
   }
 }
