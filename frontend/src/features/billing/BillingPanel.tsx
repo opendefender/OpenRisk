@@ -16,7 +16,6 @@ import {
   useBilling,
   useStartTrial,
   useCheckout,
-  useChangePlan,
   useCancelSubscription,
   useTelemetry,
   useSetTelemetry,
@@ -94,7 +93,6 @@ export function BillingPanel() {
   const { data: billing } = useBilling();
   const startTrial = useStartTrial();
   const checkout = useCheckout();
-  const changePlan = useChangePlan();
   const cancel = useCancelSubscription();
 
   const [busyPlan, setBusyPlan] = useState<PlanKey | null>(null);
@@ -119,8 +117,9 @@ export function BillingPanel() {
         return;
       }
       if (plan === 'free') {
-        await changePlan.mutateAsync({ plan, region });
-        toast.success('Passage au plan Free effectué.');
+        // #1037: change-plan is operator-only; a tenant ends its plan by cancelling.
+        await cancel.mutateAsync();
+        toast.success('Résiliation enregistrée.');
         return;
       }
       // Paid plan: trial if never subscribed, otherwise checkout when a provider
@@ -135,11 +134,18 @@ export function BillingPanel() {
         window.location.href = session.url;
         return;
       }
-      await changePlan.mutateAsync({ plan, region });
-      toast.success(`Plan ${PLAN_LABEL[plan]} activé.`);
+      // #1037 / D-136: no provider, so a paid plan is not purchasable here. The
+      // server no longer lets a tenant switch plan; point to the OpenRisk team.
+      toast.info(`Le plan ${PLAN_LABEL[plan]} s'active via l'équipe OpenRisk.`);
+      window.location.href = `mailto:sales@openrisk.io?subject=OpenRisk ${PLAN_LABEL[plan]}`;
     } catch (e: unknown) {
-      const err = e as { response?: { data?: { error?: string } } };
-      toast.error(err.response?.data?.error ?? 'Action impossible pour le moment.');
+      // Never surface the backend string: it is English and not meant for tenants.
+      const status = (e as { response?: { status?: number } }).response?.status;
+      toast.error(
+        plan === 'free' && status === 400
+          ? 'Aucun abonnement à résilier.'
+          : 'Action impossible pour le moment.',
+      );
     } finally {
       setBusyPlan(null);
     }
@@ -275,7 +281,7 @@ export function BillingPanel() {
                 ))}
               </ul>
               <button
-                disabled={isCurrent || busyPlan !== null}
+                disabled={isCurrent || busyPlan !== null || (plan === 'free' && !sub)}
                 onClick={() => act(plan)}
                 className="h-9 rounded-[10px] text-[13px] font-semibold transition disabled:opacity-50 disabled:pointer-events-none"
                 style={
@@ -292,7 +298,9 @@ export function BillingPanel() {
                       ? 'Rétrograder'
                       : !sub
                         ? `Essai ${ent.trial_days} j gratuit`
-                        : `Choisir ${PLAN_LABEL[plan]}`}
+                        : providers.length === 0
+                          ? 'Nous contacter'
+                          : `Choisir ${PLAN_LABEL[plan]}`}
               </button>
             </div>
           );

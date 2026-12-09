@@ -112,6 +112,9 @@ services:
       CINETPAY_SITE_ID: ${CINETPAY_SITE_ID:-}
       # Telemetry: opt-in in-app; set to "off" to hard-disable regardless of consent.
       OPENRISK_TELEMETRY: ${OPENRISK_TELEMETRY:-}
+      # Operator key (#1037): SHA-256 hex of the key that may apply a plan by hand.
+      # Empty (default) ⇒ POST /billing/change-plan answers 403 to everybody.
+      OPENRISK_OPERATOR_KEY_HASH: ${OPENRISK_OPERATOR_KEY_HASH:-}
     volumes:
       - ./secrets:/app/secrets:ro
       - openrisk_exports:/app/uploads/exports

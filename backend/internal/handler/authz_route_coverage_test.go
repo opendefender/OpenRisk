@@ -213,7 +213,7 @@ func parseProtectedRoutes(t *testing.T) []protectedRoute {
 	src := string(raw)
 
 	guardVars := map[string]bool{}
-	for _, m := range regexp.MustCompile(`(\w+)\s*:?=\s*middleware\.(?:RequirePermission|RequireRole)\(`).FindAllStringSubmatch(src, -1) {
+	for _, m := range regexp.MustCompile(`(\w+)\s*:?=\s*middleware\.(?:RequirePermission|RequireRole|RequireOperatorKey)\(`).FindAllStringSubmatch(src, -1) {
 		guardVars[m[1]] = true
 	}
 	require.NotEmpty(t, guardVars, "no guard variables found — the parser is broken, not the server")
@@ -244,7 +244,7 @@ func parseProtectedRoutes(t *testing.T) []protectedRoute {
 			path = p[1]
 		}
 
-		guarded := strings.Contains(body, "RequirePermission") || strings.Contains(body, "RequireRole")
+		guarded := strings.Contains(body, "RequirePermission") || strings.Contains(body, "RequireRole") || strings.Contains(body, "RequireOperatorKey")
 		if !guarded {
 			for v := range guardVars {
 				if regexp.MustCompile(`\b` + regexp.QuoteMeta(v) + `\b`).MatchString(body) {
@@ -357,4 +357,29 @@ func TestProtectedRoutes_GlobalAccountWritesStayRemoved(t *testing.T) {
 	}
 	// Guard against a parser that silently matches nothing.
 	assert.True(t, mounted["GET /users"], "the parser no longer sees the /users block")
+}
+
+// #1037: POST /billing/change-plan grants a plan without a payment, so the
+// operator key is its guard. A tenant role (RequireRole) must never be the only
+// thing in front of it again. Read from the source, like parseProtectedRoutes.
+func TestChangePlanRouteRequiresOperatorKey(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "cmd", "server", "main.go"))
+	require.NoError(t, err)
+	src := string(raw)
+
+	idx := regexp.MustCompile(`protected\.Post\(\s*"/billing/change-plan"`).FindStringIndex(src)
+	require.NotNil(t, idx, "the /billing/change-plan registration was not found")
+	depth, i := 1, strings.Index(src[idx[0]:], "(")+idx[0]+1
+	for i < len(src) && depth > 0 {
+		switch src[i] {
+		case '(':
+			depth++
+		case ')':
+			depth--
+		}
+		i++
+	}
+	body := src[idx[0]:i]
+	require.Contains(t, body, "middleware.RequireOperatorKey(",
+		"POST /billing/change-plan must be guarded by RequireOperatorKey, a tenant role is not enough")
 }
