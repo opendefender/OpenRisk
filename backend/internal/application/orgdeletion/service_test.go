@@ -14,10 +14,9 @@ import (
 )
 
 type memStore struct {
-	active    *domain.OrgDeletionRequest
-	created   *domain.OrgDeletionRequest
-	completed []uuid.UUID
-	canceled  bool
+	active   *domain.OrgDeletionRequest
+	created  *domain.OrgDeletionRequest
+	canceled bool
 }
 
 func (m *memStore) GetActive(context.Context, uuid.UUID) (*domain.OrgDeletionRequest, error) {
@@ -39,10 +38,6 @@ func (m *memStore) ListDue(context.Context, time.Time) ([]domain.OrgDeletionRequ
 	}
 	return nil, nil
 }
-func (m *memStore) MarkCompleted(_ context.Context, _, id uuid.UUID, _ time.Time) error {
-	m.completed = append(m.completed, id)
-	return nil
-}
 
 type fakeOrg struct{ name string }
 
@@ -59,15 +54,33 @@ type fakeMFA struct{ err error }
 
 func (f fakeMFA) VerifyRequired(context.Context, uuid.UUID, uuid.UUID, string) error { return f.err }
 
-type fakePurger struct{ purged []uuid.UUID }
-
-func (f *fakePurger) PurgeTenant(_ context.Context, t uuid.UUID) error {
-	f.purged = append(f.purged, t)
-	return nil
+// fakePurger erases nothing; like the real purger it completes the request it
+// purged, and on err leaves it pending.
+type fakePurger struct {
+	purged []uuid.UUID
+	err    error
+	store  *memStore
 }
 
+func (f *fakePurger) PurgeTenant(_ context.Context, req domain.OrgDeletionRequest, _ time.Time) (*domain.OrgPurgeReport, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
+	f.purged = append(f.purged, req.OrganizationID)
+	if f.store != nil {
+		f.store.active = nil
+	}
+	return &domain.OrgPurgeReport{Tables: map[string]int64{"risks": 2}, Total: 2}, nil
+}
+
+type countingObserver struct{ completed, failed int }
+
+func (c *countingObserver) PurgeCompleted(*domain.OrgPurgeReport) { c.completed++ }
+func (c *countingObserver) PurgeFailed()                          { c.failed++ }
+
 func deps() (*memStore, *fakeExporter, *fakePurger) {
-	return &memStore{}, &fakeExporter{}, &fakePurger{}
+	store := &memStore{}
+	return store, &fakeExporter{}, &fakePurger{store: store}
 }
 
 func TestRequest_HappyPath_ExportsThenSchedules(t *testing.T) {
@@ -119,9 +132,10 @@ func TestRequest_AlreadyPending(t *testing.T) {
 	}
 }
 
-func TestRunDuePurges(t *testing.T) {
+func TestRunDuePurges_Success(t *testing.T) {
 	store, exp, purger := deps()
-	svc := NewService(store, fakeOrg{name: "Acme"}, exp, fakeMFA{}, purger)
+	obs := &countingObserver{}
+	svc := NewService(store, fakeOrg{name: "Acme"}, exp, fakeMFA{}, purger).WithObserver(obs)
 	tenant := uuid.New()
 	store.active = &domain.OrgDeletionRequest{ID: uuid.New(), OrganizationID: tenant, Status: domain.DeletionPending}
 	n, err := svc.RunDuePurges(context.Background())
@@ -131,8 +145,63 @@ func TestRunDuePurges(t *testing.T) {
 	if len(purger.purged) != 1 || purger.purged[0] != tenant {
 		t.Fatal("tenant should have been purged")
 	}
-	if len(store.completed) != 1 {
-		t.Fatal("request should be marked completed")
+	if store.active != nil {
+		t.Fatal("the purger completes the request it purged")
+	}
+	if obs.completed != 1 || obs.failed != 0 {
+		t.Fatalf("observer: %+v", obs)
+	}
+}
+
+// #1533 criterion 3: a purge that fails is not counted as done, is counted as a
+// failure, and stays due for the next sweep, which retries it.
+func TestRunDuePurges_FailureLeavesTheRequestDue(t *testing.T) {
+	store, exp, purger := deps()
+	obs := &countingObserver{}
+	svc := NewService(store, fakeOrg{name: "Acme"}, exp, fakeMFA{}, purger).WithObserver(obs)
+	tenant := uuid.New()
+	store.active = &domain.OrgDeletionRequest{ID: uuid.New(), OrganizationID: tenant, Status: domain.DeletionPending}
+
+	purger.err = errors.New("erasure failed halfway")
+	n, err := svc.RunDuePurges(context.Background())
+	if err != nil || n != 0 {
+		t.Fatalf("a failed purge is not a purge: n=%d err=%v", n, err)
+	}
+	if store.active == nil {
+		t.Fatal("the request must stay due")
+	}
+	if obs.failed != 1 || obs.completed != 0 {
+		t.Fatalf("observer: %+v", obs)
+	}
+
+	purger.err = nil
+	n, err = svc.RunDuePurges(context.Background())
+	if err != nil || n != 1 || store.active != nil {
+		t.Fatalf("the next sweep retries it: n=%d err=%v", n, err)
+	}
+}
+
+// A purge deferred after its lockout is neither a completion nor a failure.
+func TestRunDuePurges_DeferredIsNotAFailure(t *testing.T) {
+	store, exp, purger := deps()
+	obs := &countingObserver{}
+	svc := NewService(store, fakeOrg{name: "Acme"}, exp, fakeMFA{}, purger).WithObserver(obs)
+	store.active = &domain.OrgDeletionRequest{ID: uuid.New(), OrganizationID: uuid.New(), Status: domain.DeletionPending}
+	purger.err = domain.ErrOrgPurgeDeferred
+	n, err := svc.RunDuePurges(context.Background())
+	if err != nil || n != 0 || store.active == nil || obs.failed != 0 || obs.completed != 0 {
+		t.Fatalf("n=%d err=%v obs=%+v", n, err, obs)
+	}
+}
+
+// Nothing due: nothing purged, nothing failed.
+func TestRunDuePurges_NotFound(t *testing.T) {
+	store, exp, purger := deps()
+	obs := &countingObserver{}
+	svc := NewService(store, fakeOrg{name: "Acme"}, exp, fakeMFA{}, purger).WithObserver(obs)
+	n, err := svc.RunDuePurges(context.Background())
+	if err != nil || n != 0 || len(purger.purged) != 0 || obs.failed != 0 {
+		t.Fatalf("n=%d err=%v purged=%v obs=%+v", n, err, purger.purged, obs)
 	}
 }
 
@@ -148,5 +217,20 @@ func TestCancel(t *testing.T) {
 	}
 	if !store.canceled {
 		t.Fatal("should have canceled")
+	}
+}
+
+// #1533: once the purge has locked the organisation out, it can no longer be
+// cancelled; the lockout would otherwise be left in place with no purge to come.
+func TestCancel_AfterLockoutIsRefused(t *testing.T) {
+	store, exp, purger := deps()
+	svc := NewService(store, fakeOrg{name: "Acme"}, exp, fakeMFA{}, purger)
+	locked := time.Now().Add(-time.Hour)
+	store.active = &domain.OrgDeletionRequest{Status: domain.DeletionPending, LockedAt: &locked}
+	if err := svc.Cancel(context.Background(), uuid.New(), uuid.New()); err != ErrPurgeUnderway {
+		t.Fatalf("expected ErrPurgeUnderway, got %v", err)
+	}
+	if store.canceled {
+		t.Fatal("a locked request must not be cancelled")
 	}
 }
