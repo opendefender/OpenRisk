@@ -88,7 +88,7 @@ func (h *BillingHandler) Checkout(c *fiber.Ctx) error {
 
 // changePlanInput is the operator's request. The tenant is in the body because
 // the caller is the operator of the instance, not a member of the target tenant
-// (D-138); it is never read from the session.
+// (D-140); it is never read from the session.
 type changePlanInput struct {
 	TenantID string `json:"tenant_id"`
 	Plan     string `json:"plan"`

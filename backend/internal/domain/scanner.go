@@ -189,6 +189,12 @@ type ScannerAgent struct {
 	// to authenticate pushes and to support instant revocation + 7-day rotation.
 	TokenHash string `gorm:"size:64;index" json:"-"`
 
+	// PendingTokenHash is the SHA-256 (hex) of a token minted by a rotation
+	// (D-139, #1594) and not yet presented. The current token stays valid until
+	// the pending one is first used; that first use promotes it to TokenHash.
+	// Empty when no rotation is staged.
+	PendingTokenHash string `gorm:"size:64;not null;default:'';index" json:"-"`
+
 	// PushSecretEnc is AES-256-GCM(base64) of the per-agent HMAC secret handed to
 	// the Agent at registration. Pushes are signed HMAC-SHA256 with it (second
 	// factor on top of the bearer JWT). Decrypted only to verify a push signature;
@@ -302,8 +308,9 @@ type ScanConfigRepository interface {
 type ScannerAgentRepository interface {
 	Create(ctx context.Context, agent *ScannerAgent) error
 	GetByID(ctx context.Context, id, tenantID uuid.UUID) (*ScannerAgent, error)
-	// GetByTokenHash resolves an agent from the hash of its scoped token. Used to
-	// authenticate agent pushes/streams. Returns (nil, nil) if unknown/revoked.
+	// GetByTokenHash resolves an agent from the hash of its scoped token, current
+	// or pending (D-139). Used to authenticate agent pushes/streams. Returns
+	// (nil, nil) if unknown/revoked.
 	GetByTokenHash(ctx context.Context, tokenHash string) (*ScannerAgent, error)
 	List(ctx context.Context, tenantID uuid.UUID) ([]ScannerAgent, error)
 	Update(ctx context.Context, agent *ScannerAgent) error
@@ -324,6 +331,14 @@ type ScannerAgentRepository interface {
 	// by status<>'revoked', so a revocation that committed first is never
 	// undone. Zero rows (revoked, unknown, other tenant): ErrConflict.
 	Reenroll(ctx context.Context, agent *ScannerAgent) error
+	// StagePendingToken records a rotated token's hash as pending in ONE
+	// statement guarded by id, tenant, the caller's current token hash and
+	// status<>'revoked' (D-139). Zero rows: ErrNotFound.
+	StagePendingToken(ctx context.Context, id, tenantID uuid.UUID, currentHash, pendingHash string) error
+	// PromotePendingToken makes the pending hash the current one when it matches
+	// hash, clears the pending slot and stamps token_rotated_at, in ONE statement
+	// guarded by id, tenant and status<>'revoked'. Zero rows: ErrNotFound.
+	PromotePendingToken(ctx context.Context, id, tenantID uuid.UUID, hash string, at time.Time) error
 	Delete(ctx context.Context, id, tenantID uuid.UUID) error
 }
 

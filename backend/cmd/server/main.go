@@ -1122,6 +1122,8 @@ func main() {
 	// The host's software inventory (#910), same agent gate as push.
 	app.Post("/api/v1/scanner/agent/inventory", func(c *fiber.Ctx) error { return scannerHandler.AgentInventory(c) })
 	app.Post("/api/v1/scanner/agent/heartbeat", func(c *fiber.Ctx) error { return scannerHandler.AgentHeartbeat(c) })
+	// The agent renews its own token (D-139, #1594), same agent gate as heartbeat.
+	app.Post("/api/v1/scanner/agent/token/rotate", func(c *fiber.Ctx) error { return scannerHandler.AgentTokenRotate(c) })
 
 	// Invitation preview / acceptance — mounted on `app` BEFORE the /api/v1 JWT
 	// gate, for the same reason as the scanner agent routes: `api.Use(Protected)`
@@ -1311,7 +1313,7 @@ func main() {
 		WithBaseURL(os.Getenv("APP_BASE_URL"))
 
 	entitlementHandler := handlers.NewEntitlementHandler(entitlementService)
-	// #1037, D-138: the manual plan change is the operator's, not a tenant's.
+	// #1037, D-140: the manual plan change is the operator's, not a tenant's.
 	// The key hash is read once; unset keeps the route closed (403 for everyone),
 	// so it is deliberately not a boot-time required secret. Neither the key nor
 	// the hash is ever logged.
@@ -1336,7 +1338,7 @@ func main() {
 	// missing guard is therefore deliberate, not an omission, which is why it is
 	// still listed in routesWithoutPermissionGuard.
 	//
-	// Change-plan is the odd one out (#1037, D-138). It grants a plan without a
+	// Change-plan is the odd one out (#1037, D-140). It grants a plan without a
 	// payment, so a tenant role, root included, can never authorise it: it needs a
 	// valid login AND the operator key (header X-OpenRisk-Operator-Key, checked
 	// against OPENRISK_OPERATOR_KEY_HASH in constant time; unset = 403 for
@@ -3332,6 +3334,7 @@ func main() {
 	}
 	scannerHandler.WithInventory(storeInventoryUC)
 	scannerHandler.WithHeartbeatLimiter(authLimiterStore)
+	scannerHandler.WithTokenRotation(scanapp.NewRotateAgentTokenUseCase(scanAgentRepo, rsaKeys, scannerCipher))
 
 	// User-facing routes (RS256 user token). Admin/root pass via the "*" wildcard.
 	scannerRead := middleware.RequirePermission("scanner:read")

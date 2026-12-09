@@ -29,7 +29,7 @@ type PlanChangeStore interface {
 	ChangePlan(ctx context.Context, tenant uuid.UUID, apply PlanChangeFunc) (*domain.Subscription, error)
 }
 
-// ChangePlanUseCase is the operator's manual plan change (#1037, D-138). The
+// ChangePlanUseCase is the operator's manual plan change (#1037, D-140). The
 // tenant is an input here by design: the caller is the operator of the
 // instance, authorised by the operator key at the route, not a member of the
 // target tenant.

@@ -16,7 +16,7 @@ import (
 )
 
 // OperatorKeyHeader carries the operator key on the routes only the operator of
-// the instance may call (#1037, D-138).
+// the instance may call (#1037, D-140).
 const OperatorKeyHeader = "X-OpenRisk-Operator-Key"
 
 // OperatorKeyMinLength is the shortest key the middleware will compare. A

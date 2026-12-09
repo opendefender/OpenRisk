@@ -7,7 +7,6 @@ package middleware
 
 import (
 	"github.com/gofiber/fiber/v2"
-	"github.com/google/uuid"
 
 	authpkg "github.com/opendefender/openrisk/pkg/auth"
 )
@@ -26,8 +25,8 @@ func Protected(rsaKeys *authpkg.RSAKeys, blacklistChecker func(jti string) (bool
 // instead; see auth.go). Every route guarded by RequireRole therefore returned 401
 // "No role in token" unconditionally, for every caller, regardless of their actual
 // role — this broke every mitigation/incident/risk-management write route wholesale.
-// Fixed to read "org_roles" like RoleGuard already correctly does, and to match if
-// ANY of the caller's per-organization roles is in the allowed list.
+// Fixed to read "org_roles". It matches the role held in the ACTIVE organisation
+// (org_roles[tenant_id]) only, never a role held in another one (#1034).
 func RequireRole(roleNames ...string) fiber.Handler {
 	return func(c *fiber.Ctx) error {
 		// A scoped personal access token acts with its scopes, never with its
@@ -38,25 +37,27 @@ func RequireRole(roleNames ...string) fiber.Handler {
 			})
 		}
 
-		orgRoles, ok := c.Locals("org_roles").(map[uuid.UUID]string)
-		if !ok || len(orgRoles) == 0 {
+		role, ok := ActiveOrgRole(c)
+		if !ok {
 			return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{
 				"error": "No role in token",
 			})
 		}
+		if role == "" {
+			return c.Status(fiber.StatusForbidden).JSON(fiber.Map{
+				"error": "Insufficient permissions",
+			})
+		}
 
-		for _, role := range orgRoles {
-			// "root" is the platform superuser (the seeded admin's role) — it
-			// satisfies every role gate. Without this, root users get 403 on
-			// admin-only routes (RequireRole("admin")) even though they outrank
-			// admin, which silently broke Users/RBAC/Audit-log/Tenant management.
-			if role == "root" {
+		// "root" is the platform superuser (the seeded admin's role) — it
+		// satisfies every role gate, but only as the ACTIVE organisation's
+		// role: a root entry for another organisation never counts (#1034).
+		if role == "root" {
+			return c.Next()
+		}
+		for _, allowed := range roleNames {
+			if role == allowed {
 				return c.Next()
-			}
-			for _, allowed := range roleNames {
-				if role == allowed {
-					return c.Next()
-				}
 			}
 		}
 

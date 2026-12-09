@@ -45,7 +45,7 @@ const (
 	// AuditActorJob — a background job; ActorLabel is the job name.
 	AuditActorJob = "job"
 	// AuditActorOperator — the operator of the instance, authenticated by the
-	// operator key (#1037, D-138). ActorID is the login the request came in on,
+	// operator key (#1037, D-140). ActorID is the login the request came in on,
 	// when there is one; the key and its hash are never recorded.
 	AuditActorOperator = "operator"
 	// AuditActorUnattributed — the write reached the trail carrying no
