@@ -53,8 +53,9 @@ happens to a member who belongs to another organisation; (4) the audit trail.
 4. Since the audit trail is kept, the purge never needs the append-only override
    (`openrisk.audit_maintenance`, migration 0055) and does not set it. The kept trail
    holds personal data (actor ids, IP addresses, user agents, before/after snapshots). It
-   leaves through the retention window only: an organisation that set no window keeps
-   it until someone sets one.
+   leaves through the retention window only. An organisation that set no window keeps it
+   indefinitely: nobody is left in it to set one. Open question for the owner, not decided
+   here: give an erased organisation a default window at the purge.
 5. Access tokens are stateless and live 15 minutes, so a token minted just before the
    lockout could write a row for the organisation after its erasure, and that row would
    survive. The first sweep that finds a request due only locks the organisation out
