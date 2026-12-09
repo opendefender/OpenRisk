@@ -57,7 +57,9 @@ func (uc *LoginUseCase) SSOSecondFactor(ctx context.Context, userID uuid.UUID) (
 	}
 	// Refused before any factor is asked for, as password login does: a code
 	// prompt the session resolver would then refuse anyway is a dead end.
-	if member != nil && !member.IsActive {
+	// An inactive organization (locked out by its erasure, #1533) is refused the
+	// same way, with or without a membership row.
+	if (member != nil && !member.IsActive) || !org.IsActive {
 		return nil, domain.NewValidationError("your access to this organization has been revoked")
 	}
 	out, err := uc.secondFactor(ctx, userID, org.ID, member)

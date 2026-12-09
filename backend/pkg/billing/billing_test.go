@@ -122,14 +122,23 @@ func TestStripe_CancelSubscription_Success(t *testing.T) {
 
 // A subscription Stripe no longer knows is already ended.
 func TestStripe_CancelSubscription_NotFound(t *testing.T) {
+	missing := true
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotFound)
+		if missing {
+			_, _ = w.Write([]byte(`{"error":{"code":"resource_missing","param":"id","type":"invalid_request_error"}}`))
+		}
 	}))
 	defer srv.Close()
 	g := NewStripeGateway("sk_test")
 	g.BaseURL = srv.URL
 	if err := g.CancelSubscription(context.Background(), "sub_gone"); err != nil {
-		t.Fatalf("404 means already ended, got %v", err)
+		t.Fatalf("404 resource_missing means already ended, got %v", err)
+	}
+	// A bare 404 (a wrong account or mode, a wrong base URL) is not proof.
+	missing = false
+	if err := g.CancelSubscription(context.Background(), "sub_gone"); err == nil {
+		t.Fatal("a 404 without resource_missing must fail")
 	}
 }
 

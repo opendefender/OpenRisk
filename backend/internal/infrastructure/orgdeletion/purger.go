@@ -373,6 +373,8 @@ func (p *TablePurger) cancelSubscription(ctx context.Context, org uuid.UUID, at 
 		return err
 	}
 	for _, sub := range subs {
+		// It runs on every sweep, before the settle check; a subscription already
+		// marked canceled is not sent to the provider again.
 		if sub.Status == domain.SubCanceled {
 			continue
 		}
