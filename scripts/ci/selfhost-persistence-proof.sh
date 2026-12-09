@@ -102,7 +102,7 @@ volume_manifest() {
     "cd /data && find . -type f ! -name '$UPLOADS_MARKER' -exec sha256sum {} + | sort -k2"
 }
 # The stamp in the name sorts in time order.
-latest_backup() { find "$ROOT/backups" -name 'openrisk-backup-*.tar.gz' | sort | tail -1; }
+latest_backup() { { find "$ROOT/backups" -name 'openrisk-backup-*.tar.gz' 2>/dev/null || true; } | sort | tail -1; }
 
 # --- C1 ----------------------------------------------------------------------
 mounts="$($DC config --format json | jq -c '[.services.backend.volumes[] | select(.target | startswith("/app/uploads")) | {source, target}]')"

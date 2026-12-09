@@ -14,7 +14,10 @@ HERE="$(cd "$(dirname "$0")/.." && pwd)"
 COMPOSE_DIR="$HERE/deploy/selfhost"
 OUT_DIR="${1:-$HERE/backups}"
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
-WORK="$(mktemp -d)"
+# Inside the clone, not /tmp: the helper container bind-mounts this directory,
+# and Docker Desktop shares only some host paths (/tmp is not one of them).
+# The clone is always shared, since compose already mounts ./secrets from it.
+WORK="$(mktemp -d "$HERE/.backup-work.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 
 cd "$COMPOSE_DIR"

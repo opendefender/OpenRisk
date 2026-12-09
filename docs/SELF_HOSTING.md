@@ -253,11 +253,42 @@ whatever they ask for. A customer leaves a plan with `POST /api/v1/billing/cance
 ```bash
 cd OpenRisk
 git pull
-./scripts/backup.sh                 # always back up first
+./scripts/backup.sh                 # 1. always back up first
+./scripts/migrate-uploads.sh        # 2. BEFORE the backend container is recreated
 cd deploy/selfhost
 docker compose pull || true         # if using prebuilt images
-docker compose up -d --build        # rebuild + restart; migrations run on boot
+docker compose up -d --build        # 3. rebuild + restart; migrations run on boot
 ```
+
+Re-running `./scripts/install.sh` instead does the same: it runs
+`scripts/migrate-uploads.sh` itself, and stops if it fails, before it recreates
+anything.
+
+### Uploaded files (evidence and exports) — #1502
+
+Before #1502 the compose file kept only `/app/uploads/exports` on a volume.
+Every evidence file lived inside the backend container itself and was lost
+each time that container was recreated, which `docker compose up -d --build`
+does on every upgrade. The compose file now mounts one volume,
+`openrisk_uploads`, on the whole `/app/uploads`.
+
+`scripts/migrate-uploads.sh` moves an older install's files into that volume,
+once: the files still in the running (or stopped) backend container, and the
+exports of the former `openrisk_exports` volume, which land under `exports/`.
+It never overwrites a file already in the volume and never deletes anything;
+it writes the marker `.migrated-uploads-v1` last, so an interrupted run is
+simply run again. Once the marker is there it does nothing.
+
+**The order matters.** The migration reads the files out of the old backend
+container. If that container has already been recreated with the new compose
+file, the files it held are gone and no script can bring them back: restore the
+backup taken in step 1. A backup made by `scripts/backup.sh` from this release
+on holds them, even when it is taken before the migration. A backup made by an
+earlier release holds the exports only: evidence uploaded before this fix and
+not migrated cannot be recovered from it.
+
+The `openrisk_exports` volume is no longer mounted but is kept for this release
+(the migration reads it); a later release removes it.
 
 `OPENRISK_DEPLOYMENT` is required from this release on (D-081). The official
 `deploy/selfhost/docker-compose.yml` already sets it. If you run your own
@@ -434,9 +465,22 @@ after a cost increase.
 ./scripts/restore.sh backups/openrisk-backup-<stamp>.tar.gz
 ```
 
-The tarball contains the Postgres dump, the `secrets/` (encryption keys) and the
-generated data exports. **Store it off-box** — it holds your keys. Restore
-overwrites the current database and secrets.
+The tarball contains the Postgres dump, the `secrets/` (encryption keys), the
+`.env`, `uploads.tgz` (every uploaded file: evidence and generated exports) and
+`uploads.sha256` (the SHA-256 of each of those files). `backup.sh` checks the
+archive against those hashes before it reports success. **Store it off-box** —
+it holds your keys.
+
+Restore overwrites the current database, secrets and `.env`, and replaces the
+uploaded files of the same name (files absent from the backup are left alone).
+It checks every restored file against `uploads.sha256` and prints how many it
+verified. A backup made before #1502 has an `exports.tgz` and no `uploads.tgz`:
+its exports are restored under `/app/uploads/exports`, and it holds no evidence
+file.
+
+Both scripts stop with a non-zero exit, naming the step, on any failure: a
+failed copy, a failed archive or a hash that does not match. Before #1502 they
+ignored a failed file copy and still printed success.
 
 ## ARM64 (AWS Graviton, Apple Silicon, Raspberry Pi)
 
