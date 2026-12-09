@@ -152,6 +152,9 @@ func (h *harness) evaluateProbe(t *testing.T, p Probe) Observation {
 		t.Logf("evidence: attack=%d %.700q | random=%d | control=%d %.200q",
 			o.AttackStatus, o.AttackBody, o.RandomStatus, o.ControlStatus, o.ControlBody)
 	}
+	if check, ok := probeChecks[p.ID()]; ok {
+		check(t, o)
+	}
 	return o
 }
 

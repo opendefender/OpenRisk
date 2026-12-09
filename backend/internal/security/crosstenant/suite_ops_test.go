@@ -31,33 +31,20 @@ import (
 //     (the tenant's whole register) does not touch B's risks.
 func TestCrossTenant_Automation_Bulk_Notifications_Reports(t *testing.T) {
 	h := newHarness(t)
-
-	extra := map[string]func(t *testing.T, o Observation){
-		"POST /api/v1/reports/jobs": func(t *testing.T, o Observation) {
-			var job struct {
-				Status   string `json:"status"`
-				Filename string `json:"filename"`
-				Size     int64  `json:"size_bytes"`
-			}
-			if err := json.Unmarshal([]byte(o.AttackBody), &job); err != nil {
-				t.Fatalf("A's job is not JSON: %v", err)
-			}
-			if job.Status != "failed" || job.Filename != "" || job.Size != 0 {
-				t.Errorf("A's report job for B's framework is %q (file %q, %d bytes), want failed with no document", job.Status, job.Filename, job.Size)
-			}
-		},
-	}
-
 	for _, p := range opsProbes {
 		t.Run(p.ID(), func(t *testing.T) {
 			o := h.evaluateProbe(t, p)
 			t.Logf("attack=%d random=%d control=%d verified=%t", o.AttackStatus, o.RandomStatus, o.ControlStatus, o.Verified)
-			if check, ok := extra[p.ID()]; ok {
-				check(t, o)
-			}
 		})
 	}
+	h.opsScenarios(t)
+}
 
+// opsScenarios runs the two bulk checks that no single probe can express. The
+// ops test runs them as Bearer with one membership; the cookie-session and
+// two-tenant runs run them again (#1601), where a sweep scoped by membership
+// instead of by the active tenant would reach B's risks.
+func (h *harness) opsScenarios(t *testing.T) {
 	t.Run("POST /api/v1/risks/bulk with A's own risk and B's risk", func(t *testing.T) {
 		own, foreign := h.seedFresh(h.A, KindRisk), h.seedFresh(h.B, KindRisk)
 		if own == nil || foreign == nil {
@@ -128,6 +115,26 @@ func TestCrossTenant_Automation_Bulk_Notifications_Reports(t *testing.T) {
 			t.Errorf("B's risk changed after A's bulk update over its whole register")
 		}
 	})
+}
+
+// probeChecks are the assertions a probe carries beyond the shared rules of
+// Evaluate, for what a status cannot show. evaluateProbe applies them, so every
+// run that evaluates the probe enforces them, not only the Bearer one (#1601).
+var probeChecks = map[string]func(t *testing.T, o Observation){
+	// A's job for B's framework is "failed", so no document was produced (RR-22).
+	"POST /api/v1/reports/jobs": func(t *testing.T, o Observation) {
+		var job struct {
+			Status   string `json:"status"`
+			Filename string `json:"filename"`
+			Size     int64  `json:"size_bytes"`
+		}
+		if err := json.Unmarshal([]byte(o.AttackBody), &job); err != nil {
+			t.Fatalf("A's job is not JSON: %v", err)
+		}
+		if job.Status != "failed" || job.Filename != "" || job.Size != 0 {
+			t.Errorf("A's report job for B's framework is %q (file %q, %d bytes), want failed with no document", job.Status, job.Filename, job.Size)
+		}
+	},
 }
 
 // opsKindSet are the kinds that the ops test seeds on demand. seedBoth does not

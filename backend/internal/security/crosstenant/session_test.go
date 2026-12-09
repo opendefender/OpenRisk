@@ -42,7 +42,10 @@ func TestCrossTenant_CookieSession(t *testing.T) {
 	h := newHarness(t)
 	h.cookie = true
 	h.seedScope(t)
-	t.Run("cookie", func(t *testing.T) { cookie = h.runProbes(t, scopeProbes(), nil) })
+	t.Run("cookie", func(t *testing.T) {
+		cookie = h.runProbes(t, scopeProbes(), nil)
+		h.scopeScenarios(t)
+	})
 	h.cookie = false
 
 	if len(bearer) == 0 || len(cookie) != len(bearer) {
@@ -165,6 +168,7 @@ func TestCrossTenant_TwoTenantPrincipal(t *testing.T) {
 	// answer as for a random id here. It is probed in the single-membership runs.
 	skip := map[string]string{"POST /api/v1/auth/switch-org": "a member of B may switch into B"}
 	h.runProbes(t, scopeProbes(), skip)
+	h.scopeScenarios(t)
 
 	// The session must still be A's after the whole run.
 	h.A.mu.Lock()
@@ -391,4 +395,13 @@ func (h *harness) seedScope(t *testing.T) {
 		t.Fatal("cannot seed an invitation for tenant B")
 	}
 	h.seedBoth(t)
+}
+
+// scopeScenarios are the checks of the operations and artefact tests that no
+// single probe expresses (a mixed bulk list, a sweep over the whole register, an
+// assistant query that names no id), run again under the session in force.
+func (h *harness) scopeScenarios(t *testing.T) {
+	t.Helper()
+	h.opsScenarios(t)
+	h.assistantScenario(t)
 }
