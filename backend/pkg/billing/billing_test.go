@@ -101,3 +101,50 @@ func TestRegistry_DefaultByCurrency(t *testing.T) {
 		t.Fatal("empty registry should have no default")
 	}
 }
+
+// #1533: the erasure ends a Stripe subscription at the provider.
+func TestStripe_CancelSubscription_Success(t *testing.T) {
+	var method, path, auth string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		method, path, auth = r.Method, r.URL.Path, r.Header.Get("Authorization")
+		_, _ = w.Write([]byte(`{"id":"sub_123","status":"canceled"}`))
+	}))
+	defer srv.Close()
+	g := NewStripeGateway("sk_test")
+	g.BaseURL = srv.URL
+	if err := g.CancelSubscription(context.Background(), "sub_123"); err != nil {
+		t.Fatal(err)
+	}
+	if method != http.MethodDelete || path != "/v1/subscriptions/sub_123" || auth != "Bearer sk_test" {
+		t.Fatalf("got %s %s auth=%q", method, path, auth)
+	}
+}
+
+// A subscription Stripe no longer knows is already ended.
+func TestStripe_CancelSubscription_NotFound(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer srv.Close()
+	g := NewStripeGateway("sk_test")
+	g.BaseURL = srv.URL
+	if err := g.CancelSubscription(context.Background(), "sub_gone"); err != nil {
+		t.Fatalf("404 means already ended, got %v", err)
+	}
+}
+
+// A refused key or a provider error fails the cancellation, so the purge retries.
+func TestStripe_CancelSubscription_Unauthorized(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer srv.Close()
+	g := NewStripeGateway("sk_bad")
+	g.BaseURL = srv.URL
+	if err := g.CancelSubscription(context.Background(), "sub_123"); err == nil {
+		t.Fatal("expected an error")
+	}
+	if err := NewStripeGateway("").CancelSubscription(context.Background(), "sub_123"); err != ErrNotConfigured {
+		t.Fatalf("expected ErrNotConfigured, got %v", err)
+	}
+}

@@ -73,6 +73,39 @@ func (g *StripeGateway) CreateCheckout(ctx context.Context, req CheckoutRequest)
 	return &CheckoutSession{Provider: ProviderStripe, URL: out.URL, Reference: out.ID}, nil
 }
 
+// CancelSubscription ends a Stripe subscription at once (DELETE
+// /v1/subscriptions/{id}), so the customer is billed no further. A
+// subscription Stripe no longer knows (404) is already ended: not an error.
+// Used by the organisation erasure (#1533).
+func (g *StripeGateway) CancelSubscription(ctx context.Context, subscriptionID string) error {
+	if !g.Configured() {
+		return ErrNotConfigured
+	}
+	if strings.TrimSpace(subscriptionID) == "" {
+		return fmt.Errorf("stripe: empty subscription id")
+	}
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodDelete,
+		strings.TrimRight(g.BaseURL, "/")+"/v1/subscriptions/"+url.PathEscape(subscriptionID), nil)
+	if err != nil {
+		return err
+	}
+	httpReq.Header.Set("Authorization", "Bearer "+g.SecretKey)
+	client := g.Client
+	if client == nil {
+		client = defaultClient()
+	}
+	resp, err := client.Do(httpReq)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
+	if resp.StatusCode == http.StatusNotFound || resp.StatusCode < 300 {
+		return nil
+	}
+	return fmt.Errorf("stripe: cancel subscription returned %d", resp.StatusCode)
+}
+
 // --- Notchpay (MoMo / Orange Money / Wave) -----------------------------------
 
 // NotchpayGateway initialises Notchpay payments via the REST API.

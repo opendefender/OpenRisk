@@ -2978,7 +2978,8 @@ func main() {
 		// the live schema), its files and its members' sessions, then completes
 		// the request in the same transaction. TenantService.DeleteTenant only
 		// soft-deleted the legacy tenants row.
-		orgdeletioninfra.NewTablePurger(database.DB, fileStorage, os.Getenv("EXPORT_DIR")),
+		orgdeletioninfra.NewTablePurger(database.DB, fileStorage, os.Getenv("EXPORT_DIR")).
+			WithBilling(orgdeletioninfra.RegistryCanceller{Registry: billingRegistry}),
 	).WithNotifier(orgdeletioninfra.NewAdminNotifier(database.DB, notificationUseCase)).
 		WithObserver(orgdeletioninfra.MetricsObserver{})
 	orgDeletionHandler := handlers.NewOrgDeletionHandler(orgDeletionService, orgExporter)

@@ -91,6 +91,10 @@ func (r *OrgDeletionRequest) DaysRemaining(now time.Time) int {
 // Not a failure: the request stays pending.
 var ErrOrgPurgeDeferred = errors.New("org purge: organisation locked out, erasure deferred to a later sweep")
 
+// ErrOrgDeletionLocked — the purge has locked the organisation out; the request
+// can no longer be cancelled.
+var ErrOrgDeletionLocked = errors.New("org deletion: the purge has started and can no longer be cancelled")
+
 // OrgPurgeReport is what a purge erased: rows per table and files removed. It
 // carries counts only, never a value read from a row.
 type OrgPurgeReport struct {

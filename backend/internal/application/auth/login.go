@@ -278,7 +278,10 @@ func (uc *LoginUseCase) Execute(ctx context.Context, input LoginInput) (*LoginOu
 	if err != nil {
 		return nil, fmt.Errorf("failed to get organization membership: %w", err)
 	}
-	if member != nil && !member.IsActive {
+	if member != nil && (!member.IsActive || !org.IsActive) {
+		// An inactive organization (locked out by its erasure, #1533) grants no
+		// session, whatever its membership rows say.
+		//
 		// The default organization withdrew this person's access. That is its
 		// decision about itself only: if another organization still grants
 		// access, sign them in there. Otherwise one organization could lock a
@@ -295,7 +298,7 @@ func (uc *LoginUseCase) Execute(ctx context.Context, input LoginInput) (*LoginOu
 		// exactly the case where a password must stop granting access to it. The
 		// token resolver enforces the same predicate on refresh, so a session
 		// cannot outlive the membership that authorized it.
-		if !member.IsActive {
+		if !member.IsActive || !org.IsActive {
 			return nil, domain.NewValidationError("your access to this organization has been revoked")
 		}
 		orgRoles[org.ID] = string(member.Role)

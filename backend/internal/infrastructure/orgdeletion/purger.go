@@ -35,14 +35,17 @@ import (
 //
 // A purge runs in three steps:
 //  1. Lockout, committed on its own: memberships revoked, refresh lineages and
-//     personal access tokens deleted, accounts that will be erased deactivated,
-//     the organisation deactivated, the request's locked_at set. A later failure
+//     personal access tokens deleted, the organisation deactivated, the
+//     request's locked_at set. Accounts are not touched here: a person with
+//     another organisation keeps signing in there. A later failure
 //     leaves nobody signed in. Access tokens are stateless and live up to
 //     auth.AccessTokenTTL, so the first sweep stops here (ErrOrgPurgeDeferred)
 //     and the erasure runs at a sweep at least LockoutSettle later: a request
 //     made with a token minted before the lockout cannot write a row for the
 //     organisation after it was erased.
-//  2. Files referenced by the organisation's rows are deleted (idempotent).
+//  2. Files referenced by the organisation's rows are deleted (idempotent),
+//     before the transaction: if it then fails, rows point at missing files
+//     until the retry, while the organisation stays locked out.
 //  3. One transaction erases every row and, in the same transaction, marks the
 //     request completed with its proof. A failure rolls the whole step back and
 //     leaves the request pending for the next sweep.
@@ -50,6 +53,7 @@ type TablePurger struct {
 	db        *gorm.DB
 	files     FileStore
 	exportDir string
+	billing   SubscriptionCanceller
 
 	// beforeCommit lets a test fail the erasure after every delete ran.
 	beforeCommit func(tx *gorm.DB) error
@@ -60,6 +64,17 @@ type TablePurger struct {
 type FileStore interface {
 	Delete(ctx context.Context, key string) error
 }
+
+// SubscriptionCanceller ends a subscription at its payment provider. It returns
+// nil when the provider has nothing recurring to end.
+type SubscriptionCanceller interface {
+	CancelAtProvider(ctx context.Context, provider, subscriptionID string) error
+}
+
+// WithBilling attaches the provider-side subscription cancellation. Without it,
+// a subscription that carries a provider id makes the purge fail rather than
+// leave the customer billed.
+func (p *TablePurger) WithBilling(b SubscriptionCanceller) *TablePurger { p.billing = b; return p }
 
 // NewTablePurger builds the purger. files may be nil (no stored files to erase);
 // exportDir is the directory the pre-deletion exports are written to.
@@ -74,8 +89,7 @@ func NewTablePurger(db *gorm.DB, files FileStore, exportDir string) *TablePurger
 // Nothing in them names a person once the purge has run.
 var RetainedTables = map[string]string{
 	"org_deletion_requests": "the erasure request is the proof of erasure: kept, its free text, name, export path and user ids cleared",
-	"invoices":              "accounting records kept for the statutory retention period (Code de commerce L123-22, OHADA AUDCIF art. 24); amounts and provider ids only",
-	"subscriptions":         "the billing contract record, kept with the invoices it explains; plan, status and provider ids only",
+	"invoices":              "accounting records kept for the statutory retention period (Code de commerce L123-22, OHADA AUDCIF art. 24); amounts and provider ids only, the hosted invoice link cleared",
 }
 
 // ChildRule erases a table with no tenant column through its parent: rows whose
@@ -186,16 +200,21 @@ func (p *TablePurger) PurgeTenant(ctx context.Context, req domain.OrgDeletionReq
 		return nil, errors.New("org purge: no tenant table found; refusing to report an erasure")
 	}
 
-	erased, survivors, err := p.classifyAccounts(ctx, org)
-	if err != nil {
-		return nil, fmt.Errorf("org purge: classify accounts: %w", err)
-	}
-
-	if err := p.lockout(ctx, req, erased, at); err != nil {
+	if err := p.lockout(ctx, req, at); err != nil {
 		return nil, fmt.Errorf("org purge: lockout: %w", err)
+	}
+	if err := p.cancelSubscription(ctx, org, at); err != nil {
+		return nil, fmt.Errorf("org purge: cancel subscription: %w", err)
 	}
 	if req.LockedAt == nil || at.Sub(*req.LockedAt) < LockoutSettle {
 		return nil, domain.ErrOrgPurgeDeferred
+	}
+
+	// Read once before the files go, for the avatars; read again inside the
+	// erasure transaction, which is what decides whose account is deleted.
+	erased, _, err := classifyAccounts(p.db.WithContext(ctx), org)
+	if err != nil {
+		return nil, fmt.Errorf("org purge: classify accounts: %w", err)
 	}
 
 	report := &domain.OrgPurgeReport{Tables: map[string]int64{}}
@@ -213,6 +232,10 @@ func (p *TablePurger) PurgeTenant(ctx context.Context, req domain.OrgDeletionReq
 		if err := tx.Exec("SET LOCAL openrisk.audit_maintenance = 'on'").Error; err != nil {
 			return err
 		}
+		erased, survivors, err := classifyAccounts(tx, org)
+		if err != nil {
+			return fmt.Errorf("classify accounts: %w", err)
+		}
 		if err := restampSurvivors(tx, org, survivors); err != nil {
 			return err
 		}
@@ -226,14 +249,16 @@ func (p *TablePurger) PurgeTenant(ctx context.Context, req domain.OrgDeletionReq
 			if _, keep := RetainedTables[t.name]; keep {
 				continue
 			}
-			for _, col := range t.columns {
-				// tenant: col is the table's own tenant_id or organization_id, bound to org.
-				res := tx.Exec(fmt.Sprintf("DELETE FROM %s WHERE %s = ?", t.name, col), org)
-				if res.Error != nil {
-					return fmt.Errorf("%s: %w", t.name, res.Error)
-				}
-				report.Tables[t.name] += res.RowsAffected
+			if err := checkOwnership(tx, t, org); err != nil {
+				return err
 			}
+			where, args := owned(t, org)
+			// tenant: where is the table's own tenant column(s), bound to org (owned).
+			res := tx.Exec(fmt.Sprintf("DELETE FROM %s WHERE %s", t.name, where), args...)
+			if res.Error != nil {
+				return fmt.Errorf("%s: %w", t.name, res.Error)
+			}
+			report.Tables[t.name] += res.RowsAffected
 		}
 		for _, t := range []string{"tenants", "organizations"} {
 			// tenant: the organisation's own row, addressed by its id.
@@ -264,10 +289,12 @@ func (p *TablePurger) PurgeTenant(ctx context.Context, req domain.OrgDeletionReq
 
 // classifyAccounts splits the people attached to the organisation (members, and
 // accounts stamped with it) into those whose account is erased and those who keep
-// it because another existing organisation still has them. survivors maps a kept
-// account to its new home organisation.
-func (p *TablePurger) classifyAccounts(ctx context.Context, org uuid.UUID) (erased []uuid.UUID, survivors map[uuid.UUID]uuid.UUID, err error) {
-	db := tenantguard.CrossTenant(p.db.WithContext(ctx), "org purge resolves the accounts of an organisation's members across their other organisations")
+// it: a person with an active membership in another active organisation.
+// survivors maps a kept account to that organisation (the earliest joined). A
+// revoked or deactivated membership elsewhere does not keep an account: that
+// person can sign in nowhere, and their data goes with this organisation.
+func classifyAccounts(db *gorm.DB, org uuid.UUID) (erased []uuid.UUID, survivors map[uuid.UUID]uuid.UUID, err error) {
+	db = tenantguard.CrossTenant(db, "org purge resolves the accounts of an organisation's members across their other organisations")
 	var candidates []uuid.UUID
 	if err = db.Raw(`SELECT user_id FROM organization_members WHERE organization_id = ? AND user_id IS NOT NULL
 		UNION SELECT id FROM users WHERE tenant_id = ? OR default_org_id = ?`, org, org, org).Scan(&candidates).Error; err != nil {
@@ -276,22 +303,12 @@ func (p *TablePurger) classifyAccounts(ctx context.Context, org uuid.UUID) (eras
 	survivors = map[uuid.UUID]uuid.UUID{}
 	for _, u := range candidates {
 		var home []uuid.UUID
-		// Another existing organisation that has this person, active memberships
-		// first, then the earliest joined.
 		if err = db.Raw(`SELECT m.organization_id FROM organization_members m
 			JOIN organizations o ON o.id = m.organization_id
-			WHERE m.user_id = ? AND m.organization_id <> ?
-			ORDER BY m.is_active DESC, m.joined_at ASC NULLS LAST, m.created_at ASC
+			WHERE m.user_id = ? AND m.organization_id <> ? AND m.is_active AND o.is_active
+			ORDER BY m.joined_at ASC NULLS LAST, m.created_at ASC
 			LIMIT 1`, u, org).Scan(&home).Error; err != nil {
 			return nil, nil, err
-		}
-		if len(home) == 0 {
-			// A legacy account with no membership row but a default organisation
-			// that is another existing organisation keeps its account too.
-			if err = db.Raw(`SELECT u.default_org_id FROM users u JOIN organizations o ON o.id = u.default_org_id
-				WHERE u.id = ? AND u.default_org_id <> ?`, u, org).Scan(&home).Error; err != nil {
-				return nil, nil, err
-			}
 		}
 		if len(home) > 0 && home[0] != uuid.Nil {
 			survivors[u] = home[0]
@@ -305,7 +322,7 @@ func (p *TablePurger) classifyAccounts(ctx context.Context, org uuid.UUID) (eras
 
 // lockout is committed before anything is erased, so a purge that fails later
 // still leaves nobody signed in to the organisation.
-func (p *TablePurger) lockout(ctx context.Context, req domain.OrgDeletionRequest, erased []uuid.UUID, at time.Time) error {
+func (p *TablePurger) lockout(ctx context.Context, req domain.OrgDeletionRequest, at time.Time) error {
 	org := req.OrganizationID
 	return p.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		// The first lockout's time is kept: the settle delay counts from it.
@@ -329,17 +346,50 @@ func (p *TablePurger) lockout(ctx context.Context, req domain.OrgDeletionRequest
 		if err := tx.Exec(`UPDATE organizations SET is_active = false, updated_at = ? WHERE id = ?`, at, org).Error; err != nil {
 			return err
 		}
-		if len(erased) > 0 {
-			acct := tenantguard.CrossTenant(tx, "org purge deactivates the accounts it is about to erase, by user id")
-			if err := acct.Exec(`UPDATE users SET is_active = false WHERE id IN ?`, erased).Error; err != nil {
-				return err
-			}
-			if err := acct.Exec(`DELETE FROM refresh_tokens WHERE user_id IN ?`, erased).Error; err != nil {
-				return err
-			}
+		// The other ways in: a pending invitation (accepting it would create an
+		// active membership), a scanner agent's token, a vendor's questionnaire link.
+		if err := tx.Exec(`UPDATE invitations SET status = ?, revoked_at = ?, updated_at = ?
+			WHERE organization_id = ? AND status = ?`, domain.InvitationRevoked, at, at, org, domain.InvitationPending).Error; err != nil {
+			return err
+		}
+		if err := tx.Exec(`UPDATE scanner_agents SET status = ?, updated_at = ? WHERE tenant_id = ?`, domain.AgentRevoked, at, org).Error; err != nil {
+			return err
+		}
+		if err := tx.Exec(`DELETE FROM vendor_assessment_tokens WHERE tenant_id = ?`, org).Error; err != nil {
+			return err
 		}
 		return nil
 	})
+}
+
+// cancelSubscription ends the organisation's subscription at its provider, so
+// the customer is billed no further, then marks it canceled. It runs at the
+// lockout, not at the erasure, so billing stops as soon as the grace window
+// ends; the row itself is erased with the organisation, the invoices are kept.
+// A provider error fails the purge, which the next sweep retries.
+func (p *TablePurger) cancelSubscription(ctx context.Context, org uuid.UUID, at time.Time) error {
+	var subs []domain.Subscription
+	if err := p.db.WithContext(ctx).Where("organization_id = ?", org).Find(&subs).Error; err != nil {
+		return err
+	}
+	for _, sub := range subs {
+		if sub.Status == domain.SubCanceled {
+			continue
+		}
+		if sub.ProviderSubscriptionID != "" {
+			if p.billing == nil {
+				return fmt.Errorf("subscription has a %s id but no provider cancellation is wired", sub.Provider)
+			}
+			if err := p.billing.CancelAtProvider(ctx, string(sub.Provider), sub.ProviderSubscriptionID); err != nil {
+				return err
+			}
+		}
+		if err := p.db.WithContext(ctx).Exec(`UPDATE subscriptions SET status = ?, canceled_at = COALESCE(canceled_at, ?), cancel_at_period_end = false, updated_at = ?
+			WHERE id = ? AND organization_id = ?`, domain.SubCanceled, at, at, sub.ID, org).Error; err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // deleteFiles removes the stored files the organisation's rows reference: its
@@ -413,20 +463,54 @@ func restampSurvivors(tx *gorm.DB, org uuid.UUID, survivors map[uuid.UUID]uuid.U
 // eraseChildren deletes the rows of tables with no tenant column through their
 // tenant-scoped parent, before the parent rows go.
 func eraseChildren(tx *gorm.DB, org uuid.UUID, tables []tenantTable, report *domain.OrgPurgeReport) error {
-	cols := map[string][]string{}
+	byName := map[string]tenantTable{}
 	for _, t := range tables {
-		cols[t.name] = t.columns
+		byName[t.name] = t
 	}
 	for _, r := range ChildTables {
-		for _, pc := range cols[r.Parent] {
-			// tenant: the child has no tenant column; gated through its parent's tenant column (pc), bound to org.
-			res := tx.Exec(fmt.Sprintf("DELETE FROM %s WHERE %s IN (SELECT %s FROM %s WHERE %s = ?)",
-				r.Table, r.Column, r.ParentKey, r.Parent, pc), org)
-			if res.Error != nil {
-				return fmt.Errorf("%s: %w", r.Table, res.Error)
-			}
-			report.Tables[r.Table] += res.RowsAffected
+		parent, ok := byName[r.Parent]
+		if !ok {
+			return fmt.Errorf("%s: parent %s has no tenant column", r.Table, r.Parent)
 		}
+		where, args := owned(parent, org)
+		// tenant: the child has no tenant column; gated through its parent's own tenant column(s), bound to org.
+		res := tx.Exec(fmt.Sprintf("DELETE FROM %s WHERE %s IN (SELECT %s FROM %s WHERE %s)",
+			r.Table, r.Column, r.ParentKey, r.Parent, where), args...)
+		if res.Error != nil {
+			return fmt.Errorf("%s: %w", r.Table, res.Error)
+		}
+		report.Tables[r.Table] += res.RowsAffected
+	}
+	return nil
+}
+
+// owned is the predicate selecting the organisation's rows of t. A table with
+// both columns (risks, assets, mitigations) is owned through tenant_id, its
+// canonical column; organization_id only claims a legacy row whose tenant_id is
+// empty. A row with tenant_id of another organisation is never selected.
+func owned(t tenantTable, org uuid.UUID) (string, []interface{}) {
+	if len(t.columns) == 2 {
+		return "(tenant_id = ? OR (tenant_id IS NULL AND organization_id = ?))", []interface{}{org.String(), org.String()}
+	}
+	return t.columns[0] + " = ?", []interface{}{org.String()}
+}
+
+// checkOwnership fails the purge when a table with both columns has a row whose
+// organization_id names the organisation and whose tenant_id names another: the
+// two disagree about who owns it, and erasing it could erase another tenant's
+// data while keeping it could keep this one's. A person decides.
+func checkOwnership(tx *gorm.DB, t tenantTable, org uuid.UUID) error {
+	if len(t.columns) != 2 {
+		return nil
+	}
+	var n int64
+	// tenant: a consistency check on the organisation's own rows, bound to org.
+	if err := tx.Raw(fmt.Sprintf(`SELECT count(*) FROM %s WHERE organization_id = ? AND tenant_id IS NOT NULL AND tenant_id::text <> ?`, t.name),
+		org.String(), org.String()).Scan(&n).Error; err != nil {
+		return err
+	}
+	if n > 0 {
+		return fmt.Errorf("%s: %d row(s) name this organisation in organization_id and another in tenant_id; resolve them before the purge", t.name, n)
 	}
 	return nil
 }
@@ -462,6 +546,9 @@ func complete(tx *gorm.DB, req domain.OrgDeletionRequest, at time.Time, report *
 	if err := tx.Exec(`UPDATE org_deletion_requests
 		SET reason = '', confirmed_name = '', export_path = '', requested_by = ?, canceled_by = NULL
 		WHERE organization_id = ?`, uuid.Nil, req.OrganizationID).Error; err != nil {
+		return err
+	}
+	if err := tx.Exec(`UPDATE invoices SET hosted_url = '' WHERE organization_id = ?`, req.OrganizationID).Error; err != nil {
 		return err
 	}
 	res := tx.Exec(`UPDATE org_deletion_requests SET status = ?, completed_at = ?, purge_report = ?, purged_rows = ?

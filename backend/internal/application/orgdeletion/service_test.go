@@ -219,3 +219,18 @@ func TestCancel(t *testing.T) {
 		t.Fatal("should have canceled")
 	}
 }
+
+// #1533: once the purge has locked the organisation out, it can no longer be
+// cancelled; the lockout would otherwise be left in place with no purge to come.
+func TestCancel_AfterLockoutIsRefused(t *testing.T) {
+	store, exp, purger := deps()
+	svc := NewService(store, fakeOrg{name: "Acme"}, exp, fakeMFA{}, purger)
+	locked := time.Now().Add(-time.Hour)
+	store.active = &domain.OrgDeletionRequest{Status: domain.DeletionPending, LockedAt: &locked}
+	if err := svc.Cancel(context.Background(), uuid.New(), uuid.New()); err != ErrPurgeUnderway {
+		t.Fatalf("expected ErrPurgeUnderway, got %v", err)
+	}
+	if store.canceled {
+		t.Fatal("a locked request must not be cancelled")
+	}
+}

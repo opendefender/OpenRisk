@@ -11,7 +11,7 @@ No open decision on 2026-12-08.
 
 ## Resolved
 
-### D-140 — The organisation purge reads its tables from the live schema, keeps billing records and the request as proof (#1533) · decided 2026-12-09
+### D-140 — The organisation purge reads its tables from the live schema, cancels the subscription, keeps invoices and the request as proof (#1533) · decided 2026-12-09
 **Decided (agent, 2026-12-09)** — #1533. Tenant isolation and erasure design, recorded
 under D-089 so the owner can overturn it.
 
@@ -28,32 +28,47 @@ happens to a member who belongs to another organisation; (4) the append-only aud
    becomes a subset a test checks (criterion 6). Tables with no tenant column are listed in
    `ChildTables`, `AccountTables` or `GlobalTables` (`backend/internal/infrastructure/orgdeletion/purger.go`),
    and `TestTablePurger_EveryTableIsClassified_Postgres` fails on a table in none of them.
-2. Keep `invoices` and `subscriptions` (accounting retention, Code de commerce L123-22 and
-   OHADA AUDCIF art. 24; amounts and provider ids only) and the `org_deletion_requests` rows,
-   anonymised (reason, typed name, export path and user ids cleared). The completed request
-   carries the proof: rows erased per table, files removed, timestamp. Everything else goes,
-   the tenant's audit trail included.
-3. A person with a membership in another existing organisation keeps their account. Their
-   `default_org_id`, `tenant_id` and account-level stamps (`mfa_secrets`, `mfa_backup_codes`,
-   `user_oauth_providers`) move to that organisation. Everyone else's account is deleted
-   with its own rows.
+2. Keep `invoices` only (accounting retention, Code de commerce L123-22 and OHADA AUDCIF
+   art. 24; amounts and provider ids, the provider's hosted invoice link cleared), and the
+   `org_deletion_requests` rows, anonymised (reason, typed name, export path and user ids
+   cleared). The completed request carries the proof: rows erased per table, files removed,
+   timestamp. Everything else goes, the tenant's audit trail included.
+   **The subscription is cancelled, not kept (owner, 2026-12-09: "Faut annuler l'abonnement
+   mais pas supprimer les factures").** At the lockout, a Stripe subscription is ended at
+   Stripe (`DELETE /v1/subscriptions/{id}`, `pkg/billing/gateways.go`) and marked canceled, so
+   billing stops when the grace window ends; the row is then erased with the organisation. A
+   provider error fails the purge, which the next sweep retries. Notchpay and CinetPay take
+   one-off payments and manual subscriptions are invoiced by hand: nothing recurs there.
+   Today no code records a Stripe subscription id (no webhook writes
+   `provider_subscription_id`), so in practice no call reaches Stripe until one does.
+3. A person with an active membership in another active organisation keeps their account.
+   Their `default_org_id`, `tenant_id` and account-level stamps (`mfa_secrets`,
+   `mfa_backup_codes`, `user_oauth_providers`) move to that organisation. Everyone else's
+   account is deleted with its own rows, a revoked membership elsewhere included. The
+   classification is read again inside the erasure transaction.
 4. `audit_events` is append-only (migration 0055). The purge uses the same transaction-local
    `openrisk.audit_maintenance` switch as the retention purge.
 5. Access tokens are stateless and live 15 minutes, so a token minted just before the
    lockout could write a row for the organisation after its erasure, and that row would
    survive. The first sweep that finds a request due only locks the organisation out
-   (memberships revoked, refresh lineages and personal access tokens deleted) and stamps
-   `locked_at`; the erasure runs at a later sweep, at least `LockoutSettle` (token lifetime
+   (memberships and pending invitations revoked, refresh lineages, personal access tokens and
+   vendor questionnaire links deleted, scanner agents revoked, the organisation deactivated,
+   which sign-in now refuses) and stamps `locked_at`. A locked request can no longer be
+   cancelled (409 `purge_underway`); the erasure runs at a later sweep, at least `LockoutSettle` (token lifetime
    plus 5 minutes) after it. With the 6-hour sweep, an erasure lands about 6 hours after the
    grace window ends.
+6. On `risks`, `assets` and `mitigations`, which carry both columns, a row is the
+   organisation's through `tenant_id`; `organization_id` only claims a row whose `tenant_id`
+   is empty. A row where the two name different organisations stops the purge for a person
+   to resolve.
 
 **Reason** — a false completion of an erasure request is the defect #1533 exists to fix. A
 list kept by hand drifts the day a table is added; the schema cannot. The issue's links to
 D-131 and to ADR 0014 point at nothing relevant (D-131 is about approver references; no ADR
 0014 exists on `develop`), so this entry is the design record.
 
-**Not covered** — backups, a billing provider's subscription (cancelled at the provider by
-nobody), and Redis caches keyed by the tenant (they expire).
+**Not covered** — backups, Redis caches keyed by the tenant (they expire), and recording the
+Stripe subscription id at checkout (no webhook exists yet).
 
 ### D-139 — A running scanner agent renews its own token through a staged rotation (#1594) · decided 2026-12-08
 **Decided (agent: tech-lead, 2026-12-08)** — #1594, addendum to ADR 0015.

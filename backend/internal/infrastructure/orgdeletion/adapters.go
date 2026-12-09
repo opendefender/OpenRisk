@@ -10,10 +10,12 @@ package orgdeletion
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/google/uuid"
 	notificationapp "github.com/opendefender/openrisk/internal/application/notification"
 	"github.com/opendefender/openrisk/internal/domain"
+	pkgbilling "github.com/opendefender/openrisk/pkg/billing"
 	"github.com/opendefender/openrisk/pkg/monitoring"
 	"gorm.io/gorm"
 )
@@ -56,3 +58,24 @@ func (MetricsObserver) PurgeCompleted(r *domain.OrgPurgeReport) {
 }
 
 func (MetricsObserver) PurgeFailed() { monitoring.OrgPurgesTotal.WithLabelValues("failed").Inc() }
+
+// RegistryCanceller ends subscriptions through the payment gateways. Stripe
+// subscriptions recur and are ended at Stripe; Notchpay and CinetPay take
+// one-off payments and manual subscriptions are invoiced by hand, so there is
+// nothing to end at the provider for them.
+type RegistryCanceller struct{ Registry *pkgbilling.Registry }
+
+func (r RegistryCanceller) CancelAtProvider(ctx context.Context, provider, subscriptionID string) error {
+	if provider != string(pkgbilling.ProviderStripe) {
+		return nil
+	}
+	var gw pkgbilling.Gateway
+	if r.Registry != nil {
+		gw = r.Registry.Get(pkgbilling.ProviderStripe)
+	}
+	c, ok := gw.(pkgbilling.SubscriptionCanceller)
+	if gw == nil || !ok || !gw.Configured() {
+		return fmt.Errorf("a Stripe subscription cannot be cancelled: the Stripe gateway is not configured")
+	}
+	return c.CancelSubscription(ctx, subscriptionID)
+}

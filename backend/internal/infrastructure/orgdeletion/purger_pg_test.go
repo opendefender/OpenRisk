@@ -223,6 +223,13 @@ func counts(t *testing.T, db *gorm.DB, org uuid.UUID, tables []tenantTable) map[
 	return out
 }
 
+type recordingBilling struct{ cancelled []string }
+
+func (r *recordingBilling) CancelAtProvider(_ context.Context, provider, id string) error {
+	r.cancelled = append(r.cancelled, provider+":"+id)
+	return nil
+}
+
 type recordingFiles struct{ deleted []string }
 
 func (r *recordingFiles) Delete(_ context.Context, key string) error {
@@ -265,15 +272,17 @@ func TestTablePurger_Postgres(t *testing.T) {
 	for _, must := range []string{"risks", "assets", "evidences", "controls", "control_tests", "control_exceptions", "compliance_frameworks", "personal_access_tokens", "invitations", "incidents", "organization_members", "refresh_tokens", "audit_events", "risk_histories", "incident_timelines"} {
 		require.True(t, seededA[must], "fixture: %s must be seeded for the test to mean anything", must)
 	}
-	require.LessOrEqual(t, len(unseeded), 3, "fixture: too many tables left unseeded")
+	assert.Equal(t, []string{"org_deletion_requests"}, unseeded,
+		"fixture: every tenant table takes a generic row but org_deletion_requests, seeded below as the request itself; teach the filler a new table's constraint")
 
-	// Two people: lone is only in A; multi is in A (default) and in B.
-	lone, multi := uuid.New(), uuid.New()
+	// Three people: lone is only in A; multi is in A (default) and active in B;
+	// gone is in A and was revoked from B long ago, so nothing keeps their account.
+	lone, multi, gone := uuid.New(), uuid.New(), uuid.New()
 	userCols := columnsOf(t, db, "users")
 	for _, u := range []struct {
 		id   uuid.UUID
 		home uuid.UUID
-	}{{lone, orgA}, {multi, orgA}} {
+	}{{lone, orgA}, {multi, orgA}, {gone, orgA}} {
 		require.NoError(t, insertRow(acct, userCols, "users", map[string]string{
 			"id": "'" + u.id.String() + "'::uuid", "tenant_id": "'" + u.home.String() + "'::uuid",
 			"default_org_id": "'" + u.home.String() + "'::uuid", "is_active": "true",
@@ -282,9 +291,17 @@ func TestTablePurger_Postgres(t *testing.T) {
 	}
 	memCols := columnsOf(t, db, "organization_members")
 	rtCols := columnsOf(t, db, "refresh_tokens")
-	for _, m := range []struct{ user, org uuid.UUID }{{lone, orgA}, {multi, orgA}, {multi, orgB}} {
+	for _, m := range []struct {
+		user, org uuid.UUID
+		active    bool
+	}{{lone, orgA, true}, {multi, orgA, true}, {multi, orgB, true}, {gone, orgA, true}, {gone, orgB, false}} {
+		status := "'active'"
+		if !m.active {
+			status = "'revoked'"
+		}
 		require.NoError(t, insertRow(db, memCols, "organization_members", map[string]string{
-			"user_id": "'" + m.user.String() + "'::uuid", "organization_id": "'" + m.org.String() + "'::uuid", "is_active": "true", "status": "'active'",
+			"user_id": "'" + m.user.String() + "'::uuid", "organization_id": "'" + m.org.String() + "'::uuid",
+			"is_active": fmt.Sprint(m.active), "status": status,
 		}, ""))
 		require.NoError(t, insertRow(db, rtCols, "refresh_tokens", map[string]string{
 			"user_id": "'" + m.user.String() + "'::uuid", "tenant_id": "'" + m.org.String() + "'::uuid",
@@ -306,8 +323,14 @@ func TestTablePurger_Postgres(t *testing.T) {
 	beforeA := counts(t, db, orgA, tables)
 	beforeB := counts(t, db, orgB, tables)
 
+	// A Stripe subscription for A, a hosted invoice link for A.
+	require.NoError(t, db.Exec(`UPDATE subscriptions SET provider = 'stripe', provider_subscription_id = 'sub_A', status = 'active' WHERE organization_id = ?`, orgA).Error)
+	require.NoError(t, db.Exec(`UPDATE invoices SET hosted_url = 'https://pay.example/inv' WHERE organization_id = ?`, orgA).Error)
+	require.NoError(t, db.Exec(`UPDATE invitations SET status = 'pending' WHERE organization_id = ?`, orgA).Error)
+
 	files := &recordingFiles{}
-	p := NewTablePurger(db, files, exportDir)
+	billing := &recordingBilling{}
+	p := NewTablePurger(db, files, exportDir).WithBilling(billing)
 
 	// The first sweep locks the organisation out and defers the erasure until
 	// every access token minted before the lockout has expired.
@@ -323,6 +346,18 @@ func TestTablePurger_Postgres(t *testing.T) {
 	assert.Zero(t, afterLock["personal_access_tokens.tenant_id"], "the lockout revokes the personal access tokens")
 	require.NoError(t, db.Where("id = ? AND organization_id = ?", req.ID, orgA).First(&req).Error)
 	require.NotNil(t, req.LockedAt)
+	// Billing stops at the lockout: the Stripe subscription is ended at Stripe.
+	assert.Equal(t, []string{"stripe:sub_A"}, billing.cancelled)
+	var subStatus string
+	require.NoError(t, db.Raw(`SELECT status FROM subscriptions WHERE organization_id = ?`, orgA).Scan(&subStatus).Error)
+	assert.Equal(t, string(domain.SubCanceled), subStatus)
+	var pending int64
+	require.NoError(t, db.Raw(`SELECT count(*) FROM invitations WHERE organization_id = ? AND status = 'pending'`, orgA).Scan(&pending).Error)
+	assert.Zero(t, pending, "the lockout revokes pending invitations")
+	assert.Zero(t, afterLock["vendor_assessment_tokens.tenant_id"], "the lockout deletes vendor questionnaire links")
+	var liveAgents int64
+	require.NoError(t, db.Raw(`SELECT count(*) FROM scanner_agents WHERE tenant_id = ? AND status <> 'revoked'`, orgA).Scan(&liveAgents).Error)
+	assert.Zero(t, liveAgents, "the lockout revokes scanner agents")
 
 	// A sweep before the settle delay still defers.
 	_, err = p.PurgeTenant(ctx, req, req.LockedAt.Add(LockoutSettle-time.Minute))
@@ -366,6 +401,8 @@ func TestTablePurger_Postgres(t *testing.T) {
 	var n int64
 	require.NoError(t, acct.Raw(`SELECT count(*) FROM users WHERE id = ?`, lone).Scan(&n).Error)
 	assert.Zero(t, n, "an account with no other organisation is erased")
+	require.NoError(t, acct.Raw(`SELECT count(*) FROM users WHERE id = ?`, gone).Scan(&n).Error)
+	assert.Zero(t, n, "a revoked membership elsewhere does not keep an account")
 	require.NoError(t, acct.Raw(`SELECT count(*) FROM refresh_tokens WHERE user_id = ? OR tenant_id = ?`, lone, orgA).Scan(&n).Error)
 	assert.Zero(t, n)
 
@@ -391,6 +428,8 @@ func TestTablePurger_Postgres(t *testing.T) {
 	}
 	wantB["users.tenant_id"]++
 	wantB["mfa_secrets.tenant_id"]++
+	// gone's account is erased, its own leftover session in B with it.
+	wantB["refresh_tokens.tenant_id"]--
 	assert.Equal(t, wantB, counts(t, db, orgB, tables))
 	require.NoError(t, db.Raw(`SELECT count(*) FROM tenants WHERE id = ?`, orgB).Scan(&n).Error)
 	assert.Equal(t, int64(1), n)
@@ -404,6 +443,15 @@ func TestTablePurger_Postgres(t *testing.T) {
 	assert.True(t, os.IsNotExist(err), "A's export is erased")
 	_, err = os.Stat(filepath.Join(exportDir, fmt.Sprintf("org-export-%s-1.json", orgB)))
 	assert.NoError(t, err, "B's export is kept")
+
+	// The subscription row goes with the organisation and is ended only once; the
+	// invoices stay, without their hosted link.
+	assert.Equal(t, []string{"stripe:sub_A"}, billing.cancelled, "a canceled subscription is not cancelled again")
+	assert.Zero(t, afterA["subscriptions.organization_id"])
+	assert.Equal(t, int64(1), afterA["invoices.organization_id"], "invoices are kept")
+	var hosted string
+	require.NoError(t, db.Raw(`SELECT hosted_url FROM invoices WHERE organization_id = ?`, orgA).Scan(&hosted).Error)
+	assert.Empty(t, hosted)
 
 	// The proof: completed, counts only, no personal data left on the request.
 	var proof domain.OrgDeletionRequest
@@ -464,3 +512,33 @@ func TestTablePurger_EveryTableIsClassified_Postgres(t *testing.T) {
 }
 
 func isRetained(table string) bool { _, ok := RetainedTables[table]; return ok }
+
+// A row whose organization_id names the organisation but whose tenant_id names
+// another one stops the purge instead of being erased (or kept) on a guess.
+func TestTablePurger_DisagreeingOwnershipStopsThePurge_Postgres(t *testing.T) {
+	db := migratedDB(t).Begin()
+	require.NoError(t, db.Error)
+	t.Cleanup(func() { db.Rollback() })
+	tables, err := DiscoverTenantTables(context.Background(), db)
+	require.NoError(t, err)
+	var risks tenantTable
+	for _, tt := range tables {
+		if tt.name == "risks" {
+			risks = tt
+		}
+	}
+	require.Len(t, risks.columns, 2, "risks carries tenant_id and organization_id")
+
+	orgA, orgB := uuid.New(), uuid.New()
+	require.NoError(t, checkOwnership(db, risks, orgA), "nothing disagrees yet")
+	require.NoError(t, insertRow(db, columnsOf(t, db, "risks"), "risks", map[string]string{
+		"tenant_id": "'" + orgB.String() + "'::uuid", "organization_id": "'" + orgA.String() + "'::uuid",
+	}, ""))
+	require.Error(t, checkOwnership(db, risks, orgA))
+	require.NoError(t, checkOwnership(db, risks, orgB), "B owns its row through tenant_id")
+	where, args := owned(risks, orgA)
+	var n int64
+	// tenant: owned binds the table's tenant columns to orgA.
+	require.NoError(t, db.Raw("SELECT count(*) FROM risks WHERE "+where, args...).Scan(&n).Error)
+	assert.Zero(t, n, "B's row is never selected as A's")
+}

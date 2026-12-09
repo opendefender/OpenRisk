@@ -32,6 +32,9 @@ var (
 	ErrAlreadyPending = errors.New("org deletion: a deletion is already scheduled")
 	// ErrNoActiveRequest — nothing to cancel.
 	ErrNoActiveRequest = errors.New("org deletion: no active deletion request")
+	// ErrPurgeUnderway — the purge has locked the organisation out; it can no
+	// longer be cancelled (#1533).
+	ErrPurgeUnderway = domain.ErrOrgDeletionLocked
 )
 
 // Store persists deletion requests (tenant-scoped).
@@ -165,6 +168,9 @@ func (s *Service) Cancel(ctx context.Context, tenant, by uuid.UUID) error {
 	}
 	if active == nil {
 		return ErrNoActiveRequest
+	}
+	if active.LockedAt != nil {
+		return ErrPurgeUnderway
 	}
 	if err := s.store.Cancel(ctx, tenant, by, s.now()); err != nil {
 		return err
