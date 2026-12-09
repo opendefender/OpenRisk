@@ -209,7 +209,7 @@ fi
 if OPENRISK_HELPER_IMAGE=localhost:1/openrisk-proof-none bash "$ROOT/scripts/backup.sh" "$WORK/bad" > "$WORK/b8.log" 2>&1; then
   fail "C8 backup.sh with a failing copy exited 0"
 else
-  pass "C8 backup.sh with a failing copy exited non-zero: $(grep FAILED "$WORK/b8.log")"
+  pass "C8 backup.sh with a failing copy exited non-zero: $(grep -E 'FAILED|cannot run' "$WORK/b8.log")"
 fi
 mkdir "$WORK/t8" && tar -C "$WORK/t8" -xzf "$BACKUP"
 # Alter one character of the first hash.
