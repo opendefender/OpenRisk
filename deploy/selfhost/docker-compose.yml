@@ -117,7 +117,14 @@ services:
       OPENRISK_OPERATOR_KEY_HASH: ${OPENRISK_OPERATOR_KEY_HASH:-}
     volumes:
       - ./secrets:/app/secrets:ro
-      - openrisk_exports:/app/uploads/exports
+      # Every uploaded file: evidence and generated exports (STORAGE_LOCAL_PATH
+      # defaults to ./uploads, i.e. /app/uploads). One volume on the whole
+      # directory, so nothing lives in the container layer and one copy of the
+      # volume is a complete backup (#1502). It replaces the former
+      # `openrisk_exports:/app/uploads/exports` mount; scripts/migrate-uploads.sh
+      # moves an older install's files in, and must run before this container
+      # is recreated.
+      - openrisk_uploads:/app/uploads
     ports:
       - "${BACKEND_PORT:-8080}:8080"
     healthcheck:
@@ -145,6 +152,10 @@ services:
 volumes:
   openrisk_data:
   openrisk_redis_data:
+  openrisk_uploads:
+  # No service mounts it any more (#1502). Kept for this release because
+  # scripts/migrate-uploads.sh reads an older install's exports from it; no
+  # script deletes it. Removed in a later release (expand, then contract).
   openrisk_exports:
 
 networks:
