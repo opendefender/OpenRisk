@@ -56,7 +56,21 @@ node --test scripts/release/check-gates-manifest.test.mjs
 
 The check proves the jobs exist and run on pull requests. It does not check that a job is a
 required check of the branch ruleset, nor read a candidate's check results; the release
-candidate verifier does that (#1613).
+candidate verifier does that.
+
+### Release candidate verifier
+
+`scripts/release/verify-rc.mjs <sha>` (#1613) reads, for one exact commit, the Actions jobs of
+every workflow file the manifest lists and the `staging-verified` commit status (D-100), and
+prints PASS, EXCUSED or FAIL per required gate. A gate is excused only by a well-formed,
+unexpired file in [`release/exceptions/`](../release/exceptions/README.md) naming an approver,
+an expiry at most 14 days after filing and a follow-up issue. It exits `0` when every gate is
+PASS or EXCUSED, `1` otherwise.
+
+It is run by the owner before merging `staging` into `master`, as step 1 of
+[`docs/release/CHECKLIST.md`](release/CHECKLIST.md). No workflow runs it and it blocks no merge
+(D-101). CI runs only its tests (`node --test scripts/release/verify-rc.test.mjs`, in **Backend
+Lint & Format**), on API payloads recorded from real commits.
 
 ## Running Locally
 

@@ -90,6 +90,12 @@ jobs:
           node --test scripts/release/check-gates-manifest.test.mjs
           node scripts/release/check-gates-manifest.mjs
 
+      # #1613: the release candidate verifier, run by hand by the owner on the
+      # staging SHA (docs/release/CHECKLIST.md). Only its tests run here, on
+      # recorded API payloads; it never queries GitHub from CI.
+      - name: Release candidate verifier tests
+        run: node --test scripts/release/verify-rc.test.mjs
+
   backend-unit-tests:
     name: Backend Unit Tests
     runs-on: ubuntu-latest
