@@ -23,7 +23,7 @@ import (
 // browser cookie session, a user who belongs to both tenants, an own object that
 // names a foreign id in the body, and the two MFA branches of a fresh root.
 
-// TestCrossTenant_CookieSession runs every probe twice, once with Bearer and once
+// TestCrossTenant_CookieSession runs every probe of scopeProbes twice, once with Bearer and once
 // with the or_access cookie plus the double-submit CSRF header, each on its own
 // pair of fresh tenants (a second pass over the same tenants meets state the
 // first one left: a saved view already renamed, a workflow already replaced), and
@@ -36,13 +36,16 @@ func TestCrossTenant_CookieSession(t *testing.T) {
 	var bearer, cookie map[string]answers
 	t.Run("bearer", func(t *testing.T) {
 		hb := newHarness(t)
-		hb.seedBoth(t)
-		bearer = hb.runProbes(t, sessionProbes(), nil)
+		hb.seedScope(t)
+		bearer = hb.runProbes(t, scopeProbes(), nil)
 	})
 	h := newHarness(t)
 	h.cookie = true
-	h.seedBoth(t)
-	t.Run("cookie", func(t *testing.T) { cookie = h.runProbes(t, sessionProbes(), nil) })
+	h.seedScope(t)
+	t.Run("cookie", func(t *testing.T) {
+		cookie = h.runProbes(t, scopeProbes(), nil)
+		h.scopeScenarios(t)
+	})
 	h.cookie = false
 
 	if len(bearer) == 0 || len(cookie) != len(bearer) {
@@ -119,7 +122,7 @@ func tenantOf(token string) string {
 }
 
 // TestCrossTenant_TwoTenantPrincipal makes A's root a member of B as well, then
-// runs every probe with A's token, which stays scoped to A. Each route must
+// runs every probe of scopeProbes with A's token, which stays scoped to A. Each route must
 // answer for B's ids as for a random id: a membership elsewhere is not access.
 //
 // The membership is written by SQL into organization_members: no API route
@@ -129,7 +132,7 @@ func tenantOf(token string) string {
 // statement is filtered by organization_id (the tenant column of that table).
 func TestCrossTenant_TwoTenantPrincipal(t *testing.T) {
 	h := newHarness(t)
-	h.seedBoth(t)
+	h.seedScope(t)
 
 	db, err := h.database()
 	if err != nil {
@@ -164,7 +167,8 @@ func TestCrossTenant_TwoTenantPrincipal(t *testing.T) {
 	// answers 200 for a member and 403 for anyone else), so this one probe cannot
 	// answer as for a random id here. It is probed in the single-membership runs.
 	skip := map[string]string{"POST /api/v1/auth/switch-org": "a member of B may switch into B"}
-	h.runProbes(t, sessionProbes(), skip)
+	h.runProbes(t, scopeProbes(), skip)
+	h.scopeScenarios(t)
 
 	// The session must still be A's after the whole run.
 	h.A.mu.Lock()
@@ -360,12 +364,44 @@ func TestCrossTenant_MFABranches(t *testing.T) {
 	})
 }
 
-// sessionProbes is every probe the plain evaluator runs on what seedBoth seeds.
-// The artefact probes need their own seeding and the stream probes their own
-// runner, so they stay in TestCrossTenant_Artefacts and TestCrossTenant_SSE_Bounded
-// (#1531), as in TestCrossTenant. Unlike TestCrossTenant, the session runs keep
-// the compliance and surface probes on purpose. The ops probes are left out by
-// runProbes itself. Bringing the ops and artefact probes into these runs is #1601.
+// sessionProbes is every probe the plain evaluator runs on what seedBoth seeds,
+// for the MFA runs. The artefact probes need their own seeding, the stream probes
+// their own runner and the operations probes seed on demand, so they stay in
+// TestCrossTenant_Artefacts, TestCrossTenant_SSE_Bounded and
+// TestCrossTenant_Automation_Bulk_Notifications_Reports. Unlike TestCrossTenant,
+// the session runs keep the compliance and surface probes on purpose.
 func sessionProbes() []Probe {
-	return without(allProbes(), artefactProbes, streamProbes)
+	return without(allProbes(), opsProbes, artefactProbes, streamProbes)
+}
+
+// scopeProbes is every probe the generic runner can open: sessionProbes plus the
+// operations probes of #1530 and the artefact probes of #1531 (#1601). The
+// cookie-session and two-tenant runs use it, because a route that authorises on
+// "the user is a member of the target org" instead of the active tenant passes
+// every Bearer run and fails only there. The stream probe keeps its own runner,
+// which already covers the cookie session.
+func scopeProbes() []Probe {
+	return without(allProbes(), streamProbes)
+}
+
+// seedScope seeds what scopeProbes needs, as TestCrossTenant_Artefacts and the
+// operations test do: B's aged invitation first, so its resend cooldown runs out
+// while the other probes run (observe waits out what is left of it before the
+// control), then one object of every kind for both tenants. The operations kinds
+// are seeded on demand by the probes themselves, as in their own test.
+func (h *harness) seedScope(t *testing.T) {
+	t.Helper()
+	if h.seedShared(h.B, KindInvitationAged) == nil {
+		t.Fatal("cannot seed an invitation for tenant B")
+	}
+	h.seedBoth(t)
+}
+
+// scopeScenarios are the checks of the operations and artefact tests that no
+// single probe expresses (a mixed bulk list, a sweep over the whole register, an
+// assistant query that names no id), run again under the session in force.
+func (h *harness) scopeScenarios(t *testing.T) {
+	t.Helper()
+	h.opsScenarios(t)
+	h.assistantScenario(t)
 }
