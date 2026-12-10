@@ -1,0 +1,116 @@
+# Rehearses docs/runbooks/rollback.md on a throwaway kind cluster (#1614).
+#
+# Release N (v1.1.0-rc.8) is installed as Helm revision 1, upgraded to N+1
+# (v1.1.0-rc.9) as revision 2, then steps 1 to 7 of the runbook run verbatim:
+# scripts/release/runbook-steps.mjs prints the runbook's own bash blocks and this
+# job executes them, so a command the runbook does not contain cannot be part of
+# the proof. The job log is the transcript.
+#
+# The versions are the runbook's example values. When the runbook moves to a newer
+# pair, this job follows it. kind and helm come preinstalled on GitHub's
+# ubuntu-24.04 image, so this adds no action and no download beyond helm-kind.yml's.
+name: rollback-rehearsal
+
+on:
+  workflow_dispatch: {}
+  pull_request:
+    paths:
+      - 'docs/runbooks/rollback.md'
+      - 'scripts/release/runbook-steps.mjs'
+      - '.github/workflows/rollback-rehearsal.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  rehearse:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+
+      - name: Read N and N+1 from the runbook
+        run: |
+          eval "$(node scripts/release/runbook-steps.mjs docs/runbooks/rollback.md 1 | grep -E '^export N1?=')"
+          echo "N=$N" >> "$GITHUB_ENV"
+          echo "N1=$N1" >> "$GITHUB_ENV"
+          echo "N=$N N+1=$N1"
+
+      - name: Build the images of N and N+1 from their tags
+        run: |
+          for v in "$N" "$N1"; do
+            git worktree add "../src-$v" "v$v"
+            docker build -t "openrisk/helm-image:$v" -f "../src-$v/Dockerfile" "../src-$v"
+            docker build -t "openrisk/frontend:$v" "../src-$v/frontend"
+          done
+
+      - name: Cluster, dependencies and secrets
+        run: |
+          kind create cluster --name openrisk --wait 180s
+          kind load docker-image --name openrisk "openrisk/helm-image:$N" "openrisk/frontend:$N" "openrisk/helm-image:$N1" "openrisk/frontend:$N1"
+          kubectl apply -f helm/kind/deps.yaml
+          kubectl -n deps wait --for=condition=Ready pod/postgres pod/redis --timeout=180s
+          mkdir -p "$RUNNER_TEMP/keys"
+          ( umask 077
+            openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$RUNNER_TEMP/keys/private.pem" 2>/dev/null
+            openssl rsa -in "$RUNNER_TEMP/keys/private.pem" -pubout -out "$RUNNER_TEMP/keys/public.pem" 2>/dev/null
+            { echo "MFA_KEY=$(openssl rand -hex 32)"; echo "SCAN_KEY=$(openssl rand -hex 32)"; echo "AUDIT_KEY=$(openssl rand -base64 32)"; } > "$RUNNER_TEMP/keys/keys.env" )
+          pw="$(openssl rand -hex 24)"
+          echo "::add-mask::$pw"
+          echo "ADMIN_PASSWORD=$pw" >> "$GITHUB_ENV"
+
+      # Revision 1 is N and revision 2 is N+1, as the runbook's step 1 expects. The
+      # two quota switches let the smoke suite's setup run (docs/CI_CD.md, E2E table).
+      - name: Install N, then upgrade to N+1
+        run: |
+          . "$RUNNER_TEMP/keys/keys.env"
+          deploy() { # verb version
+            helm "$1" openrisk "../src-$2/helm/openrisk" -f "../src-$2/helm/kind/values.yaml" \
+              --set backend.deployment=self_hosted \
+              --set-file secrets.inline.rsaPrivateKey="$RUNNER_TEMP/keys/private.pem" \
+              --set-file secrets.inline.rsaPublicKey="$RUNNER_TEMP/keys/public.pem" \
+              --set backend.env.INITIAL_ADMIN_PASSWORD="$ADMIN_PASSWORD" \
+              --set secrets.inline.mfaEncryptionKey="$MFA_KEY" \
+              --set secrets.inline.scannerCredentialKey="$SCAN_KEY" \
+              --set secrets.inline.auditHashKey="$AUDIT_KEY" \
+              --set-string backend.env.RATE_LIMIT_IP_PER_MINUTE=0 \
+              --set-string backend.env.RATE_LIMIT_TENANT_PER_MINUTE=0 \
+              --set backend.image.tag="$2" --set frontend.image.tag="$2" \
+              --wait --timeout 10m
+            kubectl -n openrisk rollout status deploy/backend --timeout=300s
+            kubectl -n openrisk logs deploy/backend | grep -E 'migrations: applied successfully'
+          }
+          deploy install "$N"
+          deploy upgrade "$N1"
+          helm history openrisk
+
+      - name: Data before the rollback
+        run: |
+          q='select (select count(*) from users) as users, (select count(*) from organizations) as orgs, (select count(*) from audit_events) as audit, (select max(version) from schema_migrations) as sql_version'
+          kubectl -n deps exec postgres -- psql -U openrisk -d openrisk -c "$q" | tee "$RUNNER_TEMP/before.txt"
+
+      - name: Follow docs/runbooks/rollback.md steps 1 to 7, verbatim
+        run: |
+          node scripts/release/runbook-steps.mjs docs/runbooks/rollback.md 1-7 > "$RUNNER_TEMP/rollback-steps.sh"
+          cat "$RUNNER_TEMP/rollback-steps.sh"
+          echo "------------------------------------------------------------------"
+          bash -euxo pipefail "$RUNNER_TEMP/rollback-steps.sh"
+
+      - name: Data after the rollback
+        run: |
+          q='select (select count(*) from users) as users, (select count(*) from organizations) as orgs, (select count(*) from audit_events) as audit, (select max(version) from schema_migrations) as sql_version'
+          kubectl -n deps exec postgres -- psql -U openrisk -d openrisk -c "$q" | tee "$RUNNER_TEMP/after.txt"
+          # N+1's additive column is still there: the rollback dropped nothing.
+          kubectl -n deps exec postgres -- psql -U openrisk -d openrisk -tAc \
+            "select count(*) from information_schema.columns where table_name = 'scan_jobs' and column_name = 'scan_type'" | grep -qx 1
+          echo "✅ scan_jobs.scan_type (added by N+1) is kept"
+
+      - name: Logs on failure
+        if: failure()
+        run: |
+          helm history openrisk || true
+          kubectl get pods -A || true
+          kubectl -n openrisk describe pods | tail -80 || true
+          kubectl -n openrisk logs deploy/backend --tail=100 || true

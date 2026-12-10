@@ -80,6 +80,22 @@ jobs:
           node --test scripts/ci/check-handler-db-ceiling.test.mjs
           node scripts/ci/check-handler-db-ceiling.mjs
 
+  # #1614: a runbook that names a moved script, chart path, doc, workflow or make
+  # target fails here, not during an incident. Also refuses a step without its
+  # Run, Check and Data loss lines, and a command outside the allowed tools.
+  runbooks:
+    name: Runbook references
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v3
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check docs/runbooks
+        run: |
+          node --test scripts/release/check-runbooks.test.mjs
+          node scripts/release/check-runbooks.mjs
+
   backend-unit-tests:
     name: Backend Unit Tests
     runs-on: ubuntu-latest
