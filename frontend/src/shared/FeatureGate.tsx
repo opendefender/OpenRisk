@@ -48,6 +48,9 @@ interface FeatureGateProps {
    *  reaches it. */
   minLevel?: string;
   minPlan?: PlanKey;
+  /** The server refused the call behind this screen (402 upgrade_required)
+   *  and named this plan: show the wall whatever the cached snapshot says. */
+  refusedPlan?: PlanKey;
 }
 
 export function FeatureGate({
@@ -58,15 +61,17 @@ export function FeatureGate({
   moment,
   minLevel,
   minPlan,
+  refusedPlan,
 }: FeatureGateProps) {
   const navigate = useNavigate();
   const { t } = useI18n();
   const any = useFeature(feature);
   const deep = useFeatureAtLeast(feature, minLevel ?? 'limited', minPlan ?? any.requiredPlan);
-  const { enabled, requiredPlan, loading } = minLevel ? deep : any;
+  const gate = minLevel ? deep : any;
+  const requiredPlan = refusedPlan ?? gate.requiredPlan;
 
   // While loading, render the children optimistically (no flash of the wall).
-  if (loading || enabled) return <>{children}</>;
+  if (!refusedPlan && (gate.loading || gate.enabled)) return <>{children}</>;
 
   const plan = PLAN_LABEL[requiredPlan] ?? PLAN_LABEL.pro;
   const described = DESCRIBED.has(feature);

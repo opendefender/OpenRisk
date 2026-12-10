@@ -20,7 +20,7 @@ import { formatNumber } from '../../i18n/format';
 import { FeatureGate } from '../../shared/FeatureGate';
 import { Listbox } from '../../shared/ds';
 import { PageFrame, PageHeader } from '../../shared/ui';
-import { useFeatureAtLeast } from '../billing/useEntitlements';
+import { upgradeRequiredOf, useFeatureAtLeast } from '../billing/useEntitlements';
 import { BlockEmpty, BlockError, BlockSkeleton, Panel } from '../dashboard/console/Panel';
 import {
   SUPPORTED_CURRENCIES,
@@ -45,13 +45,21 @@ export function FinancialDashboard() {
   const [methodology, setMethodology] = useState<Methodology | null>(null);
   const data = summary.data;
   const cur = currencyLabel(data?.currency);
+  // The server is the authority: a 402 upgrade_required is the upsell, not a
+  // failure, even when the cached snapshot said the depth was there (#1111).
+  const refused = upgradeRequiredOf(summary.error);
 
-  // On a plan without the feature, the blurred preview and the upsell.
-  if (!fin.loading && !fin.enabled) {
+  // On a plan without the depth, the blurred preview and the upsell.
+  if ((!fin.loading && !fin.enabled) || refused) {
     return (
       <PageFrame>
         <PageHeader title={t('financial.title')} />
-        <FeatureGate feature="financial_quantification" minLevel="on" minPlan="pro">
+        <FeatureGate
+          feature="financial_quantification"
+          minLevel="on"
+          minPlan="pro"
+          refusedPlan={refused?.requiredPlan}
+        >
           <BlockSkeleton lines={6} height={40} />
         </FeatureGate>
       </PageFrame>

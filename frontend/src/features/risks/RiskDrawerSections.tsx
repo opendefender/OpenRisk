@@ -45,9 +45,12 @@ import { OwnershipFields } from '../../shared/UserPicker';
 import { ownershipPatch, type OwnershipRole } from '../../services/ownershipService';
 import { mappingHref, mappingLabel } from '../../services/taxonomyService';
 import { ctiService } from '../cti/ctiService';
-import { useFeature } from '../billing/useEntitlements';
+import { upgradeRequiredOf, useFeature } from '../billing/useEntitlements';
 import type { LocaleCode } from '../../i18n/locales';
-import { currencyLabel } from '../financial/money';
+import { currencyLabel, displayRate, toDisplay } from '../financial/money';
+import type { Amount, Methodology } from '../financial/financialService';
+import { MethodologyModal } from '../financial/MethodologyModal';
+import { FeatureGate } from '../../shared/FeatureGate';
 import { useRegisterMoney } from './useRiskRegisterData';
 
 // DrawerTimeline — the "Timeline" tab: who changed this risk, and when, from
@@ -722,9 +725,14 @@ export function DrawerFinancial({ r }: { r: UiRisk }) {
   const updateRisk = useRiskStore((s) => s.updateRisk);
   const canUpdate = useAuthStore((s) => s.hasPermission('risks:update'));
   const qc = useQueryClient();
+  const navigate = useNavigate();
   const raw = r.raw;
   // Live full assessment from the backend (SLE, downtime, worst/avg, ROSI).
-  const { data: fin } = useRiskFinancial(r.id);
+  const finQ = useRiskFinancial(r.id);
+  const fin = finQ.data;
+  // No financial grant at all: the server's 402 is the upsell, not a failure.
+  const refused = upgradeRequiredOf(finQ.error);
+  const [methodology, setMethodology] = useState<Methodology | null>(null);
 
   const s = (v: number | null | undefined) => (v == null ? '' : String(v));
   const [sle, setSle] = useState(s(raw.sle_xaf));
@@ -746,10 +754,31 @@ export function DrawerFinancial({ r }: { r: UiRisk }) {
   // minor unit and USD prints "$" with cents suppressed, in both languages.
   // Figures are shown in the tenant's display currency (converted from the
   // canonical XAF); the INPUTS below stay XAF, the unit they are stored in.
-  const money = useRegisterMoney();
+  // The backend's `display` block (#613) carries the closed-form figures in the
+  // organisation's currency at every depth, basic included. The summary's rate
+  // (Pro and above) is the fallback for an older backend without it (#1111).
+  const register = useRegisterMoney();
+  const display = fin?.display;
+  const money = display
+    ? (() => {
+        const rate = displayRate(Object.values(display));
+        return {
+          code: display.ale.currency,
+          currency: currencyLabel(display.ale.currency),
+          toDisplay: (xaf: number) => toDisplay(xaf, rate),
+        };
+      })()
+    : register;
   const unit = currencyLabel('XAF');
   const fmtXAF = (v?: number) =>
-    v == null ? '—' : fmt.currency(Math.round(money.toDisplay(v)), { currency: money.code });
+    v == null
+      ? '—'
+      : fmt.currency(Math.round(money.toDisplay(v)), { currency: money.code, fractionDigits: 0 });
+  // A presented amount, in the currency the backend presented it in.
+  const fmtAmount = (a: Amount | undefined, xafFallback?: number) =>
+    a
+      ? fmt.currency(Math.round(a.value), { currency: a.currency, fractionDigits: 0 })
+      : fmtXAF(xafFallback);
   const fmtUSD = (v?: number) =>
     v == null ? '—' : fmt.currency(v, { currency: 'USD', fractionDigits: 0 });
   const fmtPct = (ratio: number) => `${ratio >= 0 ? '+' : ''}${Math.round(ratio * 100)}%`;
@@ -827,8 +856,8 @@ export function DrawerFinancial({ r }: { r: UiRisk }) {
           <div className="text-[10.5px] uppercase tracking-[.06em] text-ink-muted">
             ALE ({money.currency})
           </div>
-          <div className="mono text-[20px] font-bold text-ink mt-1">
-            {fmtXAF(fin?.ale.xaf ?? raw.ale_xaf)}
+          <div className="mono text-[20px] font-bold text-ink mt-1" data-testid="fin-drawer-ale">
+            {fmtAmount(display?.ale, fin?.ale.xaf ?? raw.ale_xaf)}
           </div>
         </div>
         <div
@@ -843,24 +872,93 @@ export function DrawerFinancial({ r }: { r: UiRisk }) {
       </div>
 
       {/* Full assessment breakdown */}
-      {fin && (
-        <div className="grid grid-cols-3 gap-2 mb-3">
-          {stat('SLE', fmtXAF(fin.sle.xaf))}
-          {stat(tr('Coût interruptions', 'Downtime cost'), fmtXAF(fin.downtime_cost.xaf))}
-          {stat(
-            tr('Pire cas (ALE)', 'Worst-case ALE'),
-            fmtXAF(fin.ale_worst.xaf),
-            'var(--critical)',
-          )}
-          {stat(tr('ALE moyen', 'Average ALE'), fmtXAF(fin.ale_average.xaf))}
-          {stat(tr('ALE résiduel', 'Residual ALE'), fmtXAF(fin.ale_after.xaf), 'var(--low)')}
-          {stat(
-            'ROSI',
-            fin.rosi_computable ? fmtPct(fin.rosi) : '—',
-            fin.rosi_computable ? (fin.rosi >= 0 ? 'var(--low)' : 'var(--critical)') : undefined,
-          )}
+      {finQ.isLoading ? (
+        <div className="mb-3" data-testid="fin-drawer-loading">
+          <SkeletonRows rows={2} />
         </div>
-      )}
+      ) : refused ? (
+        <div className="mb-3">
+          <FeatureGate feature="financial_quantification" refusedPlan={refused.requiredPlan}>
+            <SkeletonRows rows={2} />
+          </FeatureGate>
+        </div>
+      ) : finQ.isError ? (
+        <div className="mb-3">
+          <ErrorState
+            title={t('riskRegister.drawer.financialErrorTitle')}
+            description={t('riskRegister.drawer.financialErrorBody')}
+            onRetry={() => void finQ.refetch()}
+            retryLabel={t('riskRegister.drawer.financialRetry')}
+          />
+        </div>
+      ) : fin ? (
+        <>
+          <div className="grid grid-cols-3 gap-2 mb-3">
+            {stat('SLE', fmtAmount(display?.sle, fin.sle.xaf))}
+            {stat(tr('Coût interruptions', 'Downtime cost'), fmtXAF(fin.downtime_cost.xaf))}
+            {stat(
+              tr('Pire cas (ALE)', 'Worst-case ALE'),
+              fmtAmount(display?.ale_worst, fin.ale_worst.xaf),
+              'var(--critical)',
+            )}
+            {stat(tr('ALE moyen', 'Average ALE'), fmtXAF(fin.ale_average.xaf))}
+            {stat(
+              tr('ALE résiduel', 'Residual ALE'),
+              fmtAmount(display?.ale_after, fin.ale_after.xaf),
+              'var(--low)',
+            )}
+            {stat(
+              'ROSI',
+              fin.rosi_computable ? fmtPct(fin.rosi) : '—',
+              fin.rosi_computable ? (fin.rosi >= 0 ? 'var(--low)' : 'var(--critical)') : undefined,
+            )}
+          </div>
+          {fin.distribution ? (
+            <div
+              className="rounded-[10px] p-2.5 mb-3"
+              style={{ border: '1px solid var(--border)' }}
+              data-testid="fin-drawer-band"
+            >
+              <div className="flex items-center justify-between mb-1.5">
+                <span className="text-[10px] uppercase tracking-[.05em] text-ink-muted">
+                  {t('riskRegister.drawer.financialBand')}
+                </span>
+                {fin.methodology && (
+                  <button
+                    type="button"
+                    onClick={() => setMethodology(fin.methodology ?? null)}
+                    className="text-[11.5px] underline decoration-dotted underline-offset-2 text-ink-soft hover:text-ink"
+                  >
+                    {t('riskRegister.drawer.financialMethodology')}
+                  </button>
+                )}
+              </div>
+              <div className="mono text-[13px] font-semibold text-ink">
+                {fmtAmount(fin.distribution.p10)} · {fmtAmount(fin.distribution.p50)} ·{' '}
+                {fmtAmount(fin.distribution.p90)}
+              </div>
+              <div className="text-[11px] text-ink-muted mt-0.5">
+                {t('riskRegister.drawer.financialBandLegend')}
+              </div>
+            </div>
+          ) : (
+            <div
+              className="rounded-[10px] p-3 mb-3 text-[12px] text-ink-soft"
+              style={{ border: '1px dashed var(--border)', background: 'var(--bg-hover)' }}
+              data-testid="fin-drawer-band-locked"
+            >
+              <p className="m-0">{t('riskRegister.drawer.financialBandLocked')}</p>
+              <button
+                type="button"
+                onClick={() => navigate('/settings?tab=billing')}
+                className="mt-1.5 text-[12px] font-semibold text-accent-strong hover:underline"
+              >
+                {t('riskRegister.drawer.financialBandUnlock', { plan: 'Pro' })}
+              </button>
+            </div>
+          )}
+        </>
+      ) : null}
       <div className="text-[11.5px] text-ink-muted mb-4">
         {tr('Base SLE : ', 'SLE basis: ')}
         {fin?.sle_basis === 'explicit'
@@ -934,6 +1032,7 @@ export function DrawerFinancial({ r }: { r: UiRisk }) {
           </div>
         </div>
       )}
+      {methodology && <MethodologyModal m={methodology} onClose={() => setMethodology(null)} />}
     </div>
   );
 }

@@ -2637,7 +2637,15 @@
       },
       "loadFailedTitle": "Risque indisponible",
       "loadFailedBody": "Ce risque n’a pas pu être chargé. Il a peut-être été supprimé.",
-      "financialInputUnit": "Saisie en {unit} (unité de stockage)."
+      "financialInputUnit": "Saisie en {unit} (unité de stockage).",
+      "financialErrorTitle": "Chiffrage indisponible",
+      "financialErrorBody": "L’évaluation financière de ce risque n’a pas pu être chargée.",
+      "financialRetry": "Réessayer",
+      "financialBand": "Bande Monte-Carlo (P10 · P50 · P90)",
+      "financialBandLegend": "Perte annuelle : année favorable · médiane · année défavorable.",
+      "financialMethodology": "Méthodologie",
+      "financialBandLocked": "Votre plan chiffre ce risque par la formule fermée (ALE = SLE × ARO). La bande de pertes Monte-Carlo et sa méthodologie détaillée demandent la simulation.",
+      "financialBandUnlock": "Débloquer avec le plan {plan}"
     },
     "owner": {
       "none": "Non assigné"
