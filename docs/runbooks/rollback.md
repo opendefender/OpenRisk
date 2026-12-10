@@ -365,10 +365,13 @@ kubectl -n "$NS" scale deploy/backend --replicas="$BACKEND_REPLICAS"
 kubectl -n "$NS" rollout status deploy/backend --timeout=300s
 ```
 
-If C2 loaded the dump into a new database, `helm rollback` has just restored
-revision N's values, the old database URL among them. Point N at the new one,
-from a checkout of N's tag so the chart is N's, reading the URL from the file
-C2 wrote, then remove the file and the temporary Secret:
+If C2 loaded the dump into a new database, do not run the `scale` line yet:
+`helm rollback` has just restored revision N's values, the old database URL
+among them, and a backend started now would take writes there. With the
+backend still at zero, point N at the new database from a checkout of N's tag
+(so the chart is N's), reading the URL from the file C2 wrote, then remove the
+file and the temporary Secret, and only then run the `scale` and
+`rollout status` lines above:
 
 ```bash
 git checkout "v$N"
@@ -376,6 +379,9 @@ helm -n "$HELM_NS" upgrade "$RELEASE" helm/openrisk --reuse-values --set-file se
 rm "$DUMP_DIR/new-db-url"
 kubectl -n "$NS" delete secret openrisk-restore-db
 ```
+
+This assumes `secrets.inline`. With an existing or external Secret, change
+the URL in that store instead, before the scale-up.
 
 **Check** — as steps 6 and 7. The dump carries N's `schema_migrations`, so no
 `force` is needed.
