@@ -38,12 +38,12 @@ func TestCrossTenant_Seeds(t *testing.T) {
 
 // TestCrossTenant runs every probe that has no test of its own, one subtest per
 // route, grouped by the first path segment after /api/v1. The control chain, the
-// surface routes, the artefact routes and the streams run in tests of their own;
-// runProbes skips the operations probes.
+// surface routes, the operations routes, the artefact routes and the streams run
+// in tests of their own.
 func TestCrossTenant(t *testing.T) {
 	h := newHarness(t)
 	h.seedBoth(t)
-	h.runProbes(t, without(allProbes(), complianceProbes, surfaceProbes, artefactProbes, streamProbes), nil)
+	h.runProbes(t, without(allProbes(), complianceProbes, surfaceProbes, opsProbes, artefactProbes, streamProbes), nil)
 	// Guard silence (the boot log has no tenantguard line) is checked by
 	// scripts/ci/cross-tenant.sh, which owns the log.
 }
@@ -104,14 +104,9 @@ func (h *harness) runProbes(t *testing.T, probes []Probe, skip map[string]string
 	}
 	sort.Strings(names)
 
-	// The operations probes (probe_ops.go) have their own test, so each runs once.
-	ops := opsProbeSet()
 	for _, g := range names {
 		t.Run(g, func(t *testing.T) {
 			for _, p := range groups[g] {
-				if ops[p.ID()] {
-					continue
-				}
 				if _, ok := skip[p.ID()]; ok {
 					continue
 				}
@@ -156,6 +151,9 @@ func (h *harness) evaluateProbe(t *testing.T, p Probe) Observation {
 		}
 		t.Logf("evidence: attack=%d %.700q | random=%d | control=%d %.200q",
 			o.AttackStatus, o.AttackBody, o.RandomStatus, o.ControlStatus, o.ControlBody)
+	}
+	if check, ok := probeChecks[p.ID()]; ok {
+		check(t, o)
 	}
 	return o
 }
