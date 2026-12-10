@@ -5,10 +5,15 @@
 Use it when release N+1 is live and must go: the backend does not become Ready,
 a regression blocks users, or the incident runbook
 ([incident-response.md](incident-response.md)) says to go back. It takes a Helm
-install from N+1 back to N in about 15 minutes, without losing what users wrote.
+install from N+1 back to N. On path A nothing users wrote is lost; on path C,
+everything written since the pre-upgrade dump is. Each step states what it
+loses.
 
-Rehearsed on a kind cluster, `v1.1.0-rc.9` back to `v1.1.0-rc.8`, on 2026-12-10
-(#1614). The transcript is on the issue. Each step below states what it loses.
+Steps 1 to 7 are rehearsed by `.github/workflows/rollback-rehearsal.yml` on a
+kind cluster, `v1.1.0-rc.9` back to `v1.1.0-rc.8`: it runs this file's own
+commands (`scripts/release/runbook-steps.mjs`). The kind values run one backend
+replica with autoscaling off, so the autoscaled case of step 6 is not
+rehearsed.
 
 What this runbook does not cover:
 
@@ -32,7 +37,8 @@ deploy N.
 | What N+1 changed in `migrations/` | Path | What is lost |
 |---|---|---|
 | Nothing | A: steps 1 to 7, step 5 is a no-op | Nothing |
-| Added tables, columns, indexes, triggers, constraints (expand) | A: steps 1 to 7 | Nothing is deleted. What N+1 wrote in its new columns stays in the database, unread by N, and goes stale while N runs |
+| Added tables, nullable columns or columns with a default, indexes (expand) | A: steps 1 to 7 | Nothing is deleted. What N+1 wrote in its new columns stays in the database, unread by N, and goes stale while N runs |
+| Added a `NOT NULL` column without a default, a `CHECK` constraint or a trigger on a table N writes | Neither A nor C as is: N's inserts into that table fail. Fix forward with a new release, or take path C | With path C, everything written since the dump |
 | Rewrote rows to values N also understands (a backfill, a retired value mapped to one N knows) | A: steps 1 to 7 | The rewritten rows keep their new values after the rollback |
 | Dropped or renamed something N reads (contract), left values N does not know, or deleted rows whose old values must come back | C: restore the dump taken before the upgrade | Everything written since that dump |
 
@@ -44,16 +50,23 @@ deletes what users stored in the new tables and columns.
 
 ## Before you start
 
-You need `helm`, `kubectl` and `git` on a machine that can reach the cluster,
-and a clone of this repository. Set these once, in the shell you will use:
+You need `helm`, `kubectl`, `git`, `jq` and `curl` on a machine that can reach
+the cluster, a clone of this repository, and for the smoke suite of step 7
+`node` and `npm`. Set these once, in the shell you will use:
 
 ```bash
+umask 077
+export DUMP_DIR="$HOME/openrisk-dumps"
+mkdir -p -m 700 "$DUMP_DIR"
 export HELM_NS=default
 export NS=openrisk
 export RELEASE=openrisk
 export N=1.1.0-rc.8
 export N1=1.1.0-rc.9
 ```
+
+`umask 077` and `DUMP_DIR` keep every dump readable by you only and outside
+the repository clone, so no `git add` or sync of the clone can carry one.
 
 `HELM_NS` is the namespace that holds the Helm release (`helm list -A` shows
 it). `NS` is `global.namespace` in your values, where the pods run. `N` and `N1`
@@ -93,7 +106,8 @@ N+1. If it says `dirty=true`, the upgrade failed half-way: read
 ```bash
 git fetch --tags origin
 git diff --stat "v$N" "v$N1" -- migrations/
-git diff "v$N" "v$N1" -- 'migrations/*.up.sql' | grep -inE '^\+.*(drop |rename |alter column .* type |delete from |update )' || echo "no destructive statement"
+git diff "v$N" "v$N1" -- 'migrations/*.up.sql' | grep -inE '^\+.*(drop |rename |alter column .* type |delete from |update |not null|check *\(|constraint|trigger)' || echo "no destructive statement"
+git diff --stat "v$N" "v$N1" -- backend/internal/domain/
 git ls-tree --name-only "v$N" migrations/ | grep -E '\.up\.sql$' | tail -1
 ```
 
@@ -105,8 +119,14 @@ zeros, is `V_N`:
 export V_N=81
 ```
 
-If the third command prints `no destructive statement`, take path A and go on.
-If it prints a line, open that migration and decide with the table above:
+The fourth command lists the GORM models N+1 changed: AutoMigrate applies
+them at boot, outside `migrations/`. Read each one for a new field tagged
+`not null` without a `default`, which has the same effect as the row of the
+table above.
+
+If the third command prints `no destructive statement` and no model gained
+such a field, take path A and go on. If it prints a line, open that migration
+and decide with the table above:
 
 - a `DROP` or `RENAME` of something N reads, an `UPDATE` that leaves a value
   N's code does not know, or a `DELETE` of rows the users need back: path C;
@@ -117,7 +137,9 @@ If it prints a line, open that migration and decide with the table above:
 Rehearsal example: `v1.1.0-rc.9` carries
 `UPDATE organizations SET plan = 'free' WHERE plan = 'starter'` (0082).
 `v1.1.0-rc.8` defines `PlanFree = "free"`, so it is path A, and those
-organisations stay on `free` after the rollback.
+organisations stay on `free` after the rollback. 0083 adds
+`scan_type ... NOT NULL DEFAULT 'vulnerability'` to `scan_jobs`: it has a default,
+so N's inserts still work, and it is path A too.
 
 **Data loss** — none, read only.
 
@@ -127,20 +149,23 @@ organisations stay on `free` after the rollback.
 ```bash
 kubectl -n "$NS" run pre-rollback-dump --rm -i --quiet --restart=Never --image=postgres:16-alpine \
   --overrides='{"spec":{"containers":[{"name":"pre-rollback-dump","image":"postgres:16-alpine","stdin":true,"stdinOnce":true,"command":["pg_dump","--clean","--if-exists","--dbname=$(DATABASE_URL)"],"env":[{"name":"DATABASE_URL","valueFrom":{"secretKeyRef":{"name":"openrisk-secrets","key":"database-url"}}}]}]}}' \
-  > "pre-rollback-$N1.sql"
-tail -5 "pre-rollback-$N1.sql"
+  > "$DUMP_DIR/pre-rollback-$N1.sql"
+tail -5 "$DUMP_DIR/pre-rollback-$N1.sql"
 ```
 
 The database URL comes from the chart's Secret inside the pod: it never
 appears in your shell, its history, or the pod's spec. Use the client major
 version of your server (`postgres:16-alpine` for PostgreSQL 16).
 
-**Check** — the last lines include `-- PostgreSQL database dump complete`.
-Without that line the dump is incomplete: stop and find out why before you go
-on.
+**Check** — `head -3 "$DUMP_DIR/pre-rollback-$N1.sql"` shows
+`-- PostgreSQL database dump` and the last lines include
+`-- PostgreSQL database dump complete`. Without both the dump is incomplete
+(an attached `kubectl run` can lose the start of a short pod's output): stop
+and find out why before you go on.
 
-The file holds every tenant's data. Keep it where you keep backups, never in
-the repository or a ticket, and delete it when #320's retention says so.
+The file holds every tenant's data, the audit trail included. Keep it where
+you keep backups, never in the repository or a ticket, and delete it when
+#320's retention says so. On path C it is the only copy of what C2 removes.
 
 **Data loss** — none. It is your way back if a later step goes wrong.
 
@@ -176,7 +201,9 @@ no SQL.
 
 **Check** — the output ends with
 `migrate: forced version to <V_N> (dirty flag cleared)` and
-`migrate: version=<V_N> dirty=false`.
+`migrate: version=<V_N> dirty=false`. If the output is empty, the attach
+missed it: `kubectl -n "$NS" exec` is not possible with the backend at zero,
+so run the same command again; `force` to the same version is harmless.
 
 **Data loss** — none. The tables and columns N+1 added stay with their data.
 N does not read them.
@@ -248,6 +275,12 @@ gh issue create --title "bug: v$N1 rolled back to v$N: <what broke>" --label typ
 `rollback-report.md` says what broke, when N+1 went live and when N was back,
 the steps run and their output, and the path taken (A or C).
 
+If the rollback follows a security incident, or anything involving tenant
+data, do not run this command: the issue is public and would disclose a flaw
+that has no fix yet. Report privately as `SECURITY.md` says
+([incident-response.md](incident-response.md) step 5). No report, public or
+private, carries dump content or tenant names.
+
 **Check** — the issue exists and the release issue links to it. Before N+1 (or
 its fix) is deployed again, its migrations run a second time from `V_N`: the
 fix is tried on staging first ([staged-rollout.md](staged-rollout.md)), and
@@ -258,8 +291,29 @@ every migration after `V_N` must be idempotent (`docs/MIGRATIONS.md`).
 ## Path C — restore the dump taken before the upgrade
 
 Only when step 2 found a destructive change. You need the dump taken before
-N+1 was deployed ([staged-rollout.md](staged-rollout.md) step 6 takes it), not
-the one from step 3. Not rehearsed by #1614; the restore proof is #320.
+N+1 was deployed ([staged-rollout.md](staged-rollout.md) step 7 takes it) to
+load, and the one from step 3 as the record of what the load removes. Not rehearsed by #1614; the restore proof is #320.
+
+### C0. Keep what C2 will remove
+
+**Run**
+```bash
+ls -l "$DUMP_DIR/pre-rollback-$N1.sql" "$DUMP_DIR/pre-upgrade-$N1.sql"
+```
+
+Step 3 must have run first. The pre-upgrade dump is the one
+[staged-rollout.md](staged-rollout.md) stage 7 wrote as
+`pre-upgrade-X.Y.Z.sql`, where X.Y.Z is N+1: name it `pre-upgrade-$N1.sql` or
+change the command. Step 3's dump is the only record of the rows and audit
+events written since the pre-upgrade dump: a dump made with `--clean` drops
+and recreates every table when it loads, `audit_events` included, and the
+append-only trigger of migration 0055 stops `UPDATE` and `DELETE` row by row,
+not the removal of the whole table.
+
+**Check** — both files exist, and step 3's ends with
+`-- PostgreSQL database dump complete`. Keep it as evidence.
+
+**Data loss** — none.
 
 ### C1. Stop the backend
 
@@ -279,14 +333,19 @@ kubectl -n "$NS" wait --for=delete pod -l app=openrisk-backend --timeout=180s
 ```bash
 kubectl -n "$NS" run restore --rm -i --quiet --restart=Never --image=postgres:16-alpine \
   --overrides='{"spec":{"containers":[{"name":"restore","image":"postgres:16-alpine","stdin":true,"stdinOnce":true,"command":["psql","-v","ON_ERROR_STOP=1","--single-transaction","--dbname=$(DATABASE_URL)"],"env":[{"name":"DATABASE_URL","valueFrom":{"secretKeyRef":{"name":"openrisk-secrets","key":"database-url"}}}]}]}}' \
-  < "pre-upgrade-$N1.sql"
+  < "$DUMP_DIR/pre-upgrade-$N1.sql"
 ```
 
 **Check** — the command exits 0 and prints no `ERROR`. One transaction: an
-error leaves the database as it was before C2.
+error leaves the database as it was before C2. The likely error is a table
+N+1 created with a foreign key to a table the dump recreates. Then load the
+dump into a new, empty database instead, and point the release at it
+(`helm -n "$HELM_NS" upgrade "$RELEASE" helm/openrisk --reuse-values --set-string secrets.inline.databaseUrl=<new URL>`,
+typed by hand, not kept in the shell history). This branch is not rehearsed.
 
-**Data loss** — **everything written since the pre-upgrade dump**: risks,
-evidence records, comments, audit events, sign-ins. Files uploaded since then
+**Data loss** — **everything written since the pre-upgrade dump** is removed
+from the live database: risks, evidence records, comments, audit events,
+sign-ins. It survives only in step 3's dump (C0). Files uploaded since then
 stay in the uploads volume with no row pointing at them. Say so to the users
 before C2, with the dump's time.
 

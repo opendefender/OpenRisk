@@ -56,3 +56,8 @@ dev/.seed-dev-state.json
 
 # scout brief saved by /work at the worktree root (#1398)
 /brief.md
+
+# Database dumps the runbooks take (#1614): every tenant's data, never committed.
+pre-rollback-*.sql
+pre-upgrade-*.sql
+*.dump

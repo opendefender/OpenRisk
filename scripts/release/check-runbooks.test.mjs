@@ -105,6 +105,33 @@ test('a | or ; inside quotes does not start a new command', () => {
   assert.deepEqual(commandHeads(md).map((h) => h.head), ['logs', 'grep']);
 });
 
+test('commands after then/do/else and inside $(...) are checked; $( in single quotes is not', () => {
+  const heads = (body) => commandHeads('```bash\n' + body + '\n```\n').map((h) => h.head);
+  assert.deepEqual(heads('if true; then ssh host; fi'), ['true', 'ssh']);
+  assert.deepEqual(heads('for f in a; do sudo rm x; done'), ['for', 'sudo']);
+  assert.deepEqual(heads('X=$(sudo rm -rf /)'), ['sudo']);
+  assert.deepEqual(heads(`export A="$(helm get values r -o json | jq -r '.a')"`), ['export', 'helm', 'jq']);
+  assert.deepEqual(heads(`kubectl run x --overrides='{"command":["pg_dump","$(DATABASE_URL)"]}'`), ['kubectl']);
+  const root = repo();
+  const p = checkRunbook(runbook(root, GOOD + '\n```bash\nif true; then ssh host; fi\n```\n'), root);
+  assert.ok(p.some((l) => /runs `ssh`/.test(l)), p.join('\n'));
+});
+
+test('a stem is accepted for a migration only, not for a script', () => {
+  const root = repo();
+  const p = checkRunbook(runbook(root, GOOD.replace('`scripts/restore.sh`,', '`scripts/restore`,')), root);
+  assert.equal(p.length, 1);
+  assert.match(p[0], /cites scripts\/restore,/);
+});
+
+test('one of the three named runbooks without its marker fails', () => {
+  const root = repo();
+  const f = join(root, 'docs', 'runbooks', 'rollback.md');
+  writeFileSync(f, GOOD.replace('<!-- runbook-steps -->\n', ''));
+  assert.deepEqual(checkRunbook(f, root).map((l) => l.replace(/^.*rollback\.md/, 'rollback.md')),
+    ['rollback.md:1: has lost its <!-- runbook-steps --> marker, so its steps would not be checked']);
+});
+
 test('the repository runbooks pass', () => {
   const problems = runbookFiles(ROOT).flatMap((f) => checkRunbook(f, ROOT));
   assert.deepEqual(problems, []);

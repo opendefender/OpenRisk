@@ -20,7 +20,7 @@
 // Exit 0 when all hold; exit 1 with one line per problem otherwise.
 
 import { readFileSync, existsSync, readdirSync } from 'node:fs';
-import { dirname, join, resolve, relative } from 'node:path';
+import { basename, dirname, join, resolve, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -36,15 +36,22 @@ export const ALLOWED_TOOLS = new Set([
   // POSIX shell built-ins and core utilities.
   'cd', 'echo', 'printf', 'export', 'test', '[', 'grep', 'sed', 'awk', 'cat', 'head',
   'tail', 'sort', 'ls', 'cp', 'mv', 'mkdir', 'rm', 'date', 'sleep', 'tee', 'wc', 'diff',
-  'set', 'unset', 'read', 'true', 'false', 'for', 'do', 'done', 'if', 'then', 'else',
+  'set', 'unset', 'umask', 'read', 'true', 'false', 'for', 'do', 'done', 'if', 'then', 'else',
   'fi', 'while', 'until', 'case', 'esac', 'trap', 'exit', 'tr', 'cut', 'xargs', 'seq',
 ]);
 
 // Paths the checker treats as repository references when they appear in backticks
 // or in a command. Anything else in backticks (a value, a flag, a URL) is ignored.
-const REPO_PATH = /^(?:\.\/)?((?:scripts|helm|docs|migrations|deploy\/selfhost|backend|frontend|tests|\.github)\/[A-Za-z0-9_.\/-]*[A-Za-z0-9_-]|Makefile|VERSION|CHANGELOG\.md|SECURITY\.md|docker-compose(?:\.[a-z]+)?\.ya?ml)$/;
+const REPO_PATH = /^(?:\.\/)?((?:scripts|helm|docs|migrations|deploy\/selfhost|backend|frontend|tests|\.github)\/[A-Za-z0-9_.\/-]*[A-Za-z0-9_-]|Makefile|Dockerfile|VERSION|ROADMAP\.md|CHANGELOG\.md|SECURITY\.md|docker-compose(?:\.[a-z]+)?\.ya?ml)$/;
 
 const STEP_MARKER = '<!-- runbook-steps -->';
+
+// The runbooks #1614 requires to have Run, Check and Data loss on every step. Losing
+// the marker in one of them would switch that check off silently, so it is required.
+export const STEP_RUNBOOKS = ['rollback.md', 'staged-rollout.md', 'incident-response.md'];
+
+// Shell words that open a command rather than name one: the command follows them.
+const CONTROL = new Set(['then', 'do', 'else', 'elif', 'if', 'while', 'until', '!', 'time']);
 
 /** Repository paths cited by a runbook, with the line each is on. */
 export function citedPaths(md) {
@@ -99,10 +106,11 @@ export function citedMakeTargets(md) {
   return out;
 }
 
-/** A path exists, or names a file stem (`migrations/0060_x` for its .up.sql/.down.sql). */
+/** A path exists, or names a migration by its stem (`migrations/0060_x` for its .up.sql/.down.sql). */
 export function pathExists(root, path) {
   const full = join(root, path);
   if (existsSync(full)) return true;
+  if (!/^migrations\/[^/]+$/.test(path)) return false;
   const dir = dirname(full);
   const stem = full.slice(dir.length + 1) + '.';
   return existsSync(dir) && readdirSync(dir).some((f) => f.startsWith(stem));
@@ -135,16 +143,60 @@ export function commandHeads(md) {
     const wasContinued = continued;
     continued = /\\$/.test(line) || /(\||&&|\|\|)$/.test(line);
     if (wasContinued || !line || line.startsWith('#')) return;
-    // One line may chain commands; each segment's head is checked.
-    for (const seg of segments(line.replace(/\s*\\$/, ''))) {
-      const words = seg.replace(/^[({]\s*/, '').split(/\s+/).filter(Boolean);
-      while (words.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[0])) words.shift();
-      if (!words.length) continue;
-      const head = words[0];
-      if (head === '}' || head === ')' || head.startsWith('#')) continue;
-      out.push({ head, line: i + 1 });
+    // One line may chain commands, and $(...) runs more: each one's head is checked.
+    const text = line.replace(/\s*\\$/, '');
+    const subs = substitutions(text);
+    for (const cmd of [masked(text, subs), ...subs]) {
+      for (const seg of segments(cmd)) {
+        const words = seg.replace(/^[({]\s*/, '').split(/\s+/).filter(Boolean);
+        for (;;) {
+          while (words.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[0])) words.shift();
+          if (words.length && CONTROL.has(words[0])) { words.shift(); continue; }
+          break;
+        }
+        if (!words.length) continue;
+        const head = words[0];
+        if (head === '}' || head === ')' || head === 'fi' || head === 'done' || head.startsWith('#')) continue;
+        out.push({ head, line: i + 1 });
+      }
     }
   });
+  return out;
+}
+
+/** The line with each top-level `$(...)` replaced by `$SUB`, so its words are not the line's. */
+function masked(line, subs) {
+  let out = line;
+  for (const inner of subs) out = out.replace(`$(${inner})`, '$SUB');
+  return out;
+}
+
+/**
+ * The commands inside `$(...)` on a line, nested ones included. A `$(` inside single
+ * quotes is text for the shell (Kubernetes expands `$(VAR)` itself) and is skipped;
+ * `$((` is arithmetic.
+ */
+export function substitutions(line) {
+  const out = [];
+  let single = false;
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (c === "'" ) { single = !single; continue; }
+    if (single || c !== '$' || line[i + 1] !== '(' || line[i + 2] === '(') continue;
+    let depth = 1;
+    let j = i + 2;
+    let q = null;
+    for (; j < line.length && depth > 0; j++) {
+      const d = line[j];
+      if (q) { if (d === q) q = null; continue; }
+      if (d === "'" || d === '"') q = d;
+      else if (d === '(') depth++;
+      else if (d === ')') depth--;
+    }
+    const inner = line.slice(i + 2, j - 1);
+    out.push(inner, ...substitutions(inner));
+    i = j - 1;
+  }
   return out;
 }
 
@@ -218,6 +270,9 @@ export function checkRunbook(file, root = ROOT) {
     const asPath = head.replace(/^\.\//, '');
     if (REPO_PATH.test(asPath) && existsSync(join(root, asPath))) continue;
     problems.push(`${rel}:${line}: runs \`${head}\`, which is neither an allowed tool nor a script of the repository`);
+  }
+  if (STEP_RUNBOOKS.includes(basename(file)) && !md.includes(STEP_MARKER)) {
+    problems.push(`${rel}:1: has lost its ${STEP_MARKER} marker, so its steps would not be checked`);
   }
   for (const { step, line, missing } of incompleteSteps(md)) {
     problems.push(`${rel}:${line}: step "${step}" has no **${missing}** line`);

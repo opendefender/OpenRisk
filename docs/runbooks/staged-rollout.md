@@ -26,9 +26,15 @@ fast-forward promotion of `develop` to `staging` (#1255).
 Set once, in the shell you will use:
 
 ```bash
+umask 077
+export DUMP_DIR="$HOME/openrisk-dumps"
+mkdir -p -m 700 "$DUMP_DIR"
 export SHA="$(git rev-parse origin/develop)"
 export REPO=opendefender/OpenRisk
 ```
+
+`umask 077` and `DUMP_DIR` keep the dump of stage 7 readable by you only and
+outside the repository clone.
 
 ### 1. The candidate is green and built on develop
 
@@ -190,7 +196,7 @@ Start again at stage 1 with a new rc.
 ```bash
 kubectl -n "$NS" run pre-upgrade-dump --rm -i --quiet --restart=Never --image=postgres:16-alpine \
   --overrides='{"spec":{"containers":[{"name":"pre-upgrade-dump","image":"postgres:16-alpine","stdin":true,"stdinOnce":true,"command":["pg_dump","--clean","--if-exists","--dbname=$(DATABASE_URL)"],"env":[{"name":"DATABASE_URL","valueFrom":{"secretKeyRef":{"name":"openrisk-secrets","key":"database-url"}}}]}]}}' \
-  > "pre-upgrade-X.Y.Z.sql"
+  > "$DUMP_DIR/pre-upgrade-X.Y.Z.sql"
 helm -n "$HELM_NS" history "$RELEASE" --max 1
 helm -n "$HELM_NS" upgrade "$RELEASE" helm/openrisk --reuse-values --set backend.image.repository=ghcr.io/opendefender/openrisk --set backend.image.tag=X.Y.Z --set frontend.image.repository=ghcr.io/opendefender/openrisk-frontend --set frontend.image.tag="sha-$RC_SHA" --wait --timeout 10m
 kubectl -n "$NS" logs deploy/backend | grep -E 'migrations: (already up to date|applied successfully)'

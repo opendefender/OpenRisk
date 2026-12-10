@@ -48,13 +48,15 @@ export REPO=opendefender/OpenRisk
 
 **Run**
 ```bash
+umask 077
 export INCIDENT="incident-$(date -u +%Y%m%dT%H%MZ)"
-mkdir -p "$HOME/$INCIDENT"
+mkdir -p -m 700 "$HOME/$INCIDENT"
 echo "$(date -u +%FT%TZ) opened by $USER: <what was seen, by whom>" | tee -a "$HOME/$INCIDENT/log.txt"
 ```
 
-Every later action gets one line in this log, with its UTC time. The log
-stays outside the repository: it may end up holding tenant names.
+Every later action gets one line in this log, with its UTC time. The folder
+is yours alone (`umask 077`) and outside the repository: it will hold logs and
+perhaps a dump with every tenant's data.
 
 **Check** — `cat "$HOME/$INCIDENT/log.txt"` shows the first line.
 
@@ -89,16 +91,19 @@ go now to the [tenant-isolation branch](#tenant-isolation-breach) below.
 
 **Run**
 ```bash
-kubectl -n "$NS" logs deploy/backend --all-containers --since=24h > "$HOME/$INCIDENT/backend.log"
-kubectl -n "$NS" logs deploy/frontend --all-containers --since=24h > "$HOME/$INCIDENT/frontend.log"
+kubectl -n "$NS" logs -l app=openrisk-backend --all-containers --prefix --since=24h --max-log-requests=50 > "$HOME/$INCIDENT/backend.log"
+kubectl -n "$NS" logs -l app=openrisk-frontend --all-containers --prefix --since=24h --max-log-requests=50 > "$HOME/$INCIDENT/frontend.log"
 kubectl -n "$NS" get events --sort-by=.lastTimestamp > "$HOME/$INCIDENT/events.txt"
 helm -n "$HELM_NS" history "$RELEASE" > "$HOME/$INCIDENT/helm-history.txt"
 ```
 
 Do this before a restart, a rollback or a scale-down: a pod that is replaced
-takes its log with it. The audit trail (`audit_events`) is kept by the
-database and cannot be edited (migration 0055); never set the
-`openrisk.audit_maintenance` switch during an incident.
+takes its log with it. The label selector reads every replica, each line
+prefixed with its pod. Older lines, or those of a container that restarted
+(`--previous`), come only from a log store such as Loki, if the install runs
+one. The audit trail (`audit_events`) is kept by the database: trigger 0055
+refuses to update or delete its rows unless the `openrisk.audit_maintenance`
+switch is set. Never set it during an incident.
 
 **Check** — the four files exist and `backend.log` is not empty.
 
@@ -167,17 +172,20 @@ waiting for anyone (step T1). Stopping is reversible and loses nothing stored.
 
 **Run**
 ```bash
-kubectl -n "$NS" get deploy backend -o jsonpath='{.spec.replicas}{"\n"}' | tee -a "$HOME/$INCIDENT/log.txt"
+kubectl -n "$NS" logs -l app=openrisk-backend --all-containers --prefix --since=24h --max-log-requests=50 > "$HOME/$INCIDENT/backend.log"
+export BACKEND_REPLICAS="$(kubectl -n "$NS" get deploy backend -o jsonpath='{.spec.replicas}')"
+echo "$(date -u +%FT%TZ) backend replicas before T1: $BACKEND_REPLICAS" | tee -a "$HOME/$INCIDENT/log.txt"
 kubectl -n "$NS" scale deploy/backend --replicas=0
 kubectl -n "$NS" wait --for=delete pod -l app=openrisk-backend --timeout=180s
 ```
 
-Before it, if you can do it in under a minute, run step 3's first command, so
-the backend log of the last 24 hours is kept.
+The first line keeps the log of every backend pod; it takes seconds, and the
+scale-down deletes the pods and their logs. It is not optional.
 
 **Check** — `kubectl -n "$NS" get pods -l app=openrisk-backend` prints
 `No resources found`, and `/api/v1/health` no longer answers through the
-frontend. The first line logged the replica count to restore in T5.
+frontend. `BACKEND_REPLICAS` holds the count to restore in T5, and the log keeps it if
+the shell is lost.
 
 **Data loss** — none stored. Every user of every tenant loses access until T5,
 and requests in flight fail.
@@ -197,7 +205,9 @@ migrate anything in the database before this dump: the rows as they are now
 show who saw what.
 
 **Check** — the dump ends with `-- PostgreSQL database dump complete`. Record
-its size and `sha256sum` in the log, so it can be shown unchanged later.
+its size and `sha256sum` in the log, and send both at once to the decision
+owner by another channel, so the dump can be shown unchanged later. Encrypt
+it before it leaves the host.
 
 **Data loss** — none. The dump holds every tenant's data: it is kept as
 evidence, encrypted at rest, and handed only to the people the decision owner
@@ -251,7 +261,8 @@ curl -fsS "$OPENRISK_URL/api/v1/health"
 Only on the decision owner's word, and only once the exposure is closed: by a
 rollback to a release without the flaw ([rollback.md](rollback.md)), or by a
 fixed release rolled out as in [staged-rollout.md](staged-rollout.md).
-`BACKEND_REPLICAS` is the count T1 logged.
+`BACKEND_REPLICAS` is the count T1 exported; in a new shell, read it from the
+log.
 
 **Check** — the rollout ends with `successfully rolled out`, `/health` answers
 `UP`, and the decision owner's OK is in the log with its time.
