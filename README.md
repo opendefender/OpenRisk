@@ -215,25 +215,25 @@ what `Get(key)` in `backend/pkg/compliance/` returns, locked by
 > before relying on them in a real audit. The review record is tracked in
 > [#1469](https://github.com/opendefender/OpenRisk/issues/1469).
 
-| Catalogue | Edition | Controls | Key |
-|---|---|---|---|
-| COBAC (CEMAC) — internal control | R-2016/04 | 45 | `cobac` |
-| BCEAO / UEMOA — payment systems | Règlement 15/2002/CM/UEMOA | 35 | `bceao` |
-| ANTIC (Cameroon) — cybersecurity | Loi 2010/012 | 25 | `antic-cm` |
-| ISO/IEC 27001 | 2022 | 93 | `iso27001-2022` |
-| ISO/IEC 27005 | 2022 | 19 | `iso27005-2022` |
-| ISO 22301 | 2019 | 32 | `iso22301-2019` |
-| ISO 31000 | 2018 | 22 | `iso31000-2018` |
-| NIST Cybersecurity Framework | 2.0 | 22 | `nist-csf-2.0` |
-| NIST SP 800-53 | Rev. 5 | 287 | `nist-800-53-r5` |
-| CIS Critical Security Controls | 8 | 18 | `cis-v8` |
-| SOC 2 (Trust Services Criteria) | 2017 (rev. 2022) | 51 | `soc2-tsc` |
-| PCI DSS | 4.0 | 12 | `pci-dss-4.0` |
-| HIPAA Security Rule | 45 CFR Part 164 Subpart C | 22 | `hipaa-security` |
-| GDPR (EU 2016/679) | 2016 | 22 | `gdpr-2016-679` |
-| NIS2 (EU 2022/2555) | 2022 | 77 | `nis2-2022-2555` |
-| DORA (EU 2022/2554) | 2022 | 105 | `dora-2022-2554` |
-| SOX (Sarbanes-Oxley) | 2002 | 10 | `sox-2002` |
+| Catalogue | Edition | Controls | Scope | Key |
+|---|---|---|---|---|
+| COBAC (CEMAC) — internal control | R-2016/04 | 45 | Internal-control obligations | `cobac` |
+| BCEAO / UEMOA — payment systems | Règlement 15/2002/CM/UEMOA | 35 | The regulation and its instructions | `bceao` |
+| ANTIC (Cameroon) — cybersecurity | Loi 2010/012 | 25 | Obligations of operators and certification authorities | `antic-cm` |
+| ISO/IEC 27001 | 2022 | 93 | Annex A controls | `iso27001-2022` |
+| ISO/IEC 27005 | 2022 | 19 | Process activities, clauses 5–10 | `iso27005-2022` |
+| ISO 22301 | 2019 | 32 | Clauses 4–10, with sub-clauses of 8.2 and 8.4 | `iso22301-2019` |
+| ISO 31000 | 2018 | 22 | Principles, framework components, process activities | `iso31000-2018` |
+| NIST Cybersecurity Framework | 2.0 | 22 | Categories (6 functions) | `nist-csf-2.0` |
+| NIST SP 800-53 | Rev. 5 | 287 | SP 800-53B MODERATE baseline only (controls and enhancements), not the full catalogue | `nist-800-53-r5` |
+| CIS Critical Security Controls | 8 | 18 | Family level: the 18 controls, not the safeguards | `cis-v8` |
+| SOC 2 (Trust Services Criteria) | 2017 (rev. 2022) | 51 | Common Criteria and the A, C, PI, P criteria | `soc2-tsc` |
+| PCI DSS | 4.0 | 12 | Family level: the 12 core requirements, not the sub-requirements | `pci-dss-4.0` |
+| HIPAA Security Rule | 45 CFR Part 164 Subpart C | 22 | Administrative, physical, technical, organisational and documentation standards | `hipaa-security` |
+| GDPR (EU 2016/679) | 2016 | 22 | Key operational articles only | `gdpr-2016-679` |
+| NIS2 (EU 2022/2555) | 2022 | 77 | Art. 20, 21, 23 and the annex of Implementing Regulation (EU) 2024/2690 | `nis2-2022-2555` |
+| DORA (EU 2022/2554) | 2022 | 105 | Entity-facing paragraphs of art. 5–30, and art. 45 | `dora-2022-2554` |
+| SOX (Sarbanes-Oxley) | 2002 | 10 | Six statutory sections and four ITGC domains | `sox-2002` |
 
 Shipping a catalogue is not a certification, and OpenRisk holds none.
 

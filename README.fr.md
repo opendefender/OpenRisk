@@ -221,25 +221,25 @@ par `TestExpectedControlCounts` dans `backend/pkg/compliance/catalog_test.go`.
 > réel. L'enregistrement de la revue est suivi dans
 > [#1469](https://github.com/opendefender/OpenRisk/issues/1469).
 
-| Référentiel | Édition | Contrôles | Clé |
-|---|---|---|---|
-| COBAC (CEMAC) — contrôle interne | R-2016/04 | 45 | `cobac` |
-| BCEAO / UEMOA — systèmes de paiement | Règlement 15/2002/CM/UEMOA | 35 | `bceao` |
-| ANTIC (Cameroun) — cybersécurité | Loi 2010/012 | 25 | `antic-cm` |
-| ISO/IEC 27001 | 2022 | 93 | `iso27001-2022` |
-| ISO/IEC 27005 | 2022 | 19 | `iso27005-2022` |
-| ISO 22301 | 2019 | 32 | `iso22301-2019` |
-| ISO 31000 | 2018 | 22 | `iso31000-2018` |
-| NIST Cybersecurity Framework | 2.0 | 22 | `nist-csf-2.0` |
-| NIST SP 800-53 | Rev. 5 | 287 | `nist-800-53-r5` |
-| CIS Critical Security Controls | 8 | 18 | `cis-v8` |
-| SOC 2 (Trust Services Criteria) | 2017 (rév. 2022) | 51 | `soc2-tsc` |
-| PCI DSS | 4.0 | 12 | `pci-dss-4.0` |
-| HIPAA Security Rule | 45 CFR Part 164 Subpart C | 22 | `hipaa-security` |
-| RGPD (UE 2016/679) | 2016 | 22 | `gdpr-2016-679` |
-| NIS2 (UE 2022/2555) | 2022 | 77 | `nis2-2022-2555` |
-| DORA (UE 2022/2554) | 2022 | 105 | `dora-2022-2554` |
-| SOX (Sarbanes-Oxley) | 2002 | 10 | `sox-2002` |
+| Référentiel | Édition | Contrôles | Portée | Clé |
+|---|---|---|---|---|
+| COBAC (CEMAC) — contrôle interne | R-2016/04 | 45 | Obligations de contrôle interne | `cobac` |
+| BCEAO / UEMOA — systèmes de paiement | Règlement 15/2002/CM/UEMOA | 35 | Le règlement et ses instructions | `bceao` |
+| ANTIC (Cameroun) — cybersécurité | Loi 2010/012 | 25 | Obligations des opérateurs et des autorités de certification | `antic-cm` |
+| ISO/IEC 27001 | 2022 | 93 | Contrôles de l'annexe A | `iso27001-2022` |
+| ISO/IEC 27005 | 2022 | 19 | Activités du processus, clauses 5 à 10 | `iso27005-2022` |
+| ISO 22301 | 2019 | 32 | Clauses 4 à 10, avec les sous-clauses de 8.2 et 8.4 | `iso22301-2019` |
+| ISO 31000 | 2018 | 22 | Principes, composantes du cadre, activités du processus | `iso31000-2018` |
+| NIST Cybersecurity Framework | 2.0 | 22 | Catégories (6 fonctions) | `nist-csf-2.0` |
+| NIST SP 800-53 | Rev. 5 | 287 | Référentiel de base MODERATE de SP 800-53B seulement (contrôles et améliorations), pas le catalogue complet | `nist-800-53-r5` |
+| CIS Critical Security Controls | 8 | 18 | Niveau famille : les 18 contrôles, pas les mesures détaillées | `cis-v8` |
+| SOC 2 (Trust Services Criteria) | 2017 (rév. 2022) | 51 | Common Criteria et les critères A, C, PI, P | `soc2-tsc` |
+| PCI DSS | 4.0 | 12 | Niveau famille : les 12 exigences principales, pas les sous-exigences | `pci-dss-4.0` |
+| HIPAA Security Rule | 45 CFR Part 164 Subpart C | 22 | Normes administratives, physiques, techniques, organisationnelles et documentaires | `hipaa-security` |
+| RGPD (UE 2016/679) | 2016 | 22 | Articles opérationnels clés seulement | `gdpr-2016-679` |
+| NIS2 (UE 2022/2555) | 2022 | 77 | Art. 20, 21, 23 et l'annexe du règlement d'exécution (UE) 2024/2690 | `nis2-2022-2555` |
+| DORA (UE 2022/2554) | 2022 | 105 | Paragraphes visant les entités, art. 5 à 30, et art. 45 | `dora-2022-2554` |
+| SOX (Sarbanes-Oxley) | 2002 | 10 | Six sections de la loi et quatre domaines ITGC | `sox-2002` |
 
 Livrer un référentiel n'est pas une certification, et OpenRisk n'en détient aucune.
 
