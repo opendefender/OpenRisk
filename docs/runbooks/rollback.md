@@ -252,8 +252,12 @@ git worktree add ../openrisk-rollback-check "v$N"
 cd ../openrisk-rollback-check
 npm ci
 npx playwright install --with-deps chromium
-E2E_NO_WEBSERVER=1 E2E_BASE_URL=http://localhost:18080 E2E_API_URL=http://localhost:18080/api/v1 E2E_ADMIN_PASSWORD="$ADMIN_PASSWORD" npx playwright test tests/e2e/smoke.routes.spec.ts --project=chromium
+E2E_NO_WEBSERVER=1 E2E_BASE_URL=http://localhost:18080 E2E_API_URL=http://localhost:18080/api/v1 E2E_ADMIN_PASSWORD="$ADMIN_PASSWORD" npx playwright test tests/e2e/smoke.routes.spec.ts --project=chromium --grep-invert "this-route-does-not-exist"
 ```
+
+The one test left out asserts that an unknown address redirects to `/`, while
+the product shows its 404 page there, on N as on `develop`: the test is wrong,
+not the release (#596). Drop `--grep-invert` once #596 is closed.
 
 **Check** — `helm history` shows a new revision, `deployed`, described
 `Rollback to <REV_N>`. The backend image is `IMAGE_N` from step 5. `/health`
@@ -358,20 +362,16 @@ before C2, with the dump's time.
 
 ### C3. Deploy N
 
-**Run**
+**Run** — first restore N's manifests; the backend stays at zero:
 ```bash
 helm -n "$HELM_NS" rollback "$RELEASE" "$REV_N" --wait --timeout 10m
-kubectl -n "$NS" scale deploy/backend --replicas="$BACKEND_REPLICAS"
-kubectl -n "$NS" rollout status deploy/backend --timeout=300s
 ```
 
-If C2 loaded the dump into a new database, do not run the `scale` line yet:
-`helm rollback` has just restored revision N's values, the old database URL
-among them, and a backend started now would take writes there. With the
-backend still at zero, point N at the new database from a checkout of N's tag
-(so the chart is N's), reading the URL from the file C2 wrote, then remove the
-file and the temporary Secret, and only then run the `scale` and
-`rollout status` lines above:
+Only if C2 loaded the dump into a new database: `helm rollback` has just
+restored revision N's values, the old database URL among them, and a backend
+started now would take writes there. Point N at the new database first, from a
+checkout of N's tag (so the chart is N's), reading the URL from the file C2
+wrote, then remove the file and the temporary Secret:
 
 ```bash
 git checkout "v$N"
@@ -381,7 +381,12 @@ kubectl -n "$NS" delete secret openrisk-restore-db
 ```
 
 This assumes `secrets.inline`. With an existing or external Secret, change
-the URL in that store instead, before the scale-up.
+the URL in that store instead. Then, in every case, start the backend:
+
+```bash
+kubectl -n "$NS" scale deploy/backend --replicas="$BACKEND_REPLICAS"
+kubectl -n "$NS" rollout status deploy/backend --timeout=300s
+```
 
 **Check** — as steps 6 and 7. The dump carries N's `schema_migrations`, so no
 `force` is needed.
