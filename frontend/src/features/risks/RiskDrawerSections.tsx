@@ -765,7 +765,10 @@ export function DrawerFinancial({ r }: { r: UiRisk }) {
         return {
           code: display.ale.currency,
           currency: currencyLabel(display.ale.currency),
-          toDisplay: (xaf: number) => toDisplay(xaf, rate),
+          // No rate when every presented figure is zero: a non-zero XAF figure
+          // then has no honest conversion and prints "—", not raw XAF.
+          toDisplay: (xaf: number) =>
+            rate !== undefined ? toDisplay(xaf, rate) : xaf === 0 ? 0 : Number.NaN,
         };
       })()
     : register;

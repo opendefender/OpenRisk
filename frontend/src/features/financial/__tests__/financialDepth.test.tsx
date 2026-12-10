@@ -165,6 +165,30 @@ describe('#1111 — the risk drawer reads the organisation currency', () => {
     expect(screen.queryByText(/FCFA/)).not.toBeInTheDocument();
   });
 
+  it('an all-zero display block gives no rate: other figures print —, never raw XAF', async () => {
+    const zero: Amount = { xaf: 0, usd: 0, value: 0, currency: 'EUR' };
+    state.bodies = {
+      '/risks/r-1/financial': assessment({
+        display: {
+          sle: zero,
+          ale: zero,
+          ale_worst: zero,
+          ale_after: zero,
+          risk_reduction: zero,
+          remediation_cost: zero,
+        },
+      }),
+    };
+    renderIt(<DrawerFinancial r={risk} />);
+
+    await waitFor(() => expect(norm(screen.getByTestId('fin-drawer-ale').textContent)).toBe('0 €'));
+    const body = norm(document.body.textContent);
+    // Downtime cost (2 M XAF) and average ALE (4 M XAF) have no rate to convert at.
+    expect(body).not.toContain('2 000 000');
+    expect(body).not.toContain('4 000 000');
+    expect(body).not.toMatch(/FCFA/);
+  });
+
   it('without a display block falls back to the XAF rendering', async () => {
     state.bodies = { '/risks/r-1/financial': assessment() };
     renderIt(<DrawerFinancial r={risk} />);
