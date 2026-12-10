@@ -80,6 +80,12 @@ jobs:
           node --test scripts/ci/check-handler-db-ceiling.test.mjs
           node scripts/ci/check-handler-db-ceiling.mjs
 
+      # #405: every path and Go test the README cites as evidence must exist.
+      - name: README cited paths exist
+        run: |
+          node --test scripts/ci/check-readme-paths.test.mjs
+          node scripts/ci/check-readme-paths.mjs README.md README.fr.md
+
   backend-unit-tests:
     name: Backend Unit Tests
     runs-on: ubuntu-latest
