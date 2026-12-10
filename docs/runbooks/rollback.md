@@ -339,9 +339,8 @@ kubectl -n "$NS" run restore --rm -i --quiet --restart=Never --image=postgres:16
 **Check** — the command exits 0 and prints no `ERROR`. One transaction: an
 error leaves the database as it was before C2. The likely error is a table
 N+1 created with a foreign key to a table the dump recreates. Then load the
-dump into a new, empty database instead, and point the release at it
-(`helm -n "$HELM_NS" upgrade "$RELEASE" helm/openrisk --reuse-values --set-string secrets.inline.databaseUrl=<new URL>`,
-typed by hand, not kept in the shell history). This branch is not rehearsed.
+dump into a new, empty database instead, and point release N at it in C3. This
+branch is not rehearsed.
 
 **Data loss** — **everything written since the pre-upgrade dump** is removed
 from the live database: risks, evidence records, comments, audit events,
@@ -356,6 +355,17 @@ before C2, with the dump's time.
 helm -n "$HELM_NS" rollback "$RELEASE" "$REV_N" --wait --timeout 10m
 kubectl -n "$NS" scale deploy/backend --replicas="$BACKEND_REPLICAS"
 kubectl -n "$NS" rollout status deploy/backend --timeout=300s
+```
+
+If C2 loaded the dump into a new database, `helm rollback` has just restored
+revision N's values, the old database URL among them. Point N at the new one,
+from a checkout of N's tag so the chart is N's. `read -rs` takes the URL
+without echoing it or writing it to the shell history:
+
+```bash
+read -rs NEW_DATABASE_URL
+git checkout "v$N"
+helm -n "$HELM_NS" upgrade "$RELEASE" helm/openrisk --reuse-values --set-string secrets.inline.databaseUrl="$NEW_DATABASE_URL" --wait --timeout 10m
 ```
 
 **Check** — as steps 6 and 7. The dump carries N's `schema_migrations`, so no
