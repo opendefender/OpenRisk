@@ -225,6 +225,15 @@ export function segments(line) {
   return out.filter(Boolean);
 }
 
+/** `kubectl logs -l …` lines without `--tail`: with a selector kubectl keeps 10 lines per container. */
+export function selectorLogsWithoutTail(md) {
+  const out = [];
+  md.split('\n').forEach((line, i) => {
+    if (/kubectl\b.*\blogs\b.*(\s-l\s|\s--selector[\s=])/.test(line) && !/--tail[\s=]/.test(line)) out.push({ line: i + 1 });
+  });
+  return out;
+}
+
 /** Numbered steps (`### <n>. …`) missing a Run, Check or Data loss line. */
 export function incompleteSteps(md) {
   if (!md.includes(STEP_MARKER)) return [];
@@ -273,6 +282,9 @@ export function checkRunbook(file, root = ROOT) {
   }
   if (STEP_RUNBOOKS.includes(basename(file)) && !md.includes(STEP_MARKER)) {
     problems.push(`${rel}:1: has lost its ${STEP_MARKER} marker, so its steps would not be checked`);
+  }
+  for (const { line } of selectorLogsWithoutTail(md)) {
+    problems.push(`${rel}:${line}: kubectl logs with a label selector keeps 10 lines per container unless --tail is set`);
   }
   for (const { step, line, missing } of incompleteSteps(md)) {
     problems.push(`${rel}:${line}: step "${step}" has no **${missing}** line`);

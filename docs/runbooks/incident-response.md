@@ -91,15 +91,16 @@ go now to the [tenant-isolation branch](#tenant-isolation-breach) below.
 
 **Run**
 ```bash
-kubectl -n "$NS" logs -l app=openrisk-backend --all-containers --prefix --since=24h --max-log-requests=50 > "$HOME/$INCIDENT/backend.log"
-kubectl -n "$NS" logs -l app=openrisk-frontend --all-containers --prefix --since=24h --max-log-requests=50 > "$HOME/$INCIDENT/frontend.log"
+kubectl -n "$NS" logs -l app=openrisk-backend --all-containers --prefix --since=24h --tail=-1 --max-log-requests=50 > "$HOME/$INCIDENT/backend.log"
+kubectl -n "$NS" logs -l app=openrisk-frontend --all-containers --prefix --since=24h --tail=-1 --max-log-requests=50 > "$HOME/$INCIDENT/frontend.log"
 kubectl -n "$NS" get events --sort-by=.lastTimestamp > "$HOME/$INCIDENT/events.txt"
 helm -n "$HELM_NS" history "$RELEASE" > "$HOME/$INCIDENT/helm-history.txt"
 ```
 
 Do this before a restart, a rollback or a scale-down: a pod that is replaced
 takes its log with it. The label selector reads every replica, each line
-prefixed with its pod. Older lines, or those of a container that restarted
+prefixed with its pod; `--tail=-1` is required, because with a selector
+`kubectl logs` keeps only the last 10 lines of each container by default. Older lines, or those of a container that restarted
 (`--previous`), come only from a log store such as Loki, if the install runs
 one. The audit trail (`audit_events`) is kept by the database: trigger 0055
 refuses to update or delete its rows unless the `openrisk.audit_maintenance`
@@ -172,7 +173,7 @@ waiting for anyone (step T1). Stopping is reversible and loses nothing stored.
 
 **Run**
 ```bash
-kubectl -n "$NS" logs -l app=openrisk-backend --all-containers --prefix --since=24h --max-log-requests=50 > "$HOME/$INCIDENT/backend.log"
+kubectl -n "$NS" logs -l app=openrisk-backend --all-containers --prefix --since=24h --tail=-1 --max-log-requests=50 > "$HOME/$INCIDENT/backend-t1.log"
 export BACKEND_REPLICAS="$(kubectl -n "$NS" get deploy backend -o jsonpath='{.spec.replicas}')"
 echo "$(date -u +%FT%TZ) backend replicas before T1: $BACKEND_REPLICAS" | tee -a "$HOME/$INCIDENT/log.txt"
 kubectl -n "$NS" scale deploy/backend --replicas=0
@@ -180,7 +181,8 @@ kubectl -n "$NS" wait --for=delete pod -l app=openrisk-backend --timeout=180s
 ```
 
 The first line keeps the log of every backend pod; it takes seconds, and the
-scale-down deletes the pods and their logs. It is not optional.
+scale-down deletes the pods and their logs. It is not optional. It writes
+`backend-t1.log`, so it never replaces step 3's `backend.log`.
 
 **Check** — `kubectl -n "$NS" get pods -l app=openrisk-backend` prints
 `No resources found`, and `/api/v1/health` no longer answers through the

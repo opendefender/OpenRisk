@@ -339,8 +339,16 @@ kubectl -n "$NS" run restore --rm -i --quiet --restart=Never --image=postgres:16
 **Check** — the command exits 0 and prints no `ERROR`. One transaction: an
 error leaves the database as it was before C2. The likely error is a table
 N+1 created with a foreign key to a table the dump recreates. Then load the
-dump into a new, empty database instead, and point release N at it in C3. This
-branch is not rehearsed.
+dump into a new, empty database instead, and point release N at it in C3. The
+URL never goes on a command line, where `ps` shows it to other users:
+
+```bash
+read -rs NEW_DB_URL && printf '%s' "$NEW_DB_URL" > "$DUMP_DIR/new-db-url" && unset NEW_DB_URL
+kubectl -n "$NS" create secret generic openrisk-restore-db --from-file=database-url="$DUMP_DIR/new-db-url"
+```
+
+Then run C2's command again with `"name":"openrisk-restore-db"` in place of
+`"name":"openrisk-secrets"`. This branch is not rehearsed.
 
 **Data loss** — **everything written since the pre-upgrade dump** is removed
 from the live database: risks, evidence records, comments, audit events,
@@ -359,13 +367,14 @@ kubectl -n "$NS" rollout status deploy/backend --timeout=300s
 
 If C2 loaded the dump into a new database, `helm rollback` has just restored
 revision N's values, the old database URL among them. Point N at the new one,
-from a checkout of N's tag so the chart is N's. `read -rs` takes the URL
-without echoing it or writing it to the shell history:
+from a checkout of N's tag so the chart is N's, reading the URL from the file
+C2 wrote, then remove the file and the temporary Secret:
 
 ```bash
-read -rs NEW_DATABASE_URL
 git checkout "v$N"
-helm -n "$HELM_NS" upgrade "$RELEASE" helm/openrisk --reuse-values --set-string secrets.inline.databaseUrl="$NEW_DATABASE_URL" --wait --timeout 10m
+helm -n "$HELM_NS" upgrade "$RELEASE" helm/openrisk --reuse-values --set-file secrets.inline.databaseUrl="$DUMP_DIR/new-db-url" --wait --timeout 10m
+rm "$DUMP_DIR/new-db-url"
+kubectl -n "$NS" delete secret openrisk-restore-db
 ```
 
 **Check** — as steps 6 and 7. The dump carries N's `schema_migrations`, so no

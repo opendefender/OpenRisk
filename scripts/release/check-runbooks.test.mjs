@@ -132,6 +132,15 @@ test('one of the three named runbooks without its marker fails', () => {
     ['rollback.md:1: has lost its <!-- runbook-steps --> marker, so its steps would not be checked']);
 });
 
+test('kubectl logs with a selector and no --tail fails (10 lines per container)', () => {
+  const root = repo();
+  const bad = GOOD + '\n```bash\nkubectl -n x logs -l app=a --since=24h > a.log\n```\n';
+  const p = checkRunbook(runbook(root, bad), root);
+  assert.equal(p.length, 1);
+  assert.match(p[0], /keeps 10 lines per container/);
+  assert.deepEqual(checkRunbook(runbook(root, bad.replace('--since=24h', '--since=24h --tail=-1')), root), []);
+});
+
 test('the repository runbooks pass', () => {
   const problems = runbookFiles(ROOT).flatMap((f) => checkRunbook(f, ROOT));
   assert.deepEqual(problems, []);
