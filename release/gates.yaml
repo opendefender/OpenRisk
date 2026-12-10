@@ -1,0 +1,167 @@
+# Release gate manifest (#1612, #233).
+#
+# The test families a release candidate must have passed before `staging` is
+# merged into `master`, and where each one runs. One entry per family, eleven
+# families, no more and no fewer.
+#
+# status
+#   enforced  At least one listed job runs on every pull request or merge-queue
+#             run and fails it when the family fails.
+#   partial   Something runs, but not on every change or not over the whole
+#             family. `issue` names the issue that closes the gap.
+#   missing   Nothing runs. `issue` names the issue that builds it.
+#
+# checks
+#   - workflow + job   A job id in a file under .github/workflows/.
+#   - command          A command someone runs by hand. It never makes a family
+#                      enforced on its own.
+#   advisory: true     The job runs but does not fail on a finding.
+#
+# A job counts towards `enforced` only when it is not advisory, has no job-level
+# `if:` other than always(), and its workflow runs on merge_group or on
+# pull_request with no path filter.
+#
+# `node scripts/release/check-gates-manifest.mjs` checks this file against the
+# workflows and against docs/release/GATES.md; `--write` regenerates the table.
+# Statuses were derived from the workflows on 2026-12-10, not assumed.
+#
+# Format: a strict YAML subset (maps, lists, scalars). Quote any value that
+# contains ": " or starts with a symbol.
+
+version: 1
+families:
+  - id: unit
+    name: Unit tests
+    required: true
+    status: enforced
+    issue: null
+    checks:
+      - workflow: .github/workflows/ci.yml
+        job: backend-unit-tests
+      - workflow: .github/workflows/ci.yml
+        job: frontend-unit-tests
+    note: "go test -race over ./... with a 44.0% coverage floor; frontend unit suite. Both are needs of CI Status."
+
+  - id: integration
+    name: Integration tests
+    required: true
+    status: enforced
+    issue: null
+    checks:
+      - workflow: .github/workflows/ci.yml
+        job: backend-integration-tests
+    note: "go test -tags=integration on Postgres 16 and Redis, schema built by one server boot. A need of CI Status."
+
+  - id: api-contract
+    name: API contract
+    required: true
+    status: partial
+    issue: "#239"
+    checks:
+      - workflow: .github/workflows/ci.yml
+        job: frontend-typecheck
+    note: "docs/openapi.yaml is linted and the generated client types must match it. Nothing checks that the running server answers what the spec says."
+
+  - id: e2e
+    name: End-to-end tests
+    required: true
+    status: partial
+    issue: "#664"
+    checks:
+      - workflow: .github/workflows/e2e.yml
+        job: e2e
+      - workflow: .github/workflows/e2e.yml
+        job: e2e-crossbrowser
+    note: "Pull requests run only the specs in tests/e2e/pr-gate.txt (4 files on 2026-12-10). The full suite and Firefox/WebKit run nightly, on schedule only."
+
+  - id: accessibility
+    name: Accessibility
+    required: true
+    status: partial
+    issue: "#232"
+    checks:
+      - workflow: .github/workflows/ci.yml
+        job: frontend-design-system
+    note: "Pull requests run contrast checks and axe on the design-system gallery and overlays. tests/e2e/a11y.spec.ts (axe on app screens) is not in pr-gate.txt and runs nightly only."
+
+  - id: security
+    name: Security
+    required: true
+    status: enforced
+    issue: null
+    checks:
+      - workflow: .github/workflows/ci.yml
+        job: backend-lint
+      - workflow: .github/workflows/security-scanning.yml
+        job: secret-scan
+      - workflow: .github/workflows/dependency-gate.yml
+        job: gate
+      - workflow: .github/workflows/security.yml
+        job: asvs-register
+      - workflow: .github/workflows/security-scanning.yml
+        job: sast
+        advisory: true
+      - workflow: .github/workflows/dast.yml
+        job: zap-baseline
+        advisory: true
+    note: "gosec runs blocking inside golangci-lint (Backend Lint). The SARIF upload runs gosec with -no-fail. DAST is passive, push and nightly only (D-082). No manual penetration test."
+
+  - id: performance
+    name: Performance
+    required: true
+    status: partial
+    issue: "#231"
+    checks:
+      - workflow: .github/workflows/ci.yml
+        job: frontend-design-system
+      - workflow: .github/workflows/ci.yml
+        job: build-frontend
+    note: "Only the frontend bundle budget is gated. No API latency, query-plan or data-volume test runs in CI."
+
+  - id: multi-tenant
+    name: Multi-tenant isolation
+    required: true
+    status: enforced
+    issue: "#1521"
+    checks:
+      - workflow: .github/workflows/ci.yml
+        job: cross-tenant-suite
+      - workflow: .github/workflows/security.yml
+        job: tenant-isolation
+    note: "Two tenants on the booted binary over Postgres, plus the coverage gate on parameterised routes. #1521 tracks probing every route that takes an id."
+
+  - id: migration
+    name: Database migrations
+    required: true
+    status: partial
+    issue: "#1617"
+    checks:
+      - workflow: .github/workflows/ci.yml
+        job: backend-unit-tests
+      - workflow: .github/workflows/ci.yml
+        job: backend-integration-tests
+      - workflow: .github/workflows/selfhost-install.yml
+        job: clean-vm-install
+    note: "The chain test and every boot apply the migrations to an empty database. Nothing upgrades a database holding the previous release's data."
+
+  - id: backup-restore
+    name: Backup and restore
+    required: true
+    status: partial
+    issue: "#320"
+    checks:
+      - workflow: .github/workflows/selfhost-install.yml
+        job: clean-vm-install
+    note: "One backup.sh then restore.sh round trip with a /health check, on the compose install only. Runs monthly and on pull requests that touch the install surface."
+
+  - id: smoke
+    name: Smoke tests
+    required: true
+    status: partial
+    issue: "#1255"
+    checks:
+      - workflow: .github/workflows/selfhost-install.yml
+        job: clean-vm-install
+      - workflow: .github/workflows/helm-kind.yml
+        job: install
+    note: "Install-time checks only: the stack comes up, migrations ran, /health answers. Both run on path-filtered pull requests. No smoke suite runs against a deployed stack."
