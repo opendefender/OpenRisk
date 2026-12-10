@@ -11,6 +11,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { execFileSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { main, parseDate, parseException, jobDisplayName, nameMatcher } from './verify-rc.mjs';
@@ -23,7 +24,7 @@ const REPO = 'opendefender/OpenRisk';
 const TODAY = '2026-12-10';
 
 const recorded = (sha) => JSON.parse(readFileSync(join(here, 'testdata', 'verify-rc', `${sha.slice(0, 8)}.json`), 'utf8'));
-const statusPath = (sha) => `repos/${REPO}/commits/${sha}/status?per_page=100&page=1`;
+const statusPath = (sha) => `repos/${REPO}/commits/${sha}/statuses?per_page=100&page=1`;
 
 function stub(responses) {
   const calls = [];
@@ -35,19 +36,18 @@ function stub(responses) {
   return { gh, calls };
 }
 
-// The recorded combined status of the commit, with a staging-verified status
-// added in the shape GitHub returns (no real one exists yet, see the README).
-function withStaging(responses, sha, state) {
+// The recorded statuses of the commit (an empty list), with a staging-verified
+// status added in the shape GitHub returns (no real one exists yet, see the README).
+function withStaging(responses, sha, state, extra = {}) {
   const r = structuredClone(responses);
-  const body = r[statusPath(sha)];
-  body.statuses.push({
+  r[statusPath(sha)].unshift({
     url: `https://api.github.com/repos/${REPO}/statuses/${sha}`,
     id: 1, node_id: 'SC_test', state, description: 'e2e 214/214, smoke ok, image sha256:abc',
     target_url: null, context: 'staging-verified',
     created_at: '2026-12-10T08:00:00Z', updated_at: '2026-12-10T08:00:00Z',
+    creator: { login: 'staging-deployer', id: 7, type: 'User' },
+    ...extra,
   });
-  body.total_count = body.statuses.length;
-  body.state = state;
   return r;
 }
 
@@ -107,14 +107,19 @@ const FAMILIES = {
 `,
 };
 
-// A checkout with the real workflows, a manifest of the given families, and the
-// given exception files.
+// A git checkout whose one commit holds the real workflows, a manifest of the
+// given families, and the given exception files. The verifier reads that commit.
+const git = (root, ...args) => execFileSync('git', ['-C', root, '-c', 'user.name=test', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgsign=false', ...args], { stdio: 'pipe' });
+
 function checkout(families, exceptions = {}, manifest = null) {
   const root = mkdtempSync(join(tmpdir(), 'verify-rc-'));
   cpSync(join(repoRoot, '.github', 'workflows'), join(root, '.github', 'workflows'), { recursive: true });
   mkdirSync(join(root, 'release', 'exceptions'), { recursive: true });
   writeFileSync(join(root, 'release', 'gates.yaml'), manifest ?? `version: 1\nfamilies:\n${families.map((f) => FAMILIES[f]).join('\n')}`);
   for (const [file, text] of Object.entries(exceptions)) writeFileSync(join(root, 'release', 'exceptions', file), text);
+  git(root, 'init', '-q');
+  git(root, 'add', '.');
+  git(root, 'commit', '-q', '-m', 'policy');
   return root;
 }
 
@@ -142,7 +147,10 @@ test('AC1: every required gate green on the recorded green commit -> PASS each, 
   assert.match(line(r.text, 'unit'), /^PASS/);
   assert.match(line(r.text, 'multi-tenant'), /^PASS/);
   assert.match(line(r.text, 'staging-verified'), /^PASS/);
-  assert.match(r.text, /ci\.yml#backend-unit-tests: success \(run 48378409586\)/);
+  assert.match(r.text, /ci\.yml#backend-unit-tests: success \(run 48378409586, merge_group\)/);
+  assert.match(r.text, /commit status staging-verified: success, set by @staging-deployer at 2026-12-10T08:00:00Z/);
+  assert.match(r.text, /^Policy read from HEAD = [0-9a-f]{40} /m);
+  assert.match(r.text, /^Exceptions judged on 2026-12-10 \(set by --today, not the real date\)$/m);
   assert.match(r.text, /VERDICT: every required gate passed or is excused/);
 });
 
@@ -174,7 +182,7 @@ test('the recorded red commit: a failed job fails its gate, the green ones still
   assert.equal(r.code, 1);
   assert.match(line(r.text, 'unit'), /^PASS/);
   assert.match(line(r.text, 'accessibility'), /^FAIL/);
-  assert.match(r.text, /ci\.yml#frontend-design-system: failure \(run 48378206851\)/);
+  assert.match(r.text, /ci\.yml#frontend-design-system: failure \(run 48378206851, merge_group\)/);
 });
 
 test('a skipped job does not pass its gate (the nightly cross-browser run on a merge-queue commit)', () => {
@@ -190,7 +198,7 @@ test('AC3: a complete exception with a future expiry -> EXCUSED with approver an
   const r = run(GREEN, withStaging(recorded(GREEN), GREEN, 'success'), ['unit', 'smoke'], { 'smoke-2026-12-08.md': `# Exception\n\n${exception(SMOKE_OK)}` });
   assert.equal(r.code, 0, r.text);
   assert.match(line(r.text, 'smoke'), /^EXCUSED/);
-  assert.match(r.text, /excused by @opendefender-owner until 2026-12-20 \(follow-up #1255\)/);
+  assert.match(r.text, /excused by @opendefender-owner until 2026-12-20 \(follow-up #1255\): .* \[release\/exceptions\/smoke-2026-12-08\.md, added in [0-9a-f]{7,}\]/);
 });
 
 test('an exception is valid through its expiry day, and an exception for a green gate changes nothing', () => {
@@ -268,28 +276,69 @@ test('an exception naming no required gate excuses nothing and is reported', () 
 
 // --- Reading the API ----------------------------------------------------------------
 
-test('the newest run in which a job ran decides; an older green run does not hide a newer red one', () => {
-  const base = recorded(GREEN);
+// devsecops #1613 F1: a later run on the same head (a pull request built on it, a
+// re-push) must not hide a red run of the commit.
+test('every run in which a job ran must be green; a newer green run does not hide an older red one', () => {
+  const base = withStaging(recorded(RED), RED, 'success');
   const runsPath = Object.keys(base).find((k) => k.includes('/workflows/ci.yml/runs'));
-  const jobsPath = Object.keys(base).find((k) => k.includes('/runs/48378409586/jobs'));
-  const r = structuredClone(withStaging(base, GREEN, 'success'));
-  const newer = { ...r[runsPath].workflow_runs[0], id: 48378409999, event: 'push', created_at: '2026-12-09T19:30:00Z' };
+  const jobsPath = Object.keys(base).find((k) => k.includes('/runs/48378206851/jobs'));
+  const r = structuredClone(base);
+  const newer = { ...r[runsPath].workflow_runs[0], id: 48378409999, event: 'pull_request', created_at: '2026-12-09T19:30:00Z' };
   r[runsPath].workflow_runs.unshift(newer);
   r[runsPath].total_count = 2;
   const newerJobs = structuredClone(r[jobsPath]);
-  for (const j of newerJobs.jobs) { j.run_id = newer.id; if (j.name === 'Backend Unit Tests') j.conclusion = 'failure'; }
+  for (const j of newerJobs.jobs) { j.run_id = newer.id; j.status = 'completed'; j.conclusion = 'success'; }
   r[`repos/${REPO}/actions/runs/48378409999/jobs?filter=latest&per_page=100&page=1`] = newerJobs;
-  const red = run(GREEN, r, ['unit']);
-  assert.equal(red.code, 1);
-  assert.match(red.text, /ci\.yml#backend-unit-tests: failure \(run 48378409999\)/);
+  const out = run(RED, r, ['accessibility']);
+  assert.equal(out.code, 1, out.text);
+  assert.match(out.text, /ci\.yml#frontend-design-system: failure \(run 48378206851, merge_group\)/);
 
+  // A newer run still in progress, or red, fails too.
   for (const j of newerJobs.jobs) if (j.name === 'Backend Unit Tests') { j.status = 'in_progress'; j.conclusion = null; }
-  assert.match(run(GREEN, r, ['unit']).text, /ci\.yml#backend-unit-tests: in_progress \(run 48378409999\)/);
+  assert.match(run(RED, r, ['unit']).text, /ci\.yml#backend-unit-tests: in_progress \(run 48378409999, pull_request\)/);
 
+  // A run in which the job was skipped is not counted; the other runs decide.
   for (const j of newerJobs.jobs) if (j.name === 'Backend Unit Tests') { j.status = 'completed'; j.conclusion = 'skipped'; }
-  const older = run(GREEN, r, ['unit']);
-  assert.equal(older.code, 0, older.text);
-  assert.match(older.text, /ci\.yml#backend-unit-tests: success \(run 48378409586\)/);
+  const skipped = run(RED, r, ['unit']);
+  assert.equal(skipped.code, 0, skipped.text);
+  assert.match(skipped.text, /ci\.yml#backend-unit-tests: success \(run 48378206851, merge_group\)/);
+
+  // Two green runs: both are cited.
+  for (const j of newerJobs.jobs) if (j.name === 'Backend Unit Tests') j.conclusion = 'success';
+  assert.match(run(RED, r, ['unit']).text, /backend-unit-tests: success \(run 48378409999, pull_request; run 48378206851, merge_group\)/);
+});
+
+// devsecops #1613 F2: the policy is read from a commit, never from the working tree.
+test('an uncommitted exception file excuses nothing', () => {
+  const root = checkout(['smoke']);
+  try {
+    writeFileSync(join(root, 'release', 'exceptions', 'smoke-2026-12-08.md'), exception(SMOKE_OK));
+    const out = main([GREEN, '--root', root, '--today', TODAY], root, { gh: stub(withStaging(recorded(GREEN), GREEN, 'success')).gh });
+    assert.equal(out.code, 1);
+    assert.match(line(out.out.join('\n'), 'smoke'), /^FAIL/);
+    assert.doesNotMatch(out.out.join('\n'), /excused/);
+
+    git(root, 'add', '.');
+    git(root, 'commit', '-q', '-m', 'file the exception');
+    const sha = git(root, 'rev-parse', '--short', 'HEAD').toString().trim();
+    const committed = main([GREEN, '--root', root, '--today', TODAY], root, { gh: stub(withStaging(recorded(GREEN), GREEN, 'success')).gh });
+    assert.equal(committed.code, 0, committed.out.join('\n'));
+    assert.match(committed.out.join('\n'), new RegExp(`added in ${sha}`));
+
+    // --ref reads another commit: the one before the exception was filed.
+    const before = main([GREEN, '--root', root, '--ref', 'HEAD~1', '--today', TODAY], root, { gh: stub(withStaging(recorded(GREEN), GREEN, 'success')).gh });
+    assert.equal(before.code, 1);
+    assert.match(before.out[1], /^Policy read from HEAD~1 = /);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('the newest staging-verified status wins and its author is shown', () => {
+  const r = withStaging(withStaging(recorded(GREEN), GREEN, 'success'), GREEN, 'failure', { id: 2, updated_at: '2026-12-10T09:00:00Z', creator: { login: 'other-bot' } });
+  const out = run(GREEN, r, ['unit']);
+  assert.equal(out.code, 1);
+  assert.match(out.text, /commit status staging-verified: failure, set by @other-bot at 2026-12-10T09:00:00Z/);
 });
 
 test('a run of another commit or another workflow file returned by the API is ignored', () => {
@@ -370,6 +419,8 @@ test('usage: a full SHA and a real date are required, an API error exits 2', () 
   try {
     assert.equal(main(['b54cdd92', '--root', root], root, { gh: stub({}).gh }).code, 2);
     assert.equal(main([GREEN, '--root', root, '--today', '2026-13-01'], root, { gh: stub({}).gh }).code, 2);
+    assert.equal(main([GREEN, '--root', root, '--ref', '--upload-pack=x'], root, { gh: stub({}).gh }).code, 2);
+    assert.match(main([GREEN, '--root', root, '--ref', 'no-such-branch'], root, { gh: stub({}).gh }).out.join(), /cannot read no-such-branch/);
     const err = main([GREEN, '--root', root, '--today', TODAY], root, { gh: stub({}).gh });
     assert.equal(err.code, 2);
     assert.match(err.out.join(), /GitHub API error: stub: no recorded response/);

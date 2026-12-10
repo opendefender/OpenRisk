@@ -12,6 +12,7 @@ Only bulky fields the verifier never reads were dropped: `repository`, `head_rep
 `head_commit`, `actor`, `triggering_actor` and `referenced_workflows` from workflow runs,
 `steps` from jobs. Every other field is as GitHub returned it.
 
-No commit of the repository carries a commit status yet (the combined status of both is
-`pending` with an empty list), so the tests add the `staging-verified` status of D-100 to the
-recorded combined status in the shape GitHub documents. That entry is the only synthetic data.
+No commit of the repository carries a commit status yet (`commits/<sha>/statuses` returns an
+empty list for both), so the tests add the `staging-verified` status of D-100 to that recorded
+list in the shape GitHub documents. That entry, and the extra runs some tests derive from the
+recorded ones to model a re-run or a later pull-request run, are the only synthetic data.

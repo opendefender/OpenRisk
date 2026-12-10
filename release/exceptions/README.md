@@ -2,7 +2,9 @@
 
 A release gate that is not green on a candidate can be excused, for a short time and by a named
 person, with a file in this folder. `scripts/release/verify-rc.mjs` reads every file here
-(#1613, #233). This README is the only file it skips.
+(#1613, #233) from a committed tree (`--ref`, default `HEAD`), never from the working tree: an
+exception counts once it is committed, and the output names the commit that added it. This
+README is the only file it skips.
 
 ## Format
 

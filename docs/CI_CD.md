@@ -60,9 +60,11 @@ candidate verifier does that.
 
 ### Release candidate verifier
 
-`scripts/release/verify-rc.mjs <sha>` (#1613) reads, for one exact commit, the Actions jobs of
-every workflow file the manifest lists and the `staging-verified` commit status (D-100), and
-prints PASS, EXCUSED or FAIL per required gate. A gate is excused only by a well-formed,
+`scripts/release/verify-rc.mjs <sha> --ref origin/develop` (#1613) reads, for one exact commit,
+the Actions jobs of every workflow file the manifest lists and the `staging-verified` commit
+status (D-100), and prints PASS, EXCUSED or FAIL per required gate. A job passes only when it is
+green in every run of that commit in which it ran. The manifest, workflows and exceptions are
+read from the committed tree of `--ref`, not from the working tree. A gate is excused only by a well-formed,
 unexpired file in [`release/exceptions/`](../release/exceptions/README.md) naming an approver,
 an expiry at most 14 days after filing and a follow-up issue. It exits `0` when every gate is
 PASS or EXCUSED, `1` otherwise.

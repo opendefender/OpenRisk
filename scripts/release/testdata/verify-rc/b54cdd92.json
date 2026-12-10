@@ -706,12 +706,5 @@
   "total_count": 0,
   "workflow_runs": []
  },
- "repos/opendefender/OpenRisk/commits/b54cdd9295d9a3b10e00d5b1cd2eb667fcdaafa7/status?per_page=100&page=1": {
-  "state": "pending",
-  "statuses": [],
-  "sha": "b54cdd9295d9a3b10e00d5b1cd2eb667fcdaafa7",
-  "total_count": 0,
-  "commit_url": "https://api.github.com/repos/opendefender/OpenRisk/commits/b54cdd9295d9a3b10e00d5b1cd2eb667fcdaafa7",
-  "url": "https://api.github.com/repos/opendefender/OpenRisk/commits/b54cdd9295d9a3b10e00d5b1cd2eb667fcdaafa7/status"
- }
+ "repos/opendefender/OpenRisk/commits/b54cdd9295d9a3b10e00d5b1cd2eb667fcdaafa7/statuses?per_page=100&page=1": []
 }

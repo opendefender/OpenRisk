@@ -8,8 +8,13 @@
 //
 //   node scripts/release/verify-rc.mjs <40-hex sha>
 //     --repo <owner/name>   repository to query (default opendefender/OpenRisk)
-//     --root <dir>          checkout holding release/ and .github/workflows/ (tests)
+//     --ref <git ref>       commit the policy is read from (default HEAD; the checklist uses origin/develop)
+//     --root <dir>          git checkout to read that ref from (tests)
 //     --today <YYYY-MM-DD>  the date exceptions are judged against (default: today, UTC)
+//
+// The manifest, the exceptions and the workflow files are read from the committed
+// tree of --ref, never from the working tree: an exception counts only once it is
+// committed, and the output names the commit that added it.
 //
 // Exit 0 when every required gate is PASS or EXCUSED, 1 when one is FAIL, 2 on a
 // usage or API error. Run by the owner or in a /work session; no workflow runs it
@@ -20,9 +25,11 @@
 // non-advisory workflow job it lists has a successful job on this commit. Jobs are
 // read from the Actions API (runs of that workflow file whose head_sha is the
 // commit, then their latest attempt's jobs), because a check run alone does not
-// say which workflow file it came from. For each listed job, the most recent run in
-// which it ran decides; a run in which it was skipped does not count. Anything other
-// than `success` (failure, cancelled, in progress, skipped, absent) does not pass.
+// say which workflow file it came from. Every run of that commit in which the job
+// ran must be green, whatever its event: a later green run (a pull request built on
+// the same head, a re-push) never hides a red one. A run in which the job was
+// skipped does not count. Anything other than `success` (failure, cancelled, in
+// progress, skipped, absent) does not pass.
 // A family that lists no workflow job, or only advisory or by-hand checks, has
 // nothing to read and FAILS unless excused.
 //
@@ -42,8 +49,7 @@
 // check-gates-manifest.mjs uses.
 
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { MANIFEST, parseYaml } from './check-gates-manifest.mjs';
 
@@ -117,13 +123,32 @@ export function parseException(file, text, today) {
   return out;
 }
 
-export function readExceptions(root, today) {
-  const dir = join(root, EXCEPTIONS_DIR);
-  if (!existsSync(dir)) return [];
-  return readdirSync(dir)
+export function readExceptions(tree, today) {
+  return tree.list(EXCEPTIONS_DIR)
     .filter((f) => f.endsWith('.md') && f !== 'README.md')
     .sort()
-    .map((f) => parseException(f, readFileSync(join(dir, f), 'utf8'), today));
+    .map((f) => ({ ...parseException(f, tree.read(`${EXCEPTIONS_DIR}/${f}`) ?? '', today), addedIn: tree.addedIn(`${EXCEPTIONS_DIR}/${f}`) }));
+}
+
+// ---------------------------------------------------------------------------
+// The committed tree of one ref of a git checkout.
+
+export function gitTree(root, ref) {
+  const git = (...args) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  const commit = git('rev-parse', '--verify', '--end-of-options', `${ref}^{commit}`).trim();
+  return {
+    ref,
+    commit,
+    read(path) {
+      try { return git('show', `${commit}:${path}`); } catch { return null; }
+    },
+    list(dir) {
+      try { return git('ls-tree', '--name-only', `${commit}:${dir}`).split('\n').filter(Boolean); } catch { return []; }
+    },
+    addedIn(path) {
+      return git('log', '-1', '--format=%h', '--diff-filter=A', commit, '--', path).trim() || null;
+    },
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -175,6 +200,17 @@ export function realGh(path) {
   return JSON.parse(out);
 }
 
+function pagedArray(gh, path) {
+  const items = [];
+  for (let page = 1; ; page++) {
+    const sep = path.includes('?') ? '&' : '?';
+    const batch = gh(`${path}${sep}per_page=${PER_PAGE}&page=${page}`);
+    if (!Array.isArray(batch)) throw new Error(`${path}: the response is not a list`);
+    items.push(...batch);
+    if (batch.length < PER_PAGE) return items;
+  }
+}
+
 function paged(gh, path, key) {
   const items = [];
   for (let page = 1; ; page++) {
@@ -204,23 +240,25 @@ function workflowJobs(gh, repo, sha, workflowFile, cache) {
   return result;
 }
 
-// The verdict of one listed check: { ok, text }.
+// The verdict of one listed check: { ok, text }. Every run in which the job ran
+// must be green.
 function judgeCheck(check, runs, workflowText) {
   const label = `${check.workflow.replace(/^\.github\/workflows\//, '')}#${check.job}`;
   const display = workflowText === null ? null : jobDisplayName(workflowText, check.job);
-  if (display === null) return { ok: false, text: `${label}: job not found in the local workflow file` };
+  if (display === null) return { ok: false, text: `${label}: job not found in the workflow file` };
   const matches = nameMatcher(display);
-  let skipped = false;
-  for (const { run, jobs } of runs) {
-    const mine = jobs.filter((j) => matches(j.name));
-    if (mine.length === 0) continue;
-    if (mine.every((j) => j.conclusion === 'skipped')) { skipped = true; continue; }
-    const bad = mine.filter((j) => !(j.status === 'completed' && j.conclusion === 'success'));
-    if (bad.length === 0) return { ok: true, text: `${label}: success (run ${run.id})` };
-    const why = bad.map((j) => (j.status === 'completed' ? j.conclusion : j.status)).join(', ');
-    return { ok: false, text: `${label}: ${why} (run ${run.id})` };
+  const ran = runs
+    .map(({ run, jobs }) => ({ run, mine: jobs.filter((j) => matches(j.name)) }))
+    .filter(({ mine }) => mine.length > 0);
+  const real = ran.filter(({ mine }) => !mine.every((j) => j.conclusion === 'skipped'));
+  if (real.length === 0) return { ok: false, text: `${label}: ${ran.length ? 'skipped' : 'no run on this commit'}` };
+  const bad = real.flatMap(({ run, mine }) => mine
+    .filter((j) => !(j.status === 'completed' && j.conclusion === 'success'))
+    .map((j) => `${j.status === 'completed' ? j.conclusion : j.status} (run ${run.id}, ${run.event})`));
+  if (bad.length === 0) {
+    return { ok: true, text: `${label}: success (${real.map(({ run }) => `run ${run.id}, ${run.event}`).join('; ')})` };
   }
-  return { ok: false, text: `${label}: ${skipped ? 'skipped' : 'no run on this commit'}` };
+  return { ok: false, text: `${label}: ${bad.join('; ')}` };
 }
 
 // ---------------------------------------------------------------------------
@@ -239,13 +277,17 @@ export function verify({ sha, repo, manifest, readWorkflow, exceptions, gh }) {
     gates.push({ id: f.id, name: f.name, green: verdicts.every((v) => v.ok), details: verdicts.map((v) => v.text) });
   }
 
-  const { items: statuses } = paged(gh, `repos/${repo}/commits/${sha}/status`, 'statuses');
-  const staging = statuses.find((s) => s.context === STAGING_GATE);
+  // The statuses list (not the combined status) carries who set each one. Newest wins.
+  const staging = pagedArray(gh, `repos/${repo}/commits/${sha}/statuses`)
+    .filter((s) => s.context === STAGING_GATE)
+    .sort((a, b) => (a.updated_at < b.updated_at ? 1 : a.updated_at > b.updated_at ? -1 : b.id - a.id))[0];
   gates.push({
     id: STAGING_GATE,
     name: 'Local proof on the staging stack (D-100)',
     green: Boolean(staging && staging.state === 'success'),
-    details: [staging ? `commit status ${STAGING_GATE}: ${staging.state}${staging.description ? ` — ${staging.description}` : ''}` : `no ${STAGING_GATE} commit status on this commit`],
+    details: [staging
+      ? `commit status ${STAGING_GATE}: ${staging.state}, set by ${staging.creator?.login ? `@${staging.creator.login}` : 'unknown'} at ${staging.updated_at}${staging.description ? ` — ${staging.description}` : ''}`
+      : `no ${STAGING_GATE} commit status on this commit`],
   });
 
   const ids = new Set(gates.map((g) => g.id));
@@ -256,11 +298,11 @@ export function verify({ sha, repo, manifest, readWorkflow, exceptions, gh }) {
   for (const g of gates) {
     if (g.green) { g.result = 'PASS'; continue; }
     const mine = exceptions.filter((e) => (e.gate ?? FILE_RE.exec(e.file)?.[1]) === g.id);
-    const valid = mine.filter((e) => e.problems.length === 0).sort((a, b) => (a.expires < b.expires ? 1 : -1));
+    const valid = mine.filter((e) => e.problems.length === 0).sort((a, b) => (a.expires === b.expires ? 0 : a.expires < b.expires ? 1 : -1));
     if (valid.length > 0) {
       const e = valid[0];
       g.result = 'EXCUSED';
-      g.details.push(`excused by ${e.approver} until ${e.expires} (follow-up ${e.followUp}): ${e.reason} [${EXCEPTIONS_DIR}/${e.file}]`);
+      g.details.push(`excused by ${e.approver} until ${e.expires} (follow-up ${e.followUp}): ${e.reason} [${EXCEPTIONS_DIR}/${e.file}, added in ${e.addedIn ?? 'unknown commit'}]`);
     } else {
       g.result = 'FAIL';
     }
@@ -269,8 +311,11 @@ export function verify({ sha, repo, manifest, readWorkflow, exceptions, gh }) {
   return { gates, warnings, code: gates.some((g) => g.result === 'FAIL') ? 1 : 0 };
 }
 
-export function render({ sha, repo, gates, warnings, code }) {
-  const out = [`Release candidate ${sha} (${repo})`, ''];
+export function render({ sha, repo, gates, warnings, code, policy, today, todayOverridden }) {
+  const out = [`Release candidate ${sha} (${repo})`];
+  if (policy) out.push(`Policy read from ${policy.ref} = ${policy.commit} (${MANIFEST}, ${EXCEPTIONS_DIR}/, .github/workflows/)`);
+  if (today) out.push(`Exceptions judged on ${today}${todayOverridden ? ' (set by --today, not the real date)' : ' (UTC)'}`);
+  out.push('');
   const w = Math.max(...gates.map((g) => g.id.length));
   for (const g of gates) {
     out.push(`${g.result.padEnd(7)}  ${g.id.padEnd(w)}  ${g.name}`);
@@ -291,33 +336,38 @@ export function main(argv, defaultRoot, { gh = realGh, now = new Date() } = {}) 
   const sha = argv.find((a, i) => !a.startsWith('--') && (i === 0 || !argv[i - 1].startsWith('--')));
   const repo = flag('--repo') ?? DEFAULT_REPO;
   const root = flag('--root') ? resolve(flag('--root')) : defaultRoot;
+  const ref = flag('--ref') ?? 'HEAD';
+  const todayOverridden = flag('--today') !== undefined;
   const today = flag('--today') ?? now.toISOString().slice(0, 10);
 
-  if (!sha || !/^[0-9a-f]{40}$/.test(sha)) return { code: 2, out: ['usage: verify-rc.mjs <full 40-hex commit sha> [--repo owner/name] [--root dir] [--today YYYY-MM-DD]'] };
+  if (!sha || !/^[0-9a-f]{40}$/.test(sha)) return { code: 2, out: ['usage: verify-rc.mjs <full 40-hex commit sha> [--repo owner/name] [--ref git-ref] [--root dir] [--today YYYY-MM-DD]'] };
   if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)) return { code: 2, out: [`--repo "${repo}" is not owner/name`] };
+  if (!/^[A-Za-z0-9_.\/^~-]+$/.test(ref) || ref.startsWith('-')) return { code: 2, out: [`--ref "${ref}" is not a git ref`] };
   if (parseDate(today) === null) return { code: 2, out: [`--today "${today}" is not a YYYY-MM-DD date`] };
 
-  const manifestPath = join(root, MANIFEST);
-  if (!existsSync(manifestPath)) return { code: 2, out: [`${MANIFEST} not found under ${root}`] };
+  let tree;
+  try {
+    tree = gitTree(root, ref);
+  } catch (e) {
+    return { code: 2, out: [`cannot read ${ref} in ${root}: ${String(e.stderr || e.message).trim()}`] };
+  }
+  const manifestText = tree.read(MANIFEST);
+  if (manifestText === null) return { code: 2, out: [`${MANIFEST} not found at ${ref} (${tree.commit})`] };
   let manifest;
   try {
-    manifest = parseYaml(readFileSync(manifestPath, 'utf8'));
+    manifest = parseYaml(manifestText);
   } catch (e) {
     return { code: 2, out: [`${MANIFEST}: ${e.message}`] };
   }
   if (!manifest || !Array.isArray(manifest.families)) return { code: 2, out: [`${MANIFEST}: no "families" list; run check-gates-manifest.mjs`] };
 
-  const readWorkflow = (file) => {
-    const p = join(root, file);
-    return existsSync(p) ? readFileSync(p, 'utf8') : null;
-  };
   let result;
   try {
-    result = verify({ sha, repo, manifest, readWorkflow, exceptions: readExceptions(root, today), gh });
+    result = verify({ sha, repo, manifest, readWorkflow: (file) => tree.read(file), exceptions: readExceptions(tree, today), gh });
   } catch (e) {
     return { code: 2, out: [`GitHub API error: ${String(e.stderr || e.message).trim()}`] };
   }
-  return { code: result.code, out: render({ sha, repo, ...result }) };
+  return { code: result.code, out: render({ sha, repo, ...result, policy: tree, today, todayOverridden }) };
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

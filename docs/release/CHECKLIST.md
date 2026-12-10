@@ -7,23 +7,29 @@ owner's record of what was checked.
 
 ## 1. Automated gates — `verify-rc.mjs`
 
-From an up-to-date checkout of `develop` (the manifest and the exceptions are read from the
-checkout, the check results from GitHub), with `gh` logged in:
+From a checkout of the repository, with `gh` logged in. The manifest, the exceptions and the
+workflow files are read from the committed tree of `--ref`, never from the working tree, so an
+exception counts only once it is merged; the check results come from GitHub:
 
 ```bash
+git fetch origin
 SHA=$(git rev-parse origin/staging)
-node scripts/release/verify-rc.mjs "$SHA"
+node scripts/release/verify-rc.mjs "$SHA" --ref origin/develop
 echo "exit=$?"
 ```
+
+The header names the commit the policy was read from and the date exceptions were judged on
+(flagged when `--today` overrode it).
 
 - One line per required gate: the eleven families of [`release/gates.yaml`](../../release/gates.yaml)
   marked `required: true` ([table](GATES.md)), plus `staging-verified`, the commit status of the
   local proof on the staging stack (D-100).
-- **PASS**: every non-advisory workflow job listed for the family has a successful job on this
-  commit (latest attempt; the newest run in which the job ran decides; skipped does not count).
+- **PASS**: every non-advisory workflow job listed for the family is green in every run of this
+  commit in which it ran (latest attempt of each run; a skipped job does not count). Each line
+  names the run and its event; a later green run never hides a red one.
 - **EXCUSED**: not green, but covered by a valid, unexpired exception in
   [`release/exceptions/`](../../release/exceptions/README.md). The line names the approver, the
-  expiry and the follow-up issue.
+  expiry, the follow-up issue and the commit that added the file.
 - **FAIL**: not green and not excused. An expired or malformed exception is listed with the reason.
 - Exit `0`: every gate is PASS or EXCUSED. Exit `1`: at least one FAIL. Exit `2`: usage or API error.
 
