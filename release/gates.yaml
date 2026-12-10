@@ -15,10 +15,11 @@
 #   - workflow + job   A job id in a file under .github/workflows/.
 #   - command          A command someone runs by hand. It never makes a family
 #                      enforced on its own.
-#   advisory: true     The job runs but does not fail on a finding.
+#   advisory: true     The job runs but does not fail on a finding. A job-level
+#                      `continue-on-error: true` is treated the same way.
 #
 # A job counts towards `enforced` only when it is not advisory, has no job-level
-# `if:` other than always(), and its workflow runs on merge_group or on
+# `if:` other than always() and no job-level continue-on-error, and its workflow runs on merge_group or on
 # pull_request with no path filter.
 #
 # `node scripts/release/check-gates-manifest.mjs` checks this file against the
@@ -87,8 +88,8 @@ families:
   - id: security
     name: Security
     required: true
-    status: enforced
-    issue: null
+    status: partial
+    issue: "#988"
     checks:
       - workflow: .github/workflows/ci.yml
         job: backend-lint
@@ -104,7 +105,7 @@ families:
       - workflow: .github/workflows/dast.yml
         job: zap-baseline
         advisory: true
-    note: "gosec runs blocking inside golangci-lint (Backend Lint). The SARIF upload runs gosec with -no-fail. DAST is passive, push and nightly only (D-082). No manual penetration test."
+    note: "Go only: gosec runs blocking inside golangci-lint (Backend Lint); the SARIF upload runs it with -no-fail. No static scan of the frontend, Dockerfiles or workflows (Semgrep, #988). Secret Detection fails on verified secrets only (#1618). DAST is passive, push and nightly only (D-082). No manual penetration test."
 
   - id: performance
     name: Performance
@@ -122,13 +123,13 @@ families:
     name: Multi-tenant isolation
     required: true
     status: enforced
-    issue: "#1521"
+    issue: null
     checks:
       - workflow: .github/workflows/ci.yml
         job: cross-tenant-suite
       - workflow: .github/workflows/security.yml
         job: tenant-isolation
-    note: "Two tenants on the booted binary over Postgres, plus the coverage gate on parameterised routes. #1521 tracks probing every route that takes an id."
+    note: "Two tenants on the booted binary over Postgres, probing the routes that take an id (extended by #1521), plus the isolation decision gate on every parameterised route."
 
   - id: migration
     name: Database migrations

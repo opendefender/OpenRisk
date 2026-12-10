@@ -10,7 +10,7 @@ import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'nod
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { FAMILIES, parseYaml, jobIds, jobIsConditional, runsOnEveryPullRequest, validate, renderTable, main } from './check-gates-manifest.mjs';
+import { FAMILIES, parseYaml, jobIds, jobIsConditional, jobContinuesOnError, runsOnEveryPullRequest, validate, renderTable, main } from './check-gates-manifest.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(here, '..', '..');
@@ -39,9 +39,14 @@ jobs:
   summary:
     if: always()
     runs-on: ubuntu-latest
+    continue-on-error: false
+  soft:
+    continue-on-error: true
+    runs-on: ubuntu-latest
     steps:
       - if: github.event_name == 'schedule'
-        run: echo step-level conditions are not job conditions
+        continue-on-error: true
+        run: echo step-level keys are not job keys
 `;
 const NIGHTLY = `on:
   schedule:
@@ -129,7 +134,7 @@ test('the YAML subset refuses what it does not understand, with the line', () =>
 // ---- workflows -------------------------------------------------------------
 
 test('job ids are the keys directly under jobs:, not keys inside a run block', () => {
-  assert.deepEqual(jobIds(CI), ['unit-tests', 'lint', 'nightly-only', 'summary']);
+  assert.deepEqual(jobIds(CI), ['unit-tests', 'lint', 'nightly-only', 'summary', 'soft']);
   assert.deepEqual(jobIds('name: x\non: push\n'), []);
 });
 
@@ -148,6 +153,12 @@ test('a job-level if: other than always() makes a job conditional', () => {
   assert.equal(jobIsConditional(CI, 'lint'), false);
 });
 
+test('a job-level continue-on-error: true makes a job advisory; a step-level one does not', () => {
+  assert.equal(jobContinuesOnError(CI, 'soft'), true);
+  assert.equal(jobContinuesOnError(CI, 'summary'), false);
+  assert.equal(jobContinuesOnError(CI, 'unit-tests'), false);
+});
+
 // ---- criterion 1: the real repository ---------------------------------------
 
 test('the repository manifest passes, one line per family, all eleven present', () => {
@@ -160,7 +171,7 @@ test('the repository manifest passes, one line per family, all eleven present', 
 
 test('the committed table is what the manifest generates', () => {
   const manifest = parseYaml(readFileSync(join(repoRoot, 'release/gates.yaml'), 'utf8'));
-  assert.equal(readFileSync(join(repoRoot, 'docs/release/GATES.md'), 'utf8'), renderTable(manifest));
+  assert.equal(readFileSync(join(repoRoot, 'docs/release/GATES.md'), 'utf8'), renderTable(manifest, repoRoot));
 });
 
 // ---- criterion 2: a job that does not exist ---------------------------------
@@ -202,7 +213,7 @@ test('an entry naming a workflow file that does not exist fails and names the en
 
 // ---- enforced needs a real, blocking, every-PR job; gaps need an owner -------
 
-test('"enforced" with no owner reference, or only on a schedule, path filter, job condition, command or advisory job, fails', (t) => {
+test('"enforced" with no owner reference, or only on a schedule, path filter, job condition, continue-on-error, command or advisory job, fails', (t) => {
   const entry = (id, checks) => `  - id: ${id}
     name: ${id}
     required: true
@@ -215,6 +226,7 @@ test('"enforced" with no owner reference, or only on a schedule, path filter, jo
     performance: entry('performance', '\n      - workflow: .github/workflows/filtered.yml\n        job: install'),
     security: entry('security', '\n      - workflow: .github/workflows/ci.yml\n        job: lint\n        advisory: true'),
     e2e: entry('e2e', '\n      - workflow: .github/workflows/ci.yml\n        job: nightly-only'),
+    migration: entry('migration', '\n      - workflow: .github/workflows/ci.yml\n        job: soft'),
     smoke: `  - id: smoke
     name: smoke
     required: true
@@ -225,7 +237,7 @@ test('"enforced" with no owner reference, or only on a schedule, path filter, jo
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const r = run(root, '--write');
   assert.notEqual(r.status, 0);
-  for (const id of ['unit', 'integration', 'performance', 'security', 'e2e', 'smoke']) {
+  for (const id of ['unit', 'integration', 'performance', 'security', 'e2e', 'migration', 'smoke']) {
     assert.match(r.stderr, new RegExp(`✗ ${id}: is "enforced" but no listed blocking job`), id);
   }
 });

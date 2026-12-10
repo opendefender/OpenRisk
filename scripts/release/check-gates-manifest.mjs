@@ -167,18 +167,25 @@ export function jobIds(workflowText) {
 // 'schedule'`). Reading the expression would be guessing, so any condition other
 // than `always()` makes the job conditional, and it cannot make a family enforced.
 export function jobIsConditional(workflowText, job) {
+  return jobKey(workflowText, job, 'if', (v) => !/^(\$\{\{\s*)?always\(\)(\s*\}\})?$/.test(v));
+}
+
+// A job-level `continue-on-error: true` cannot fail the run: it counts as advisory.
+export function jobContinuesOnError(workflowText, job) {
+  return jobKey(workflowText, job, 'continue-on-error', (v) => v !== 'false');
+}
+
+function jobKey(workflowText, job, key, test) {
   const { children } = topLevelChildren(workflowText, 'jobs');
   if (children.length === 0) return false;
   const indent = children[0].indent;
-  const start = children.findIndex((l) => l.indent === indent && new RegExp(`^["']?${job}["']?:`).test(l.text));
+  const escaped = job.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const start = children.findIndex((l) => l.indent === indent && new RegExp(`^["']?${escaped}["']?:`).test(l.text));
   if (start < 0) return false;
-  let keyIndent = null;
+  const keyIndent = start + 1 < children.length ? children[start + 1].indent : null;
   for (let i = start + 1; i < children.length && children[i].indent > indent; i++) {
-    keyIndent ??= children[i].indent;
-    const m = /^if:\s*(.*)$/.exec(children[i].text);
-    if (children[i].indent === keyIndent && m) {
-      return !/^(\$\{\{\s*)?always\(\)(\s*\}\})?$/.test(m[1].replace(/\s+#.*$/, '').trim());
-    }
+    const m = new RegExp(`^${key}:\\s*(.*)$`).exec(children[i].text);
+    if (children[i].indent === keyIndent && m) return test(m[1].replace(/\s+#.*$/, '').trim());
   }
   return false;
 }
@@ -262,11 +269,11 @@ export function validate(manifest, root) {
       const text = readWorkflow(c.workflow);
       if (text === null) return err(`${at} workflow ${c.workflow} does not exist`);
       if (!jobIds(text).includes(c.job)) return err(`${at} ${c.workflow} has no job "${c.job}"`);
-      if (c.advisory !== true && runsOnEveryPullRequest(text) && !jobIsConditional(text, c.job)) blocking++;
+      if (c.advisory !== true && runsOnEveryPullRequest(text) && !jobIsConditional(text, c.job) && !jobContinuesOnError(text, c.job)) blocking++;
     });
 
     if (f.status === 'enforced' && blocking === 0) {
-      err('is "enforced" but no listed blocking job runs on every pull request or merge-queue run (scheduled, path-filtered, conditional, advisory and by-hand checks do not count)');
+      err('is "enforced" but no listed blocking job runs on every pull request or merge-queue run (scheduled, path-filtered, conditional, continue-on-error, advisory and by-hand checks do not count)');
     }
     if ((f.status === 'partial' || f.status === 'missing') && f.issue === null) {
       err(`is "${f.status}" and names no issue that owns the gap`);
@@ -283,13 +290,25 @@ export function validate(manifest, root) {
 
 const cell = (s) => String(s).replace(/\|/g, '\\|').replace(/\n/g, ' ');
 
-export function renderTable(manifest) {
+// The marker a check carries in the table: by hand, advisory, or conditional.
+export function checkMarker(c, root) {
+  if (c.command !== undefined) return 'by hand';
+  if (c.advisory) return 'advisory';
+  const path = join(root, c.workflow);
+  const text = existsSync(path) ? readFileSync(path, 'utf8') : '';
+  if (jobContinuesOnError(text, c.job)) return 'advisory';
+  if (jobIsConditional(text, c.job)) return 'conditional';
+  return null;
+}
+
+export function renderTable(manifest, root) {
   const rows = manifest.families.map((f) => {
     const checks = (f.checks || []).map((c) => {
       const what = c.command !== undefined
-        ? `\`${c.command}\` (by hand)`
+        ? `\`${c.command}\``
         : `\`${c.workflow.replace(/^\.github\/workflows\//, '')}\` › \`${c.job}\``;
-      return c.advisory ? `${what} (advisory)` : what;
+      const marker = checkMarker(c, root);
+      return marker ? `${what} (${marker})` : what;
     });
     return `| ${cell(f.name)} (\`${f.id}\`) | ${f.required ? 'yes' : 'no'} | **${f.status}** | ${checks.length ? checks.join('<br>') : '—'} | ${f.issue ?? '—'} | ${cell(f.note ?? '')} |`;
   });
@@ -307,7 +326,11 @@ export function renderTable(manifest) {
     '- **enforced**: a listed job runs on every pull request or merge-queue run, with no job-level condition, and fails it.',
     '- **partial**: something runs, but not on every change or not over the whole family. The issue closes the gap.',
     '- **missing**: nothing runs. The issue builds it.',
-    '- **advisory**: the job runs but does not fail on a finding.',
+    '- **advisory**: the job runs but does not fail on a finding (or has job-level `continue-on-error`).',
+    '- **conditional**: a job-level `if:` keeps the job off some runs (for example the merge queue or pull requests).',
+    '',
+    '`enforced` says a blocking job exists and runs on pull requests. It does not say the job is a required',
+    'check of the branch ruleset, nor that it was green on a given commit: the release candidate verifier reads that (#1613).',
     '',
     `${count('enforced')} enforced · ${count('partial')} partial · ${count('missing')} missing, of ${manifest.families.length} families.`,
     '',
@@ -341,11 +364,15 @@ export function main(argv, defaultRoot) {
   }
 
   for (const f of manifest.families) {
-    const jobs = (f.checks || []).map((c) => (c.command !== undefined ? c.command : `${c.workflow.replace(/^\.github\/workflows\//, '')}#${c.job}${c.advisory ? '(advisory)' : ''}`));
+    const jobs = (f.checks || []).map((c) => {
+      const marker = checkMarker(c, root);
+      const what = c.command !== undefined ? c.command : `${c.workflow.replace(/^\.github\/workflows\//, '')}#${c.job}`;
+      return marker ? `${what}(${marker})` : what;
+    });
     out.push(`✓ ${f.id.padEnd(15)} ${f.status.padEnd(9)} ${f.required ? 'required' : 'optional'}  ${f.issue ?? '-'}  ${jobs.join(', ') || '-'}`);
   }
 
-  const table = renderTable(manifest);
+  const table = renderTable(manifest, root);
   const tablePath = join(root, TABLE);
   if (write) {
     mkdirSync(dirname(tablePath), { recursive: true });
