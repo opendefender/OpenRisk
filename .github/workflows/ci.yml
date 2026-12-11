@@ -80,6 +80,22 @@ jobs:
           node --test scripts/ci/check-handler-db-ceiling.test.mjs
           node scripts/ci/check-handler-db-ceiling.mjs
 
+      # #1612: release/gates.yaml names a workflow file and job id for every
+      # release gate. Renaming or deleting a listed job, or calling a family
+      # enforced with no blocking job behind it, fails here, as does a
+      # docs/release/GATES.md that is not the table the manifest generates
+      # (`node scripts/release/check-gates-manifest.mjs --write`).
+      - name: Release gate manifest matches the workflows
+        run: |
+          node --test scripts/release/check-gates-manifest.test.mjs
+          node scripts/release/check-gates-manifest.mjs
+
+      # #1613: the release candidate verifier, run by hand by the owner on the
+      # staging SHA (docs/release/CHECKLIST.md). Only its tests run here, on
+      # recorded API payloads; it never queries GitHub from CI.
+      - name: Release candidate verifier tests
+        run: node --test scripts/release/verify-rc.test.mjs
+
       # #405: every path and Go test the README cites as evidence must exist.
       - name: README cited paths exist
         run: |

@@ -29,6 +29,51 @@ OpenRisk includes a comprehensive CI/CD pipeline using GitHub Actions to ensure 
 - Pushes to GitHub Container Registry (GHCR)
 - Only on main/stag branch
 
+## Release gates
+
+[`release/gates.yaml`](../release/gates.yaml) lists the eleven test families a release
+candidate must have passed before `staging` is merged into `master` (#233), with the workflow
+job behind each one and an honest status: `enforced`, `partial` or `missing`. The table is
+generated into [`docs/release/GATES.md`](release/GATES.md).
+
+`scripts/release/check-gates-manifest.mjs` runs in **Backend Lint & Format** (`ci.yml`) on
+every pull request. It fails when:
+
+- a family is absent, listed twice or unknown;
+- a listed workflow file or job id does not exist, so renaming a listed job fails the PR;
+- a family is `enforced` with no non-advisory job that runs on every pull request or
+  merge-queue run (a schedule, a path filter, a job-level `if:` other than `always()`, a
+  job-level `continue-on-error: true` or a command run by hand does not count);
+- a `partial` or `missing` family names no issue that owns the gap;
+- `docs/release/GATES.md` differs from what the manifest generates.
+
+After changing the manifest or renaming a listed job:
+
+```bash
+node scripts/release/check-gates-manifest.mjs --write   # regenerate the table
+node --test scripts/release/check-gates-manifest.test.mjs
+```
+
+The check proves the jobs exist and run on pull requests. It does not check that a job is a
+required check of the branch ruleset, nor read a candidate's check results; the release
+candidate verifier does that.
+
+### Release candidate verifier
+
+`scripts/release/verify-rc.mjs <sha> --ref origin/develop` (#1613) reads, for one exact commit,
+the Actions jobs of every workflow file the manifest lists and the `staging-verified` commit
+status (D-100), and prints PASS, EXCUSED or FAIL per required gate. A job passes only when it is
+green in every run of that commit in which it ran. The manifest, workflows and exceptions are
+read from the committed tree of `--ref`, not from the working tree. A gate is excused only by a well-formed,
+unexpired file in [`release/exceptions/`](../release/exceptions/README.md) naming an approver,
+an expiry at most 14 days after filing and a follow-up issue. It exits `0` when every gate is
+PASS or EXCUSED, `1` otherwise.
+
+It is run by the owner before merging `staging` into `master`, as step 1 of
+[`docs/release/CHECKLIST.md`](release/CHECKLIST.md). No workflow runs it and it blocks no merge
+(D-101). CI runs only its tests (`node --test scripts/release/verify-rc.test.mjs`, in **Backend
+Lint & Format**), on API payloads recorded from real commits.
+
 ## Running Locally
 
 ### Prerequisites
