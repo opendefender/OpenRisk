@@ -635,6 +635,135 @@ func (s *Service) Delete(ctx context.Context, tenantID, id uuid.UUID) error {
 }
 
 // =============================================================================
+// Versions (#1626)
+// =============================================================================
+
+// ReplaceFileInput is a corrected file for an existing evidence.
+type ReplaceFileInput struct {
+	Filename string
+	Content  io.Reader
+	Actor    uuid.UUID
+}
+
+// ReplaceFile files a new version of an evidence: a new row that copies the
+// title, type, description, external link, expiry (when still in the future)
+// and ownership of the current version and its control links, with the new
+// file's own SHA-256 and the replacement instant as its collection date. The
+// review verdict and source are those of a fresh human upload (accepted,
+// manual): a verdict on the old file says nothing about the new one.
+//
+// The old version keeps its row, file, hash and links; it is only marked
+// superseded, in the same transaction that creates the new row, and from then
+// on it no longer covers a control. Only the current version can be replaced:
+// replacing a superseded one is ErrConflict. A rejected file or a failed
+// storage write leaves the old version untouched; a failed row write deletes
+// the blob it had just stored, so no orphan remains.
+func (s *Service) ReplaceFile(ctx context.Context, tenantID, id uuid.UUID, in ReplaceFileInput) (*domain.Evidence, error) {
+	if tenantID == uuid.Nil {
+		return nil, domain.NewUnauthorizedError("tenant context is required")
+	}
+	if in.Content == nil {
+		return nil, domain.NewValidationError("a file is required")
+	}
+	prev, err := s.repo.GetByID(ctx, tenantID, id)
+	if err != nil {
+		return nil, err
+	}
+	if prev == nil {
+		return nil, domain.NewNotFoundError("evidence", id)
+	}
+	if prev.SupersededAt != nil {
+		return nil, domain.NewEvidenceSupersededError(id)
+	}
+
+	// The bytes are validated and hashed before anything is written (#1316, #554).
+	file, err := fileupload.Evidence.Read(in.Content)
+	if err != nil {
+		return nil, fileValidationError(err)
+	}
+
+	now := s.now()
+	next := &domain.Evidence{
+		ID:           uuid.New(),
+		TenantID:     tenantID,
+		Title:        prev.Title,
+		Type:         prev.Type,
+		Description:  prev.Description,
+		ExternalURL:  prev.ExternalURL,
+		Filename:     strings.TrimSpace(in.Filename),
+		CollectedAt:  now,
+		ValidUntil:   prev.ValidUntil,
+		// The verdict on the old file is not a verdict on this one: the new file
+		// takes the default of any human upload (POST /evidence), and a person
+		// uploading is a manual source whatever produced the old version.
+		Review:    domain.EvidenceReviewAccepted,
+		Source:    domain.EvidenceSourceManual,
+		Ownership: prev.Ownership,
+
+		ContentHash:   domain.ContentHashOf(file.Data),
+		HashAlgorithm: domain.HashAlgorithmSHA256,
+		// A file a person uploads is a manual upload, whatever the old version was.
+		CollectionMethod: domain.CollectionManualUpload,
+	}
+	if next.Filename == "" {
+		next.Filename = prev.Filename
+	}
+	if next.ValidUntil != nil && !next.ValidUntil.After(now) {
+		// The old expiry has passed: the new file starts with none rather than
+		// being filed already expired. The owner sets one with PATCH.
+		next.ValidUntil = nil
+	}
+	if in.Actor != uuid.Nil {
+		actor := in.Actor
+		next.CollectedBy = &actor
+		next.CollectorKind = domain.CollectorUser
+		next.CollectorRef = actor.String()
+	}
+	next.ApplyRecordDefaults()
+	if err := next.ValidateRecord(); err != nil {
+		return nil, err
+	}
+
+	key, err := s.storage.Save(ctx, tenantID, "evidence"+file.Extension, file.Reader())
+	if err != nil {
+		return nil, domain.NewInternalError("failed to store evidence file: " + err.Error())
+	}
+	next.FileRef = key
+
+	var linkedBy *uuid.UUID
+	if in.Actor != uuid.Nil {
+		actor := in.Actor
+		linkedBy = &actor
+	}
+	if err := s.repo.CreateVersion(ctx, prev, next, linkedBy, now); err != nil {
+		// Never leave an orphaned blob behind a version that was not recorded.
+		_ = s.storage.Delete(ctx, key)
+		return nil, err
+	}
+	return s.decorateOne(ctx, tenantID, next)
+}
+
+// Versions returns every live version of the chain the evidence belongs to,
+// oldest first, decorated like any other read (hash, collection date,
+// uploader, superseded_at). Another tenant's id is ErrNotFound.
+func (s *Service) Versions(ctx context.Context, tenantID, id uuid.UUID) ([]domain.Evidence, error) {
+	if tenantID == uuid.Nil {
+		return nil, domain.NewUnauthorizedError("tenant context is required")
+	}
+	items, err := s.repo.ListVersions(ctx, tenantID, id)
+	if err != nil {
+		return nil, err
+	}
+	if len(items) == 0 {
+		return nil, domain.NewNotFoundError("evidence", id)
+	}
+	if err := s.decorateMany(ctx, tenantID, items); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+// =============================================================================
 // Linking
 // =============================================================================
 

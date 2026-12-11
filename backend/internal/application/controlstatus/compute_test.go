@@ -311,3 +311,24 @@ func TestCompute_SourcesAreCappedAndSaySo(t *testing.T) {
 	assert.True(t, got.Truncated)
 	assert.Equal(t, MaxSources+7, got.Counted, "the percentage still reads every signal")
 }
+
+// A superseded evidence version (#1626) is not proof for the status engine
+// either: covers agrees with domain.Evidence.Covers on it.
+func TestCovers_SupersededVersionDoesNotCover(t *testing.T) {
+	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	before, after := now.Add(-time.Hour), now.Add(time.Hour)
+	for name, tc := range map[string]struct {
+		at   *time.Time
+		want bool
+	}{
+		"current":                {nil, true},
+		"superseded before now":  {&before, false},
+		"superseded exactly now": {&now, false},
+		"superseded only later":  {&after, true},
+	} {
+		in := EvidenceInput{Review: domain.EvidenceReviewAccepted, SupersededAt: tc.at}
+		if got := covers(in, now); got != tc.want {
+			t.Errorf("%s: covers = %v, want %v", name, got, tc.want)
+		}
+	}
+}

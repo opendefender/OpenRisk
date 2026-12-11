@@ -89,6 +89,10 @@ func TestEvidence_Covers(t *testing.T) {
 		{"expired does not cover", Evidence{Review: EvidenceReviewAccepted, ValidUntil: evTime(now.Add(-24 * time.Hour))}, false},
 		{"rejected does not cover", Evidence{Review: EvidenceReviewRejected}, false},
 		{"pending does not cover", Evidence{Review: EvidenceReviewPending}, false},
+		// #1626: a replaced version is history, not proof; the boundary is strict.
+		{"superseded does not cover", Evidence{Review: EvidenceReviewAccepted, SupersededAt: evTime(now.Add(-time.Hour))}, false},
+		{"superseded exactly now does not cover", Evidence{Review: EvidenceReviewAccepted, SupersededAt: evTime(now)}, false},
+		{"superseded only later still covers now", Evidence{Review: EvidenceReviewAccepted, SupersededAt: evTime(now.Add(time.Hour))}, true},
 	}
 
 	for _, tc := range cases {

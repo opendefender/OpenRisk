@@ -1800,6 +1800,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/evidence/{evidenceId}/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the version chain of an evidence, oldest first
+         * @description Every live version of the chain the evidence belongs to, whichever
+         *     version's id is given, oldest first. Each entry carries its own
+         *     `content_hash`, `collected_at`, `collected_by` and `superseded_at`
+         *     (null on the current version).
+         */
+        get: operations["listEvidenceVersions"];
+        put?: never;
+        /**
+         * Replace an evidence file with a new version, keeping the old one
+         * @description Creates a new evidence record that copies the title, type, description,
+         *     external link, future expiry, ownership and control links of the current
+         *     version, with the uploaded file's own server-computed SHA-256. The old
+         *     version keeps its record, file and hash, gets `superseded_at`, and no
+         *     longer counts as coverage. Both happen in one transaction. Only the
+         *     current version can be replaced.
+         */
+        post: operations["createEvidenceVersion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/compliance/evidences/{evidenceId}": {
         parameters: {
             query?: never;
@@ -3261,6 +3293,16 @@ export interface components {
             /** @enum {string} */
             readonly collector_kind?: "user" | "connector" | "job";
             readonly collector_ref?: string;
+            /**
+             * Format: uuid
+             * @description The version this record replaced; null on a first version
+             */
+            readonly supersedes_id?: string | null;
+            /**
+             * Format: date-time
+             * @description When a newer version replaced this one; null on the current version, which alone counts as coverage
+             */
+            readonly superseded_at?: string | null;
         };
         /** @description One thing the caller needs to act on. Assembled on read from an existing record; it has no table of its own and no lifecycle. */
         ActionItem: {
@@ -11634,6 +11676,125 @@ export interface operations {
              *     audit event is recorded best-effort for the tenant.
              */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    listEvidenceVersions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                evidenceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The chain, oldest first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["EvidenceRecord"][];
+                    };
+                };
+            };
+            /** @description No tenant or user in the session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing `compliance:evidences:read` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not found in the caller's organization (also for another tenant's id) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    createEvidenceVersion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                evidenceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": {
+                    /** Format: binary */
+                    file: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The new current version */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvidenceRecord"];
+                };
+            };
+            /** @description No file, an empty file, or a file type that is not allowed */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No tenant or user in the session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing `compliance:evidences:create` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not found in the caller's organization (also for another tenant's id) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /**
+             * @description The evidence was already replaced by a newer version; body `code` is
+             *     `evidence_superseded`. Nothing is written.
+             */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The file is larger than the upload limit */
+            413: {
                 headers: {
                     [name: string]: unknown;
                 };

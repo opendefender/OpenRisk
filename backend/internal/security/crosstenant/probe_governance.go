@@ -44,6 +44,8 @@ var workflowProbes = []Probe{
 	del("/api/v1/evidence/:evidenceId", KindEvidence),
 	post("/api/v1/evidence/:evidenceId/links", `{"control_ids":["{{control}}"]}`, KindEvidence, KindControl),
 	post("/api/v1/evidence/:evidenceId/review", `{"decision":"accepted"}`, KindEvidence),
+	get("/api/v1/evidence/:evidenceId/versions", KindEvidence),
+	upload(post("/api/v1/evidence/:evidenceId/versions", `{}`, KindEvidence)),
 
 	list("/api/v1/compliance/frameworks", KindFramework),
 	get("/api/v1/compliance/frameworks/:frameworkId", KindFramework),
