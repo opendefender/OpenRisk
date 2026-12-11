@@ -175,6 +175,8 @@ func (r *ActionCenterRepository) ExpiringEvidence(tenantID uuid.UUID, now time.T
 	err := r.db.
 		Where("tenant_id = ?", tenantID).
 		Where("valid_until IS NOT NULL AND valid_until < ?", now.Add(domain.EvidenceExpiryWindow)).
+		// A replaced version is not the proof anyone has to refresh (#1626).
+		Where("superseded_at IS NULL").
 		Order("valid_until ASC").
 		Limit(limit).
 		Find(&rows).Error

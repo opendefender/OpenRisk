@@ -63,6 +63,8 @@ type EvidenceInput struct {
 	CollectedAt time.Time
 	FileRef     string
 	ContentHash string
+	// SupersededAt is set once a newer version replaced this evidence (#1626).
+	SupersededAt *time.Time
 }
 
 // TestInput is one in-scope test: a live test of a live, not retired
@@ -246,10 +248,10 @@ func userEntered(s canonical.Source) bool {
 	return !known || class == canonical.ClassUserEntered
 }
 
-// covers is Evidence.Covers at now (accepted, unexpired) plus D-118 point 8's
+// covers is Evidence.Covers at now (accepted, unexpired, not superseded) plus D-118 point 8's
 // integrity rule: a file counts only with a content hash.
 func covers(e EvidenceInput, now time.Time) bool {
-	probe := domain.Evidence{Review: e.Review, ValidUntil: e.ValidUntil}
+	probe := domain.Evidence{Review: e.Review, ValidUntil: e.ValidUntil, SupersededAt: e.SupersededAt}
 	if !probe.Covers(now) {
 		return false
 	}

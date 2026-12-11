@@ -70,15 +70,16 @@ type resultRead struct {
 }
 
 type evidenceRead struct {
-	FromType    string
-	FromID      uuid.UUID
-	Qualifier   uuid.UUID
-	ID          uuid.UUID
-	Review      string
-	ValidUntil  *time.Time
-	CollectedAt time.Time
-	FileRef     string
-	ContentHash string
+	FromType     string
+	FromID       uuid.UUID
+	Qualifier    uuid.UUID
+	ID           uuid.UUID
+	Review       string
+	ValidUntil   *time.Time
+	CollectedAt  time.Time
+	FileRef      string
+	ContentHash  string
+	SupersededAt *time.Time
 }
 
 type exceptionRead struct {
@@ -189,7 +190,7 @@ func load(ctx context.Context, db *gorm.DB, tenantID, controlID uuid.UUID, now t
 	// not read, so evidence on history counts for nothing.
 	var evs []evidenceRead
 	q := db.WithContext(ctx).Table(TableCanonicalEdges+" e").
-		Select("e.from_type, e.from_id, e.qualifier, ev.id, ev.review, ev.valid_until, ev.collected_at, ev.file_ref, ev.content_hash").
+		Select("e.from_type, e.from_id, e.qualifier, ev.id, ev.review, ev.valid_until, ev.collected_at, ev.file_ref, ev.content_hash, ev.superseded_at").
 		Joins("JOIN evidences ev ON ev.id = e.to_id AND ev.tenant_id = e.tenant_id AND ev.deleted_at IS NULL").
 		Where("e.tenant_id = ? AND e.verb = ? AND e.to_type = ? AND ev.tenant_id = ?",
 			tenantID, string(canonical.VerbEvidencedBy), string(canonical.TypeEvidence), tenantID)
@@ -211,7 +212,7 @@ func load(ctx context.Context, db *gorm.DB, tenantID, controlID uuid.UUID, now t
 	for _, e := range evs {
 		in := app.EvidenceInput{
 			ID: e.ID, Review: domain.EvidenceReview(e.Review), ValidUntil: e.ValidUntil, CollectedAt: e.CollectedAt.UTC(),
-			FileRef: e.FileRef, ContentHash: e.ContentHash,
+			FileRef: e.FileRef, ContentHash: e.ContentHash, SupersededAt: e.SupersededAt,
 		}
 		switch e.FromType {
 		case string(canonical.TypeControl):

@@ -11,6 +11,30 @@ No open decision on 2026-12-09.
 
 ## Resolved
 
+### D-142 — A new version of a rejected evidence file starts pending, not accepted (#1626) · decided 2026-12-11
+**Decided (agent, 2026-12-11)** — #1626, raised by the devsecops review (LOW). Recorded
+under D-089 so the owner can overturn it.
+
+**Question** — `POST /evidence/:id/versions` files a corrected file as a new row. Which
+review verdict does that row start with?
+
+**Options**
+1. Always `accepted`, the default of any human upload (`POST /evidence`). Simple, but a
+   reviewer's rejection disappears without anyone deciding it: the uploader posts any
+   file and the control is covered again.
+2. Carry the old verdict over. Wrong both ways: a verdict on one file says nothing about
+   another, and an accepted verdict would vouch for bytes nobody looked at.
+3. **Chosen:** `accepted`, except when the replaced version was `rejected`: then the new
+   one starts `pending` and covers nothing until a reviewer accepts it.
+
+**Reason** — a rejection is a reviewer's act. Undoing it takes another review, not an
+upload. This gives no new privilege, since `PATCH` and `POST /evidence` already let a
+holder of `compliance:evidences:create` file accepted evidence, but the override then has
+to be explicit and is recorded as such. The note and reviewer of the rejection stay on the
+old version, which is kept. Code: `ReplaceFile` in
+`backend/internal/application/evidence/usecases.go`; tests
+`TestReplaceFile_FreshVerdictAndNoLapsedExpiry`, `TestReplaceFile_AcceptedStaysAccepted`.
+
 ### D-141 — The organisation purge reads its tables from the live schema, cancels the subscription, keeps invoices, the audit trail and the request as proof (#1533) · decided 2026-12-09
 **Decided (agent, 2026-12-09)** — #1533. Tenant isolation and erasure design, recorded
 under D-089 so the owner can overturn it.

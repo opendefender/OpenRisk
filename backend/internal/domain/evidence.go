@@ -163,6 +163,17 @@ type Evidence struct {
 	Source       EvidenceSource `gorm:"type:varchar(20);not null;default:'manual';index" json:"source"`
 	SourceDetail string         `gorm:"size:255;not null;default:''" json:"source_detail"`
 
+	// ---- Version chain (#1626) ----
+
+	// SupersedesID names the version this row replaced; nil on a first version.
+	// The unique index keeps a chain linear: a version is replaced at most once.
+	SupersedesID *uuid.UUID `gorm:"type:uuid;uniqueIndex:uq_evidences_supersedes_id" json:"supersedes_id"`
+	// SupersededAt is when a newer version replaced this one; nil while it is the
+	// current version. A superseded row keeps its file and hash untouched but no
+	// longer covers any control (see Covers). Written only by the repository's
+	// CreateVersion, never by Update.
+	SupersededAt *time.Time `gorm:"index:idx_evidences_superseded_at" json:"superseded_at"`
+
 	// ---- Record integrity (#554) ----
 
 	// ContentHash is the SHA-256 (lower-case hex) of the exact bytes saved,
@@ -280,9 +291,22 @@ func (e *Evidence) EffectiveStatus(now time.Time) EvidenceStatus {
 // difference between a document store and a GRC tool: a control whose only proof
 // went stale must fall back out of "implemented", not sit there claiming coverage
 // on the strength of a file that was uploaded once.
+//
+// A version replaced at or before now does not cover either (#1626): the
+// current version answers for the control, the old one stays on record only.
+// The SQL twins of this predicate read `superseded_at IS NULL OR superseded_at
+// > asOf`; TestEvidenceCoverage_PredicatesAgree pins every one of them to it.
 func (e *Evidence) Covers(now time.Time) bool {
+	if e.IsSupersededAt(now) {
+		return false
+	}
 	s := e.EffectiveStatus(now)
 	return s == EvidenceStatusValid || s == EvidenceStatusExpiring
+}
+
+// IsSupersededAt reports whether a newer version had replaced this one at now.
+func (e *Evidence) IsSupersededAt(now time.Time) bool {
+	return e.SupersededAt != nil && !e.SupersededAt.After(now)
 }
 
 // DaysUntil returns whole calendar days until expiry (negative once past), or nil
@@ -375,4 +399,14 @@ type EvidenceRepository interface {
 	ListExpiring(ctx context.Context, now time.Time, window time.Duration, limit int) ([]Evidence, error)
 	// MarkReminded stamps the reminder time.
 	MarkReminded(ctx context.Context, tenantID, id uuid.UUID, at time.Time) error
+
+	// CreateVersion records next as the version that replaces prev (#1626), in
+	// one transaction: prev gets superseded_at = at only if it is still current
+	// (otherwise ErrConflict and nothing is written), next is created with
+	// supersedes_id = prev.ID, and every control link of prev is copied to next.
+	// prev's row, links and file are otherwise left untouched.
+	CreateVersion(ctx context.Context, prev, next *Evidence, linkedBy *uuid.UUID, at time.Time) error
+	// ListVersions returns the live versions of the chain the given evidence
+	// belongs to, oldest first. Empty when the evidence is not the tenant's.
+	ListVersions(ctx context.Context, tenantID, id uuid.UUID) ([]Evidence, error)
 }

@@ -65,7 +65,38 @@ func PrepareForAutoMigrate(db *gorm.DB) error {
 	if err := prepareEvidenceRecordIntegrity(db); err != nil {
 		return fmt.Errorf("evidences: %w", err)
 	}
+	if err := prepareEvidenceVersions(db); err != nil {
+		return fmt.Errorf("evidences: %w", err)
+	}
 	return nil
+}
+
+// prepareEvidenceVersions mirrors migrations/0092_evidence_versions (#1626): the
+// two nullable version-chain columns and their indexes. There is no backfill, so
+// AutoMigrate would add the same columns alone; the mirror is kept so the unique
+// index that keeps a chain linear exists under the same name whichever layer
+// built the schema. Idempotent; a no-op outside Postgres and on a fresh database.
+func prepareEvidenceVersions(db *gorm.DB) error {
+	db = tenantguard.CrossTenant(db, "boot schema preparation maintains every tenant before any session exists")
+	if db.Dialector.Name() != "postgres" {
+		return nil
+	}
+	if !db.Migrator().HasTable("evidences") || db.Migrator().HasColumn("evidences", "supersedes_id") {
+		return nil
+	}
+	return db.Transaction(func(tx *gorm.DB) error {
+		for _, stmt := range []string{
+			`ALTER TABLE evidences ADD COLUMN IF NOT EXISTS supersedes_id uuid`,
+			`ALTER TABLE evidences ADD COLUMN IF NOT EXISTS superseded_at timestamptz`,
+			`CREATE UNIQUE INDEX IF NOT EXISTS uq_evidences_supersedes_id ON evidences (supersedes_id)`,
+			`CREATE INDEX IF NOT EXISTS idx_evidences_superseded_at ON evidences (superseded_at)`,
+		} {
+			if err := tx.Exec(stmt).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 // prepareEvidenceRecordIntegrity adds the record-integrity columns of evidences
