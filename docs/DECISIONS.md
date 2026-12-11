@@ -11,6 +11,39 @@ No open decision on 2026-12-09.
 
 ## Resolved
 
+### D-142 — Backup, restore scope, RPO/RTO targets and evidence sealing for the launch gate (#320) · decided 2026-12-11
+**Decided (po-openrisk, 2026-12-11, D-089)** — #320 is split into #1626 to #1631. Nothing here
+spends money or is irreversible: the off-site storage and VPS cost is the owner's under D-137
+and is bought through #1591; the code is provider-agnostic.
+
+1. **Targets, not guarantees.** RPO **24 hours** (nightly backup), RTO **8 hours** for a
+   whole-instance loss, on the single-VPS hosted launch and on self-hosted installs following
+   the runbook. #488 replaces the RTO target with a measured time; until a dated restore report
+   exists the claim row stays `PARTIAL`. Backup retention 30 days, the 3 newest always kept.
+   Out of V1: multi-region, point-in-time recovery (WAL archiving).
+2. **Restore is whole-instance only.** A per-tenant restore into a live database can overwrite
+   or mix two tenants' rows, so it is not offered. The restore drill (#1630) runs in a throwaway
+   project and never touches the live stack.
+3. **Backups are encrypted with `age` before leaving the machine**, and the off-site push is a
+   provider-agnostic command (`BACKUP_PUSH_CMD`), so the provider chosen in #1591 needs no code
+   change. `age` is a command-line tool of the operator, not a Go dependency.
+4. **Helm backup is not provided in V1.** `backup:` in `helm/openrisk/values.yaml` and
+   `helm/values-prod.yaml` describes a schedule no template implements; #1629 removes it.
+5. **Evidence is sealed** when it is linked to a control of a framework that has a
+   `ComplianceAudit` of the same tenant in `in_progress` or `completed`. Derived on read, never
+   stored. Sealed evidence cannot be deleted, edited or unlinked from that control; it can be
+   reviewed, linked further, downloaded and replaced by a new version (#1627, #1626).
+6. **A periodic integrity sweep is in scope of #320**, every 24 hours, `0` disables (#1628).
+   This answers question 2 of #1456; WORM / object-lock storage and retention stay with #380.
+
+**Options considered** — RPO 1 hour with WAL archiving (rejected for V1: needs a second
+storage target and a restore path nobody has timed); per-tenant restore (rejected, point 2);
+sealing at upload (rejected: it would block correcting a wrong file before any audit starts).
+
+**Overturn by** — the owner, in `/decide`. A measured restore slower than 8 hours reopens point 1.
+
+**Raised by** — refinement of #320 on 2026-12-11. Related: #488, #1591, #380, #1456, #1450.
+
 ### D-141 — The organisation purge reads its tables from the live schema, cancels the subscription, keeps invoices, the audit trail and the request as proof (#1533) · decided 2026-12-09
 **Decided (agent, 2026-12-09)** — #1533. Tenant isolation and erasure design, recorded
 under D-089 so the owner can overturn it.
