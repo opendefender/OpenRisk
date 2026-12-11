@@ -14,8 +14,9 @@ package crosstenant
 // created through the API; none is seeded by SQL, so SQLSeeds stays empty.
 //
 // The live test TestCrossTenant_Automation_Bulk_Notifications_Reports (suite_ops_test.go)
-// runs exactly these rows, one subtest per route. TestCrossTenant skips them
-// (see opsProbeSet) so each is run once, not twice.
+// runs exactly these rows, one subtest per route. TestCrossTenant leaves them
+// out, so the Bearer suite runs each once; TestCrossTenant_CookieSession and
+// TestCrossTenant_TwoTenantPrincipal run them too (#1601).
 
 const (
 	// KindDryRun is a finished dry-run trace of a rule; the id is minted by the
