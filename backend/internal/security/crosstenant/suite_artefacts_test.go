@@ -31,13 +31,20 @@ func TestCrossTenant_Artefacts(t *testing.T) {
 	}
 	h.seedBoth(t)
 	h.runProbes(t, artefactProbes, nil)
+	h.assistantScenario(t)
+}
 
-	// POST /ai/assistant/query names no id: it searches the caller's register
-	// for the question's words. Each tenant gets a risk titled with its canary
-	// and a shared search word; the question is that word alone, so the strip of
-	// supplied values never hides a canary. B's answer and A's answer must each
-	// cite their own tenant's risk (the controls: the search works), and A's must
-	// hold nothing of B's.
+// POST /ai/assistant/query names no id: it searches the caller's register
+// for the question's words. Each tenant gets a risk titled with its canary
+// and a shared search word; the question is that word alone, so the strip of
+// supplied values never hides a canary. B's answer and A's answer must each
+// cite their own tenant's risk (the controls: the search works), and A's must
+// hold nothing of B's.
+//
+// The cookie-session and two-tenant runs run it again (#1601): an assistant that
+// searched every org of the user instead of the active tenant would cite B's
+// risk there.
+func (h *harness) assistantScenario(t *testing.T) {
 	t.Run("ai/assistant-query", func(t *testing.T) {
 		word := "zebra" + randHex(4)
 		for _, p := range []*principal{h.A, h.B} {

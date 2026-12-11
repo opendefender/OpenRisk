@@ -140,6 +140,14 @@ fi
 chmod 600 .env
 
 # --- 6. Bring the stack up ---------------------------------------------------
+# The uploads move first (#1502): `up` below recreates the backend container,
+# and an older install still holds its evidence files in that container's
+# layer. Idempotent, and a no-op on a fresh install beyond writing its marker.
+# If it fails, stop here: recreating the container would lose those files.
+log "Moving uploaded files into the openrisk_uploads volume (once) ..."
+bash "$ROOT/scripts/migrate-uploads.sh" ||
+  die "The uploads migration failed; the stack was NOT recreated, so no file is lost. Fix the cause above and re-run."
+
 log "Building and starting the stack (this can take a few minutes on first run) ..."
 $DC up -d --build
 
