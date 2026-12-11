@@ -365,6 +365,11 @@ func (s *Service) List(ctx context.Context, tenantID uuid.UUID, f domain.Evidenc
 	now := s.now()
 	var sum StatusSummary
 	for i := range all {
+		// A replaced version is on record, not in play (#1626): it would
+		// otherwise inflate the expired and expiring tabs once its file was corrected.
+		if all[i].IsSupersededAt(now) {
+			continue
+		}
 		switch all[i].EffectiveStatus(now) {
 		case domain.EvidenceStatusValid:
 			sum.Valid++
@@ -650,7 +655,8 @@ type ReplaceFileInput struct {
 // and ownership of the current version and its control links, with the new
 // file's own SHA-256 and the replacement instant as its collection date. The
 // review verdict and source are those of a fresh human upload (accepted,
-// manual): a verdict on the old file says nothing about the new one.
+// manual): a verdict on the old file says nothing about the new one. The one
+// exception is a rejected old version: its replacement starts pending (D-142).
 //
 // The old version keeps its row, file, hash and links; it is only marked
 // superseded, in the same transaction that creates the new row, and from then
@@ -684,15 +690,15 @@ func (s *Service) ReplaceFile(ctx context.Context, tenantID, id uuid.UUID, in Re
 
 	now := s.now()
 	next := &domain.Evidence{
-		ID:           uuid.New(),
-		TenantID:     tenantID,
-		Title:        prev.Title,
-		Type:         prev.Type,
-		Description:  prev.Description,
-		ExternalURL:  prev.ExternalURL,
-		Filename:     strings.TrimSpace(in.Filename),
-		CollectedAt:  now,
-		ValidUntil:   prev.ValidUntil,
+		ID:          uuid.New(),
+		TenantID:    tenantID,
+		Title:       prev.Title,
+		Type:        prev.Type,
+		Description: prev.Description,
+		ExternalURL: prev.ExternalURL,
+		Filename:    strings.TrimSpace(in.Filename),
+		CollectedAt: now,
+		ValidUntil:  prev.ValidUntil,
 		// The verdict on the old file is not a verdict on this one: the new file
 		// takes the default of any human upload (POST /evidence), and a person
 		// uploading is a manual source whatever produced the old version.
@@ -707,6 +713,11 @@ func (s *Service) ReplaceFile(ctx context.Context, tenantID, id uuid.UUID, in Re
 	}
 	if next.Filename == "" {
 		next.Filename = prev.Filename
+	}
+	if prev.Review == domain.EvidenceReviewRejected {
+		// D-142: a reviewer's rejection is not undone by an upload. The new file
+		// waits for a review, so it covers nothing until someone accepts it.
+		next.Review = domain.EvidenceReviewPending
 	}
 	if next.ValidUntil != nil && !next.ValidUntil.After(now) {
 		// The old expiry has passed: the new file starts with none rather than
@@ -737,7 +748,12 @@ func (s *Service) ReplaceFile(ctx context.Context, tenantID, id uuid.UUID, in Re
 	}
 	if err := s.repo.CreateVersion(ctx, prev, next, linkedBy, now); err != nil {
 		// Never leave an orphaned blob behind a version that was not recorded.
-		_ = s.storage.Delete(ctx, key)
+		// The cleanup outlives a cancelled request: a client that hung up is the
+		// likeliest reason the write failed.
+		if delErr := s.storage.Delete(context.WithoutCancel(ctx), key); delErr != nil {
+			log.Error().Err(delErr).Str("tenant_id", tenantID.String()).Str("evidence_id", next.ID.String()).
+				Msg("evidence version: failed to delete the blob of an unrecorded version")
+		}
 		return nil, err
 	}
 	return s.decorateOne(ctx, tenantID, next)

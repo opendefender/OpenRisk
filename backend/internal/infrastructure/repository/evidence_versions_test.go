@@ -330,3 +330,23 @@ func TestEvidenceRepo_ListExpiring_SkipsSuperseded(t *testing.T) {
 	require.Len(t, due, 1)
 	assert.Equal(t, e2.ID, due[0].ID)
 }
+
+// The action center does not ask anyone to refresh a version already replaced.
+func TestActionCenterRepo_ExpiringEvidence_SkipsSuperseded(t *testing.T) {
+	repo, db := setupEvidenceRepo(t)
+	ctx := context.Background()
+	tenant := uuid.New()
+	now := time.Now()
+	soon := now.Add(48 * time.Hour)
+	e1 := seedVersionedEvidence(t, db, repo, tenant, "h1")
+	require.NoError(t, db.Model(&domain.Evidence{}).Where("id = ?", e1.ID).UpdateColumn("valid_until", soon).Error)
+	e1.ValidUntil = &soon
+	e2 := nextVersion(e1, "h2")
+	e2.ValidUntil = &soon
+	require.NoError(t, repo.CreateVersion(ctx, e1, e2, nil, now))
+
+	rows, err := NewActionCenterRepository(db).ExpiringEvidence(tenant, now, 10)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	assert.Equal(t, e2.ID, rows[0].ID)
+}

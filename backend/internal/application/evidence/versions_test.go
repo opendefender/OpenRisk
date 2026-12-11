@@ -264,8 +264,13 @@ func TestReplaceFile_FreshVerdictAndNoLapsedExpiry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if e2.Review != domain.EvidenceReviewAccepted || e2.ReviewNote != "" || e2.ReviewedBy != nil {
-		t.Fatal("the verdict on the old file is not carried onto the new one")
+	// D-142: the reviewer's note and identity stay on the old file, but a
+	// rejection is not undone by an upload: the new file waits for a review.
+	if e2.Review != domain.EvidenceReviewPending || e2.ReviewNote != "" || e2.ReviewedBy != nil {
+		t.Fatalf("a replaced rejected file starts pending with no verdict of its own, got %q", e2.Review)
+	}
+	if f.repo.items[e2.ID].Covers(f.now) {
+		t.Fatal("a pending version covers nothing until someone accepts it")
 	}
 	if e2.ValidUntil != nil {
 		t.Fatal("a lapsed expiry is not carried onto the new version")
@@ -325,5 +330,37 @@ func TestVersions_Unauthorized_WithoutTenant(t *testing.T) {
 	e1 := createWithFile(t, f, pdfSample)
 	if _, err := f.svc.Versions(context.Background(), uuid.Nil, e1.ID); !errors.Is(err, domain.ErrUnauthorized) {
 		t.Fatalf("a nil tenant is refused, got %v", err)
+	}
+}
+
+// A replaced version stays on record but out of the status tabs: the summary
+// counts the current version only.
+func TestList_SummarySkipsSupersededVersions(t *testing.T) {
+	f, _ := setupVersions(t)
+	ctx := context.Background()
+	e1 := createWithFile(t, f, pdfSample)
+	if _, err := f.svc.ReplaceFile(ctx, f.tenant, e1.ID, ReplaceFileInput{Filename: "v2.pdf", Content: bytes.NewReader(pdfSampleV2)}); err != nil {
+		t.Fatal(err)
+	}
+	res, err := f.svc.List(ctx, f.tenant, domain.EvidenceFilter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Summary.Valid != 1 {
+		t.Fatalf("only the current version is valid in the summary, got %+v", res.Summary)
+	}
+}
+
+// D-142: replacing an accepted or unreviewed file gives the default of any
+// human upload, accepted; only a rejection holds the new file back.
+func TestReplaceFile_AcceptedStaysAccepted(t *testing.T) {
+	f, _ := setupVersions(t)
+	e1 := createWithFile(t, f, pdfSample)
+	e2, err := f.svc.ReplaceFile(context.Background(), f.tenant, e1.ID, ReplaceFileInput{Filename: "v2.pdf", Content: bytes.NewReader(pdfSampleV2)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e2.Review != domain.EvidenceReviewAccepted {
+		t.Fatalf("an accepted file is replaced by an accepted one, got %q", e2.Review)
 	}
 }
