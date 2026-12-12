@@ -353,7 +353,9 @@ switch_to() { # <sha> <backend digest> <frontend digest>
   # which names them itself: a file of the other environment would not.
   if ! out="$(docker compose --project-name "$PROJECT" --project-directory "$SRC" \
       --file "$SRC/$COMPOSE_FILE_NAME" --env-file "$ENV_FILE" config --services 2>&1)"; then
-    REASON="docker compose config failed: $(tail -n 3 <<< "$out" | head -c 300)"; return 1
+    # Compose quotes the offending env file content in its error, so only the
+    # line number leaves this function (CLAUDE.md rule 6).
+    REASON="docker compose config failed$(grep -oE ' line [0-9]+' <<< "$out" | head -n1 | sed 's/^/ at/'); run it by hand to see why (not logged: it can echo env values)"; return 1
   fi
   if ! grep -qx "$SVC_BACKEND" <<< "$out" || ! grep -qx "$SVC_FRONTEND" <<< "$out"; then
     REASON="${COMPOSE_FILE_NAME} at $1 has no ${SVC_BACKEND}/${SVC_FRONTEND}"; BAD=true; return 1
@@ -397,6 +399,12 @@ cmd_deploy() {
     2) die "could not fetch ${BRANCH} to check ${T_SHA}" ;;
     *) die "${T_SHA} is not on ${BRANCH}: refusing an image whose commit is off the protected branch" ;;
   esac
+  # A tag that moves back to an older commit than the one running is not a
+  # merge: only a sha given by hand may go backwards.
+  if [ -z "$explicit" ] && [ -n "$cur_sha" ] && [ "$T_SHA" != "$cur_sha" ] \
+    && git -C "$SRC" merge-base --is-ancestor "$T_SHA" "$cur_sha" 2>/dev/null; then
+    die "${TAG} points at ${T_SHA}, older than the running ${cur_sha}: refusing to go backwards; 'deploy ${ENV_NAME} ${T_SHA}' does it on purpose"
+  fi
   rm -f "$STATE/held"
 
   log "switching from ${cur_sha:-nothing recorded} to ${T_SHA} (backend ${T_BACKEND}, frontend ${T_FRONTEND})"
@@ -432,6 +440,7 @@ cmd_deploy() {
   log "rolling back to ${cur_sha}"
   if switch_to "$cur_sha" "$cur_b" "$cur_f"; then
     record_failure "$T_SHA" "$reason" "$cur_sha"
+    rm -f "$STATE/suspect"
     deployment_status failure "rolled back to ${cur_sha:0:12}: ${reason}"
     log "rolled back: running ${cur_sha}"
   else

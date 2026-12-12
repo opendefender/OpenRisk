@@ -61,6 +61,7 @@ case "$1" in
     done
     case "$1" in
       config) [[ "$override" == *override* ]] && exit 9   # the check reads the commit's file alone
+              [ -e "$FAKE/badenv" ] && { echo 'failed to read dev.env: line 2: unterminated quoted value "SuperSecretValue42' >&2; exit 1; }
               grep -qx "$(cat "$dir/.git/FAKE_HEAD")" "$FAKE/noservices" && { echo db; exit 0; }
               [ "$project" = openrisk-dev ] && printf 'db\nredis\nbackend\nfrontend\n' || printf 'postgres-staging\nbackend-staging\nfrontend-staging\n' ;;
       up) grep -q '!reset null' "$override" || exit 1
@@ -104,7 +105,10 @@ case "$1" in
   fetch) exit 0 ;;
   checkout) echo "${*: -1}" > "$dir/.git/FAKE_HEAD"; touch "$dir/docker-compose.yaml" "$dir/docker-compose.staging.yaml" ;;
   rev-parse) cat "$dir/.git/FAKE_HEAD" ;;
-  merge-base) ! grep -qx "$3" "$FAKE/offbranch" ;;
+  merge-base) case "$4" in
+                refs/*) ! grep -qx "$3" "$FAKE/offbranch" ;;
+                *) grep -qx "$3 $4" "$FAKE/older" 2>/dev/null ;;   # <ancestor> <descendant>
+              esac ;;
 esac
 EOF
 cat > "$work/bin/sleep" <<'EOF'
@@ -224,9 +228,24 @@ check "a commit whose compose file lacks the services" 1 "$deploy" deploy dev
 expect "... is held without touching the stack" bash -c '! grep -q " up " "$1" && grep -qx "$2" "$3/held"' _ "$FAKE/calls" "$(sha o)" "$XDG_STATE_HOME/openrisk-deploy/dev"
 : > "$FAKE/noservices"
 
+touch "$FAKE/badenv"
+tag develop s
+check "an env file compose cannot read" 1 "$deploy" deploy dev
+expect "... gives the line, never the value" bash -c 'grep -q "config failed at line 2" "$1" && ! grep -rq SuperSecretValue42 "$1" "$2" "$3"' \
+  _ "$work/out" "$FAKE/github" "$XDG_STATE_HOME"
+rm -f "$FAKE/badenv"
+check "... and the next run deploys" 0 "$deploy" deploy dev
+
+tag develop j
+echo "$(sha j) $(sha s)" > "$FAKE/older"
+check "a tag moved back to an older commit" 1 "$deploy" deploy dev
+expect "... is refused" bash -c 'grep -q "refusing to go backwards" "$1" && ! grep -q " up " "$2"' _ "$work/out" "$FAKE/calls"
+tag develop n
+echo "$(sha n) $(sha s)" > "$FAKE/older"
+
 # --- when the way back fails too --------------------------------------------
 tag develop p
-printf '%s\n%s\n' "$(dig bp)" "$(dig bn)" > "$FAKE/bad"
+printf '%s\n%s\n' "$(dig bp)" "$(dig bs)" > "$FAKE/bad"
 check "a bad image whose rollback fails too" 1 "$deploy" deploy dev
 expect "... marks the state suspect" grep -q "the rollback from $(sha p)" "$XDG_STATE_HOME/openrisk-deploy/dev/suspect"
 check "status shows it" 0 "$deploy" status dev
@@ -235,9 +254,9 @@ dig bc > "$FAKE/bad"
 tag develop q
 check "the next good deploy" 0 "$deploy" deploy dev
 expect "... clears the suspect mark" test ! -e "$XDG_STATE_HOME/openrisk-deploy/dev/suspect"
-dig bn > "$FAKE/bad"
+dig bs > "$FAKE/bad"
 check "a manual rollback that fails" 1 "$deploy" rollback dev
-expect "... marks the state suspect" grep -q "manual rollback to $(sha n)" "$XDG_STATE_HOME/openrisk-deploy/dev/suspect"
+expect "... marks the state suspect" grep -q "manual rollback to $(sha s)" "$XDG_STATE_HOME/openrisk-deploy/dev/suspect"
 dig bc > "$FAKE/bad"
 check "a manual rollback that works" 0 "$deploy" rollback dev
 expect "... clears it" test ! -e "$XDG_STATE_HOME/openrisk-deploy/dev/suspect"

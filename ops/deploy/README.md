@@ -50,7 +50,9 @@ On a switch the script:
 2. refuses the commit unless it is on the `develop` (dev) or `staging` (staging) branch, fetched
    at that moment. The label is only as trustworthy as whoever moved the tag. The branch is
    protected, so the compose file that runs has been reviewed. A commit from another branch or
-   a fork has not;
+   a fork has not. A force-moved branch is refused the same way. The timer also refuses a tag
+   that moved back to an ancestor of the running commit; `deploy <env> <sha>` goes back on
+   purpose;
 3. pulls both by digest, checks out that commit's compose file into
    `~/.local/share/openrisk-deploy/<env>/src`, and runs `docker compose up -d`. Each call names
    that environment's project, compose file and env file, so the other stack is never touched;
