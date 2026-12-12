@@ -11,6 +11,44 @@ No open decision on 2026-12-09.
 
 ## Resolved
 
+### D-146 — A completed audit is a record: reopening stays, but never lifts the evidence seal (#1644) · decided 2026-12-12
+**Decided (agent, 2026-12-12)** — #1644. Tenant-scoped data rule on the audit and compliance
+modules, recorded under D-089 so the owner can overturn it. It closes the known gap named in
+the evidence-seal decision (#1627, PR #1646, which records it as D-142 on its branch; the id
+collides with the pull-deployer D-142 now on develop and needs renumbering by whoever merges
+second).
+
+**Question** — may a completed audit be reopened, and what may happen to it afterwards, so that
+evidence an auditor relied on cannot be rewritten after the fact?
+
+**Options**
+1. Forbid every exit from `completed`. Strongest, but a wrong summary or a late-found
+   correction then needs a new audit, and users will work around it by deleting and recreating
+   (which is the thing we are closing).
+2. Keep reopening as today (clears `completed_at`). The seal is lifted the moment it is used.
+   This is the gap.
+3. Keep reopening, but a completed audit is locked: reopening keeps `completed_at`, and an
+   audit that has ever been completed cannot be cancelled, deleted or re-targeted to another
+   framework.
+
+**Choice** — 3. Lock = `completed_at IS NOT NULL`. Refused with `ErrConflict`, reason
+`audit_locked` (HTTP 409): delete, status `cancelled` or `planned`, any change of
+`framework_id` (including clearing it). Allowed: reopen to `in_progress` (which seals every
+linked proof, a stricter seal than `completed`), edit of title, auditor, scope, summary,
+score; completing again re-stamps `completed_at` forward. The controls and the framework under
+a sealing link cannot be soft-deleted either: `DeleteControl` and `DeleteFramework` refuse with
+`evidence_sealed` (409) when a non-deleted control holds a sealing link, through a tenant-pinned
+`ListSealsByControls` using the same joins as `ListSeals`.
+**Reason** — the auditor's trust rests on "what I saw is what is still there". Reopening
+costs nothing to that, because `in_progress` seals too, and the cancel → edit → re-complete
+loop is closed because cancel is refused, so proof cannot be edited between two completions.
+Refusing reopen outright (option 1) buys no extra safety and pushes users to delete. No
+migration: the lock is derived from an existing column, and rows already reopened (NULL
+`completed_at`) stay editable, which is stated rather than hidden.
+**Consequence** — until #1644 ships, no claim calls evidence immutable. After it ships the
+claim is still bounded by the privileged organisation purge (D-141), which is not subject to the
+seal.
+
 ### D-142 — The pull deployer's GitHub token: read:packages, plus repo_deployment and nothing else (#1246) · decided 2026-12-12
 **Decided (agent, 2026-12-12)** — #1246 asks for two things that pull against each other:
 "no GitHub token with write scope is stored on the machine" (criterion 6) and "each deployment
