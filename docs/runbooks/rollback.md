@@ -402,6 +402,12 @@ kubectl -n "$NS" scale deploy/backend --replicas="$BACKEND_REPLICAS"
 kubectl -n "$NS" rollout status deploy/backend --timeout=300s
 ```
 
+After the new-database branch, the release keeps `backend.replicaCount=0` in
+its values, and `kubectl scale` changes only the live Deployment. With
+autoscaling off, the next `helm upgrade` or `helm rollback` of this release
+would scale the backend to zero again: pass
+`--set backend.replicaCount="$BACKEND_REPLICAS"` on the next upgrade.
+
 **Check** — as steps 6 and 7. The dump carries N's `schema_migrations`, so no
 `force` is needed. In the new-database branch, `helm history` shows the last
 revision as `Upgrade complete` on N's chart, not `Rollback to`, and the
