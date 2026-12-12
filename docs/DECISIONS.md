@@ -37,9 +37,13 @@ known?
    purge (D-141) is not subject to the seal (pinned by `TestPurge_SealedEvidence_Postgres`).
 
 **Known gap, tracked** — the seal follows the audit's own state. A user who may edit audits
-can reopen, cancel, delete or re-target a completed audit and so lift the seal. Locking a
-completed audit is a change to the audit module, not to the evidence library; it is a
-follow-up, #1644. The check and the write are not one transaction: an
+can reopen, cancel, delete or re-target a completed audit and so lift the seal; a user who
+may delete controls or frameworks can soft-delete the sealing control (a deleted control seals
+nothing). Both are privileged and recorded in the audit trail; locking them is a change to the
+audit and compliance modules, not to the evidence library, and is #1644. Until it ships, no
+claim calls evidence immutable. A user who may write audits can also freeze every linked
+proof of the tenant with a program-wide audit in progress; that is the auditor's prerogative
+and reversible. The check and the write are not one transaction: an
 audit started in the same instant as a delete can miss it.
 
 ### D-141 — The organisation purge reads its tables from the live schema, cancels the subscription, keeps invoices, the audit trail and the request as proof (#1533) · decided 2026-12-09
