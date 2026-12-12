@@ -17,7 +17,7 @@ var proprietaryCatalogues = []string{"iso27001-2022", "soc2-tsc", "pci-dss-4.0"}
 
 // signaturePhrases are short formulas of the rights holders' own drafting style.
 // They are vocabulary checks only: the source text itself is never committed
-// (D-145, rule 9), so the 6-word comparison is a reviewer's job, not this test's.
+// (D-145), so the 6-word comparison is a reviewer's job, not this test's.
 var signaturePhrases = []string{
 	"the entity",            // AICPA Trust Services Criteria
 	"shall be",              // ISO / PCI requirement drafting
@@ -40,7 +40,8 @@ func TestProprietaryCatalogues_OwnWording(t *testing.T) {
 			if n := len(strings.Fields(d)); n == 0 || n > maxDescriptionWords {
 				t.Errorf("%s %s: description has %d words, want 1–%d", key, c.ReferenceCode, n, maxDescriptionWords)
 			}
-			if !strings.HasSuffix(d, ".") || strings.Contains(strings.TrimSuffix(d, "."), ". ") {
+			body := strings.NewReplacer("e.g. ", "eg ", "i.e. ", "ie ").Replace(strings.TrimSuffix(d, "."))
+			if !strings.HasSuffix(d, ".") || strings.Contains(body, ". ") {
 				t.Errorf("%s %s: description must be exactly one sentence ending with a full stop", key, c.ReferenceCode)
 			}
 			lower := strings.ToLower(d)
@@ -48,6 +49,40 @@ func TestProprietaryCatalogues_OwnWording(t *testing.T) {
 				if strings.Contains(lower, p) {
 					t.Errorf("%s %s: description uses the source formula %q", key, c.ReferenceCode, p)
 				}
+			}
+		}
+	}
+}
+
+// TestProprietaryCatalogues_ChangelogNamesEveryRow ties the hand-written 1.0.1
+// changed-row lists in catalog_content.go to the catalogues they describe: the
+// D-145 rewrite touched every row, so each list must hold exactly the codes.
+func TestProprietaryCatalogues_ChangelogNamesEveryRow(t *testing.T) {
+	for _, key := range proprietaryCatalogues {
+		cat, _ := Get(key)
+		var changed []string
+		for _, e := range cat.Changelog {
+			if e.Version == "1.0.1" {
+				changed = e.Changed
+			}
+		}
+		want := map[string]bool{}
+		for _, c := range cat.Controls {
+			want[c.ReferenceCode] = true
+		}
+		got := map[string]bool{}
+		for _, code := range changed {
+			if got[code] {
+				t.Errorf("%s: %s listed twice in the 1.0.1 changelog", key, code)
+			}
+			got[code] = true
+			if !want[code] {
+				t.Errorf("%s: 1.0.1 changelog lists %s, which is not a row", key, code)
+			}
+		}
+		for code := range want {
+			if !got[code] {
+				t.Errorf("%s: row %s is missing from the 1.0.1 changelog", key, code)
 			}
 		}
 	}

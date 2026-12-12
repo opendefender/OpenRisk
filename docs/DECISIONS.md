@@ -90,7 +90,9 @@ holds the standard.
 text such as GDPR, NIS2, DORA, NIST, HIPAA). A row's Description fails review if:
 1. it shares a run of 6 or more consecutive words with the source's operative text (case and
    punctuation ignored; a run made only of the row's own title does not count);
-2. the same holds against the source sentence rewritten in the imperative;
+2. the same holds against the source sentence rewritten in the imperative or in any other
+   voice (a passive or "outcome" rewording that keeps the source's skeleton through
+   synonyms fails rule 4 too);
 3. it contains 3 or more of the source sentence's verbs in the same order;
 4. it follows the source sentence clause by clause (same subject or object, main verb and
    qualifier, in order) instead of stating purpose or expected outcome in our own structure;
@@ -98,7 +100,8 @@ text such as GDPR, NIS2, DORA, NIST, HIPAA). A row's Description fails review if
    objectives");
 6. it is longer than one sentence of 25 words, unless a decision allows option A for that pack.
 
-A Name may be the official title, 12 words or fewer. The header states the posture and
+A Name may be the official title as published (12 words or fewer, except a principal
+requirement title that is itself longer, such as PCI DSS requirement 7). The header states the posture and
 this decision. Source text is never committed, not even in tests or issue comments. A row
 that no one could check against the source keeps `Review` unreviewed. Every new pack issue
 under #369 cites D-145 in its acceptance criteria. Why 6: 5 trips on terms of art, 8 lets

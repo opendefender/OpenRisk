@@ -40,7 +40,7 @@ func initialContent() contentRevision {
 
 // ownWordingRewrite is the 1.0.1 revision of the three catalogues D-145 (#1479)
 // moved to posture B: every listed row's description was rewritten in our own
-// words, because the 1.0.0 text reproduced the standard's sentences.
+// words, because the 1.0.0 text did not meet D-145.
 func ownWordingRewrite(summary string, changed []string) contentRevision {
 	rev := initialContent()
 	rev.Version = "1.0.1"
