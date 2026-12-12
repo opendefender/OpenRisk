@@ -68,6 +68,12 @@ const LEVEL_RANK: Record<string, number> = {
   custom: 5,
 };
 
+/** True when `level` reaches `min` in the backend's order. An unknown or "off"
+ *  level reaches nothing; an unknown `min` is never reached. */
+export function levelAtLeast(level: string | undefined, min: string): boolean {
+  return (LEVEL_RANK[level ?? ''] ?? 0) >= (LEVEL_RANK[min] ?? 99);
+}
+
 /** useFeature for a DEPTH: enabled only when the plan grants `min` or deeper.
  *  Free has financial quantification at "basic" (the deterministic ALE, D-078)
  *  while the portfolio views need the Monte-Carlo depth "on" from Pro. The
@@ -80,7 +86,7 @@ export function useFeatureAtLeast(
 ): { enabled: boolean; requiredPlan: PlanKey; loading: boolean; locked: boolean } {
   const { data, isLoading } = useEntitlements();
   const f = data?.features?.[feature];
-  const enabled = !!f && (LEVEL_RANK[f.level] ?? 0) >= (LEVEL_RANK[min] ?? 99);
+  const enabled = !!f && levelAtLeast(f.level, min);
   return {
     enabled,
     requiredPlan: minPlan,
@@ -113,6 +119,23 @@ export function limitReachedOf(err: unknown): (LimitEntitlement & { key: string 
   )?.response;
   if (res?.status !== 402 || res.data?.code !== 'limit_reached') return null;
   return { key: res.data.limit_key ?? '', limit: res.data.limit ?? 0, used: res.data.used ?? 0 };
+}
+
+const PLAN_KEYS: readonly PlanKey[] = ['free', 'pro', 'business', 'enterprise'];
+
+/** The plan a refused call needs, when the server answered 402 upgrade_required
+ *  (RequireFeature / RequireLevel), or null for any other error. The server is
+ *  the authority: a screen shows its upsell on this answer whatever the cached
+ *  snapshot said. An unknown plan in the body reads as Pro. */
+export function upgradeRequiredOf(err: unknown): { requiredPlan: PlanKey } | null {
+  const res = (
+    err as {
+      response?: { status?: number; data?: { code?: string; required_plan?: string } };
+    } | null
+  )?.response;
+  if (res?.status !== 402 || res.data?.code !== 'upgrade_required') return null;
+  const plan = PLAN_KEYS.find((p) => p === res.data?.required_plan);
+  return { requiredPlan: plan ?? 'pro' };
 }
 
 /** The localised sentence for a 402 limit_reached, or null for any other error,
