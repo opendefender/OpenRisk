@@ -66,3 +66,6 @@ dev/.seed-dev-state.json
 pre-rollback-*.sql
 pre-upgrade-*.sql
 *.dump
+
+# Settings of scripts/backup.sh: names a command and a key (#1629).
+deploy/selfhost/backup.env
