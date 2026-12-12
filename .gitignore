@@ -61,3 +61,8 @@ dev/.seed-dev-state.json
 /backups/
 /.backup-work.*/
 /.restore-work.*/
+
+# Database dumps the runbooks take (#1614): every tenant's data, never committed.
+pre-rollback-*.sql
+pre-upgrade-*.sql
+*.dump
