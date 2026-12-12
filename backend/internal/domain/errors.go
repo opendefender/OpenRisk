@@ -115,6 +115,23 @@ func NewEvidenceIntegrityError(id any) *AppError {
 	}
 }
 
+// ReasonEvidenceSealed is the stable code of a change refused because an audit
+// relies on the artifact (D-142).
+const ReasonEvidenceSealed = "evidence_sealed"
+
+// NewEvidenceSealedError refuses a delete, an edit or an unlink of evidence an
+// audit in progress or completed relies on. It is an ErrConflict (409) whose
+// message tells the user the way out: post a new version instead.
+func NewEvidenceSealedError(id, auditID any) *AppError {
+	return &AppError{
+		Err:     ErrConflict,
+		Message: "this evidence is sealed by an audit in progress or completed: replace it with a new version",
+		Detail:  fmt.Sprintf("id=%v audit=%v", id, auditID),
+		Code:    http.StatusConflict,
+		Reason:  ReasonEvidenceSealed,
+	}
+}
+
 func NewValidationError(message string) *AppError {
 	return &AppError{
 		Err:     ErrValidation,

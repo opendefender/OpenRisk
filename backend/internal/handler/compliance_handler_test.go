@@ -80,6 +80,16 @@ func setupComplianceSchema(t *testing.T) *gorm.DB {
 	// DDL: the two tests in this repository that were red for months were both
 	// hand-written DDL that had drifted from the struct it mirrored.
 	require.NoError(t, db.AutoMigrate(&domain.Evidence{}, &domain.EvidenceControlLink{}))
+	// Every evidence read derives the seal from the audits (#1627, D-142).
+	// Hand-written because AutoMigrate cannot build the model's Postgres
+	// gen_random_uuid() default under sqlite; only the columns the seal reads.
+	require.NoError(t, db.Exec(`
+		CREATE TABLE compliance_audits (
+			id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, framework_id TEXT,
+			status TEXT NOT NULL DEFAULT 'planned', completed_at DATETIME,
+			created_at DATETIME, updated_at DATETIME, deleted_at DATETIME
+		);
+	`).Error)
 	// The legacy repositories mirror their writes onto the control chain (#1413).
 	require.NoError(t, db.AutoMigrate(controlchain.Models()...))
 	require.NoError(t, db.AutoMigrate(controlstatus.Models()...))

@@ -111,6 +111,9 @@ func (f *fakeEvidenceCounts) ListExpiring(context.Context, time.Time, time.Durat
 func (f *fakeEvidenceCounts) MarkReminded(context.Context, uuid.UUID, uuid.UUID, time.Time) error {
 	return nil
 }
+func (f *fakeEvidenceCounts) ListSeals(context.Context, uuid.UUID, []uuid.UUID) ([]domain.EvidenceSeal, error) {
+	return nil, nil
+}
 
 // --- fixture ---------------------------------------------------------------
 
