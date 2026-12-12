@@ -34,7 +34,7 @@ install_if_changed() {
     echo "unchanged  $2"
     return 1
   fi
-  install -D -m "$3" "$1" "$2"
+  install -D -m "$3" "$1" "$2" || { echo "error: could not install $2" >&2; exit 1; }
   echo "installed  $2"
 }
 

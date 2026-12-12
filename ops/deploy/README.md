@@ -47,12 +47,16 @@ On a switch the script:
 
 1. resolves the backend and frontend images of the tag, by digest, and checks that both carry
    the same commit label. If they don't, a promotion is half done and it waits for the next run;
-2. pulls both by digest, checks out that commit's compose file into
+2. refuses the commit unless it is on the `develop` (dev) or `staging` (staging) branch, fetched
+   at that moment. The label is only as trustworthy as whoever moved the tag. The branch is
+   protected, so the compose file that runs has been reviewed. A commit from another branch or
+   a fork has not;
+3. pulls both by digest, checks out that commit's compose file into
    `~/.local/share/openrisk-deploy/<env>/src`, and runs `docker compose up -d`. Each call names
    that environment's project, compose file and env file, so the other stack is never touched;
-3. waits for `/api/v1/health` to answer `UP` with that exact commit
+4. waits for `/api/v1/health` to answer `UP` with that exact commit
    (`OPENRISK_DEPLOY_HEALTH_TIMEOUT`, default 180 s);
-4. runs the smoke check. Until #1255's suite exists, it checks that the frontend serves the app
+5. runs the smoke check. Until #1255's suite exists, it checks that the frontend serves the app
    and that its `/api` proxy reaches the backend. `OPENRISK_DEPLOY_SMOKE_CMD` replaces it and
    runs with `OPENRISK_BASE_URL` set.
 
@@ -62,16 +66,25 @@ its own. It then writes `~/.local/state/openrisk-deploy/<env>/failures/<time>-<s
 leaves it alone until the tag moves to another commit. A manual `rollback` holds the commit it
 leaves, for the same reason. `deploy <env> <sha>` lifts the hold.
 
-The first deployment has nothing to roll back to. If it fails, the stack stays as it is and the
-failure is recorded.
+A failure before the stack is touched (a pull, a fetch, an env file that compose rejects) changes
+nothing and holds nothing: the next run tries again. A commit whose own compose file lacks the
+two services is held without touching the stack.
+
+The first deployment has nothing to roll back to. If it fails, the stack stays on the failed
+images and the failure is recorded. When a rollback fails too, automatic or manual, the script
+writes `suspect`: the state files no longer prove what runs. `status` shows it, and the next
+successful deploy or rollback clears it.
+
+`current` is the last deployment this script made. If you run `docker compose` on the same
+project by hand, `status` and `rollback` do not know about it.
 
 ## Files
 
 - `~/.local/state/openrisk-deploy/<env>/`: `current`, `previous` (commit and both digests),
-  `held`, `failures/`, `images.override.yaml` (the image overlay of the running deployment),
+  `held`, `suspect`, `failures/`, `images.override.yaml` (the image overlay of the running deployment),
   `lock`.
-- `~/.config/openrisk-deploy/`: `deploy.conf`, `token`, `docker/` (the deployer's own registry
-  login).
+- `~/.config/openrisk-deploy/`: `deploy.conf` and `token` (both must be yours and mode 600, or
+  the script refuses to run), and `docker/`, the deployer's own registry login.
 
 ## Test
 

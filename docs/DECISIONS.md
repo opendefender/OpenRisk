@@ -41,6 +41,13 @@ the owner's machine. The deployer is a script with no model call, the one D-100 
 non-LLM script of the pull deployer"), so its timer is read as compatible. `install.sh`
 enables the timers; `systemctl --user disable --now openrisk-deploy@dev.timer` stops one, and
 `pull-deploy.sh deploy dev` still works by hand.
+**Residual** — classic scopes are not per repository. A leaked token can read every private
+package the owner can read, and create deployments on every repository they can write to,
+which starts any `on: deployment` workflow there (none in this repository). The file is 0600,
+owned by the owner, and checked on every run.
+**Also enforced** — the deployed commit must be on the protected `develop` or `staging` branch,
+fetched at deploy time (devsecops, #1246). Whoever can move a GHCR tag therefore cannot choose
+which compose file runs.
 **Overturn** — revoke the token, or edit the allowed scopes in `check_token`.
 
 ### D-141 — The organisation purge reads its tables from the live schema, cancels the subscription, keeps invoices, the audit trail and the request as proof (#1533) · decided 2026-12-09

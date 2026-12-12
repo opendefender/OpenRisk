@@ -4,8 +4,6 @@
 [Unit]
 Description=OpenRisk pull deployer (%i)
 Documentation=https://github.com/opendefender/OpenRisk/blob/develop/ops/deploy/README.md
-After=network-online.target
-Wants=network-online.target
 
 [Service]
 Type=oneshot

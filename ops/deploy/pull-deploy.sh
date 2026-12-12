@@ -48,11 +48,21 @@ usage() {
 
 CONF_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/openrisk-deploy"
 
+# A file that holds a secret or names a command: ours, and no one else's.
+private_file() { # <path>
+  local owner mode
+  read -r owner mode < <(stat -c '%U %a' "$1")
+  [ "$owner" = "$(id -un)" ] || die "$1 belongs to ${owner}, not $(id -un)"
+  [ "$mode" = 600 ] || [ "$mode" = 400 ] || die "$1 is mode ${mode}; make it 600"
+}
+
 # Reads OPENRISK_DEPLOY_* keys from deploy.conf. A variable already set in
 # the environment wins. Values are literal: no expansion, no command.
 load_conf() {
   local file="${OPENRISK_DEPLOY_CONF:-$CONF_DIR/deploy.conf}" line key value
   [ -f "$file" ] || return 0
+  # It can name a command (OPENRISK_DEPLOY_SMOKE_CMD) and where the token goes.
+  private_file "$file"
   while IFS= read -r line || [ -n "$line" ]; do
     line="${line#"${line%%[![:space:]]*}"}"
     case "$line" in ''|'#'*) continue ;; esac
@@ -70,6 +80,7 @@ setup() {
   IMAGE_PREFIX="${OPENRISK_DEPLOY_IMAGE_PREFIX:-ghcr.io/${REPO,,}}"
   GIT_URL="${OPENRISK_DEPLOY_GIT_URL:-https://github.com/${REPO}.git}"
   GITHUB_API="${OPENRISK_DEPLOY_GITHUB_API:-https://api.github.com}"
+  [[ "$GITHUB_API" == https://* ]] || die "OPENRISK_DEPLOY_GITHUB_API must be https: it receives the token"
   TOKEN_FILE="${OPENRISK_DEPLOY_TOKEN_FILE:-$CONF_DIR/token}"
   REGISTRY_USER="${OPENRISK_DEPLOY_REGISTRY_USER:-openrisk-deploy}"
   HEALTH_TIMEOUT="${OPENRISK_DEPLOY_HEALTH_TIMEOUT:-180}"
@@ -79,11 +90,11 @@ setup() {
 
   case "$env" in
     dev)
-      TAG=develop PROJECT=openrisk-dev COMPOSE_FILE_NAME=docker-compose.yaml
+      TAG=develop BRANCH=develop PROJECT=openrisk-dev COMPOSE_FILE_NAME=docker-compose.yaml
       SVC_BACKEND=backend SVC_FRONTEND=frontend
       ENV_FILE="${OPENRISK_DEPLOY_DEV_ENV_FILE:-$CONF_DIR/dev.env}" ;;
     staging)
-      TAG=staging PROJECT=openrisk-staging COMPOSE_FILE_NAME=docker-compose.staging.yaml
+      TAG=staging BRANCH=staging PROJECT=openrisk-staging COMPOSE_FILE_NAME=docker-compose.staging.yaml
       SVC_BACKEND=backend-staging SVC_FRONTEND=frontend-staging
       ENV_FILE="${OPENRISK_DEPLOY_STAGING_ENV_FILE:-$CONF_DIR/staging.env}" ;;
     *) usage ;;
@@ -119,9 +130,7 @@ HAVE_TOKEN=false
 # token stored here must not be able to push, merge or change a workflow.
 check_token() {
   [ -f "$TOKEN_FILE" ] || { log "no token file (${TOKEN_FILE}): anonymous pull, no deployment status"; return 0; }
-  local mode
-  mode="$(stat -c '%a' "$TOKEN_FILE")"
-  [ "$mode" = 600 ] || [ "$mode" = 400 ] || die "${TOKEN_FILE} is mode ${mode}; make it 600"
+  private_file "$TOKEN_FILE"
   local headers scope
   headers="$(printf 'Authorization: token %s\n' "$(< "$TOKEN_FILE")" \
     | curl -sS --max-time 20 -o /dev/null -D - -H @- "${GITHUB_API}/rate_limit")" \
@@ -163,7 +172,7 @@ deployment_start() { # <sha>
     '{ref:$ref, environment:$env, auto_merge:false, required_contexts:[], production_environment:false,
       description:("pull deployer on the owner machine (#1246)")}')"
   if resp="$(github_post /deployments "$body" 2>&1)"; then
-    DEPLOYMENT_ID="$(jq -r '.id // empty' <<< "$resp")"
+    DEPLOYMENT_ID="$(jq -r '.id // empty' <<< "$resp" 2>/dev/null || true)"
     deployment_status in_progress "switching ${ENV_NAME} to ${1:0:12}"
   else
     err "could not create the GitHub deployment: $(jq -r '.message // empty' <<< "$resp" 2>/dev/null | head -c 200)"
@@ -233,6 +242,13 @@ record_failure() { # <sha> <reason> <rolled back to sha or empty>
   log "failure recorded in ${file}"
 }
 
+# The state files say what should run; this says they may be wrong: a switch
+# changed the stack and nothing brought it back to a known deployment.
+mark_suspect() { # <why>
+  printf '%s %s\n' "$(date -u +%FT%TZ)" "$1" > "$STATE/suspect"
+  err "the stack may not be running what 'status' says: $1"
+}
+
 # --- the stack -------------------------------------------------------------
 
 compose() {
@@ -241,10 +257,22 @@ compose() {
     --env-file "$ENV_FILE" "$@"
 }
 
+ensure_clone() {
+  [ -d "$SRC/.git" ] || git clone --quiet --no-checkout --filter=blob:none -- "$GIT_URL" "$SRC"
+}
+
+# The image label names the commit, and the label is only as trustworthy as
+# whoever can move the tag. Whatever moved it, the commit must be on the
+# protected branch, fetched now: its compose file is reviewed code, a commit
+# from another branch or a fork is not.
+on_branch() { # <sha>
+  ensure_clone || return 2
+  git -C "$SRC" fetch --quiet origin "+refs/heads/${BRANCH}:refs/remotes/origin/${BRANCH}" || return 2
+  git -C "$SRC" merge-base --is-ancestor "$1" "refs/remotes/origin/${BRANCH}"
+}
+
 checkout() { # <sha>
-  if [ ! -d "$SRC/.git" ]; then
-    git clone --quiet --no-checkout --filter=blob:none "$GIT_URL" "$SRC" || return 1
-  fi
+  ensure_clone || return 1
   if ! git -C "$SRC" cat-file -e "$1^{commit}" 2>/dev/null; then
     git -C "$SRC" fetch --quiet origin "$1" || return 1
   fi
@@ -309,22 +337,29 @@ smoke() {
     || { SMOKE_REASON="the frontend proxy does not reach the backend"; return 1; }
 }
 
-# Switches the stack to a deployment and checks it. Returns 1 with REASON set.
+# Switches the stack to a deployment and checks it. Returns 1 with REASON set,
+# TOUCHED=true once the stack was changed, and BAD=true when the commit itself
+# is at fault (the timer must not retry it) rather than the network or the
+# machine (the next run retries).
 switch_to() { # <sha> <backend digest> <frontend digest>
-  REASON=""
-  local ref
+  REASON="" TOUCHED=false BAD=false
+  local ref out
   for ref in "${IMAGE_PREFIX}-backend@$2" "${IMAGE_PREFIX}-frontend@$3"; do
     docker pull --quiet "$ref" > /dev/null || { REASON="docker pull ${ref} failed"; return 1; }
   done
   checkout "$1" || { REASON="git checkout of $1 failed"; return 1; }
-  [ -f "$SRC/$COMPOSE_FILE_NAME" ] || { REASON="$1 has no ${COMPOSE_FILE_NAME}"; return 1; }
-  write_override "$2" "$3"
-  # The project must hold both services: a file of the other environment would not.
-  local services
-  services="$(compose config --services 2>/dev/null)" || { REASON="docker compose config failed"; return 1; }
-  if ! grep -qx "$SVC_BACKEND" <<< "$services" || ! grep -qx "$SVC_FRONTEND" <<< "$services"; then
-    REASON="${COMPOSE_FILE_NAME} at $1 has no ${SVC_BACKEND}/${SVC_FRONTEND}"; return 1
+  [ -f "$SRC/$COMPOSE_FILE_NAME" ] || { REASON="$1 has no ${COMPOSE_FILE_NAME}"; BAD=true; return 1; }
+  # The commit's own file must hold both services, read without the overlay,
+  # which names them itself: a file of the other environment would not.
+  if ! out="$(docker compose --project-name "$PROJECT" --project-directory "$SRC" \
+      --file "$SRC/$COMPOSE_FILE_NAME" --env-file "$ENV_FILE" config --services 2>&1)"; then
+    REASON="docker compose config failed: $(tail -n 3 <<< "$out" | head -c 300)"; return 1
   fi
+  if ! grep -qx "$SVC_BACKEND" <<< "$out" || ! grep -qx "$SVC_FRONTEND" <<< "$out"; then
+    REASON="${COMPOSE_FILE_NAME} at $1 has no ${SVC_BACKEND}/${SVC_FRONTEND}"; BAD=true; return 1
+  fi
+  write_override "$2" "$3"
+  TOUCHED=true BAD=true
   compose up --detach --no-build --quiet-pull || { REASON="docker compose up failed"; return 1; }
   if ! wait_health "$1"; then
     REASON="/api/v1/health did not report UP on $1 within ${HEALTH_TIMEOUT}s: $(head -c 300 <<< "$HEALTH_BODY")"
@@ -355,6 +390,13 @@ cmd_deploy() {
     log "${T_SHA:0:12} is held (failed or rolled back); waiting for ${TAG} to move. 'deploy ${ENV_NAME} ${T_SHA}' lifts the hold"
     return 0
   fi
+  local branch_check=0
+  on_branch "$T_SHA" || branch_check=$?
+  case "$branch_check" in
+    0) ;;
+    2) die "could not fetch ${BRANCH} to check ${T_SHA}" ;;
+    *) die "${T_SHA} is not on ${BRANCH}: refusing an image whose commit is off the protected branch" ;;
+  esac
   rm -f "$STATE/held"
 
   log "switching from ${cur_sha:-nothing recorded} to ${T_SHA} (backend ${T_BACKEND}, frontend ${T_FRONTEND})"
@@ -364,6 +406,7 @@ cmd_deploy() {
     # What ran until now becomes the way back for `rollback`.
     if [ -n "$cur_sha" ]; then write_state previous "$cur_sha" "$cur_b" "$cur_f"; fi
     write_state current "$T_SHA" "$T_BACKEND" "$T_FRONTEND"
+    rm -f "$STATE/suspect"
     log "running ${T_SHA}"
     deployment_status success "${ENV_NAME} runs ${T_SHA:0:12}"
     return 0
@@ -371,10 +414,18 @@ cmd_deploy() {
 
   local reason="$REASON"
   err "deploy of ${T_SHA} failed: ${reason}"
-  printf '%s\n' "$T_SHA" > "$STATE/held"
+  if $BAD; then printf '%s\n' "$T_SHA" > "$STATE/held"; fi
+  if ! $TOUCHED; then
+    # Nothing moved: the running stack is still the recorded one.
+    record_failure "$T_SHA" "$reason" ""
+    if $BAD; then deployment_status failure "not deployed: ${reason}"
+    else deployment_status error "not deployed, retried on the next run: ${reason}"; fi
+    return 1
+  fi
   if [ -z "$cur_sha" ]; then
     record_failure "$T_SHA" "$reason" ""
     deployment_status failure "failed, nothing recorded to roll back to: ${reason}"
+    mark_suspect "${T_SHA} failed and there was nothing to roll back to"
     err "no previous deployment recorded: the stack is left as it is"
     return 1
   fi
@@ -386,6 +437,7 @@ cmd_deploy() {
   else
     record_failure "$T_SHA" "${reason}; the rollback failed too: ${REASON}" ""
     deployment_status error "rollback to ${cur_sha:0:12} failed: ${REASON}"
+    mark_suspect "the rollback from ${T_SHA} to ${cur_sha} failed: ${REASON}"
     err "the rollback to ${cur_sha} failed: ${REASON}"
   fi
   return 1
@@ -401,6 +453,7 @@ cmd_rollback() {
   if ! switch_to "$prev_sha" "$prev_b" "$prev_f"; then
     record_failure "$prev_sha" "manual rollback failed: ${REASON}" ""
     deployment_status failure "manual rollback failed: ${REASON}"
+    if $TOUCHED; then mark_suspect "the manual rollback to ${prev_sha} failed: ${REASON}"; fi
     die "rollback to ${prev_sha} failed: ${REASON}"
   fi
   # The two swap, so a second rollback goes forward again. The commit left
@@ -410,6 +463,7 @@ cmd_rollback() {
     printf '%s\n' "$cur_sha" > "$STATE/held"
   fi
   write_state current "$prev_sha" "$prev_b" "$prev_f"
+  rm -f "$STATE/suspect"
   deployment_status success "${ENV_NAME} rolled back to ${prev_sha:0:12}"
   log "rolled back: running ${prev_sha}; ${cur_sha:0:12} is held"
 }
@@ -418,7 +472,8 @@ cmd_status() {
   printf 'environment %s (project %s, tag %s)\n' "$ENV_NAME" "$PROJECT" "$TAG"
   printf 'current  %s  %s\n' "$(read_state current sha)" "$(read_state current at)"
   printf 'previous %s  %s\n' "$(read_state previous sha)" "$(read_state previous at)"
-  printf 'held     %s\n' "$( [ -f "$STATE/held" ] && cat "$STATE/held" )"
+  printf 'held     %s\n' "$( [ -f "$STATE/held" ] && printf '%s (not retried while the tag points at it)' "$(< "$STATE/held")" )"
+  printf 'suspect  %s\n' "$( [ -f "$STATE/suspect" ] && cat "$STATE/suspect" )"
   printf 'failures %s\n' "$(find "$STATE/failures" -name '*.json' | wc -l)"
 }
 
