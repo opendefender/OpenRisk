@@ -2637,7 +2637,15 @@
       },
       "loadFailedTitle": "Risk unavailable",
       "loadFailedBody": "This risk could not be loaded. It may have been deleted.",
-      "financialInputUnit": "Entered in {unit} (storage unit)."
+      "financialInputUnit": "Entered in {unit} (storage unit).",
+      "financialErrorTitle": "Figures unavailable",
+      "financialErrorBody": "This risk’s financial assessment could not be loaded.",
+      "financialRetry": "Retry",
+      "financialBand": "Monte-Carlo band (P10 · P50 · P90)",
+      "financialBandLegend": "Annual loss: good year · median · bad year.",
+      "financialMethodology": "Methodology",
+      "financialBandLocked": "Your plan quantifies this risk with the closed form (ALE = SLE × ARO). The Monte-Carlo loss band and its detailed methodology need the simulation.",
+      "financialBandUnlock": "Unlock with the {plan} plan"
     },
     "owner": {
       "none": "Unassigned"
