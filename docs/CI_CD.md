@@ -33,6 +33,35 @@ OpenRisk includes a comprehensive CI/CD pipeline using GitHub Actions to ensure 
 - Pushes to GitHub Container Registry (GHCR)
 - Only on main/stag branch
 
+## Release gates
+
+[`release/gates.yaml`](../release/gates.yaml) lists the eleven test families a release
+candidate must have passed before `staging` is merged into `master` (#233), with the workflow
+job behind each one and an honest status: `enforced`, `partial` or `missing`. The table is
+generated into [`docs/release/GATES.md`](release/GATES.md).
+
+`scripts/release/check-gates-manifest.mjs` runs in **Backend Lint & Format** (`ci.yml`) on
+every pull request. It fails when:
+
+- a family is absent, listed twice or unknown;
+- a listed workflow file or job id does not exist, so renaming a listed job fails the PR;
+- a family is `enforced` with no non-advisory job that runs on every pull request or
+  merge-queue run (a schedule, a path filter, a job-level `if:` other than `always()`, a
+  job-level `continue-on-error: true` or a command run by hand does not count);
+- a `partial` or `missing` family names no issue that owns the gap;
+- `docs/release/GATES.md` differs from what the manifest generates.
+
+After changing the manifest or renaming a listed job:
+
+```bash
+node scripts/release/check-gates-manifest.mjs --write   # regenerate the table
+node --test scripts/release/check-gates-manifest.test.mjs
+```
+
+The check proves the jobs exist and run on pull requests. It does not check that a job is a
+required check of the branch ruleset, nor read a candidate's check results; the release
+candidate verifier does that (#1613).
+
 ## Running Locally
 
 ### Prerequisites
