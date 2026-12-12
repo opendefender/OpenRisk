@@ -25,7 +25,6 @@ import (
 	"github.com/opendefender/openrisk/internal/domain"
 	"github.com/opendefender/openrisk/pkg/fileupload"
 	"github.com/opendefender/openrisk/pkg/storage"
-	"github.com/rs/zerolog/log"
 )
 
 // ControlLookup is the narrow slice of the compliance repository this package
@@ -444,56 +443,12 @@ func (s *Service) Download(ctx context.Context, tenantID, actorID, id uuid.UUID)
 	}
 	observed := domain.ContentHashOf(data)
 	if subtle.ConstantTimeCompare([]byte(observed), []byte(ev.ContentHash)) != 1 {
-		s.recordIntegrityAlert(ctx, tenantID, actorID, ev, observed)
+		_ = appendIntegrityAlert(ctx, s.audit, s.now(), tenantID, ev, integrityFinding{
+			State: IntegrityStateMismatch, Observed: observed, DetectedBy: detectedByDownload, ActorID: actorID,
+		})
 		return nil, nil, false, domain.NewEvidenceIntegrityError(id)
 	}
 	return ev, io.NopCloser(bytes.NewReader(data)), true, nil
-}
-
-// recordIntegrityAlert appends the alert to the tenant's audit chain. Hashes are
-// not secrets; no content, path or credential is written.
-func (s *Service) recordIntegrityAlert(ctx context.Context, tenantID, actorID uuid.UUID, ev *domain.Evidence, observed string) {
-	if s.audit == nil {
-		log.Error().Str("tenant_id", tenantID.String()).Str("evidence_id", ev.ID.String()).
-			Msg("evidence integrity mismatch: no audit sink wired")
-		return
-	}
-	prefix := func(h string) string {
-		if len(h) > 12 {
-			return h[:12]
-		}
-		return h
-	}
-	event := &domain.AuditEvent{
-		ID:         uuid.New(),
-		TenantID:   tenantID,
-		Action:     domain.AuditActionIntegrityAlert,
-		EntityType: "evidence",
-		EntityID:   ev.ID.String(),
-		Summary:    "evidence.integrity_alert: stored file does not match its content hash",
-		After: domain.JSONMap{
-			"expected_hash_prefix": prefix(ev.ContentHash),
-			"observed_hash_prefix": prefix(observed),
-			"hash_algorithm":       ev.HashAlgorithm,
-		},
-		Source:    domain.AuditSourceExplicit,
-		CreatedAt: s.now().UTC(),
-	}
-	if actorID != uuid.Nil {
-		a := actorID
-		event.ActorID = &a
-		event.ActorType = domain.AuditActorUser
-	} else {
-		event.ActorType = domain.AuditActorUnattributed
-	}
-	// Detached from the request: a client that hangs up must not drop the alert.
-	actx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-	defer cancel()
-	if err := s.audit.Append(actx, event); err != nil {
-		// The refusal stands; only the record of it is missing, and that is loud.
-		log.Error().Err(err).Str("tenant_id", tenantID.String()).Str("evidence_id", ev.ID.String()).
-			Msg("evidence integrity alert could not be appended to the audit chain")
-	}
 }
 
 // =============================================================================
