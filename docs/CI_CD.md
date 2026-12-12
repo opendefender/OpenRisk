@@ -10,6 +10,10 @@ OpenRisk includes a comprehensive CI/CD pipeline using GitHub Actions to ensure 
 - **Backend**: `golangci-lint` - Static analysis for Go code
 - **Frontend**: `ESLint` - JavaScript/TypeScript linting
 - **Frontend**: TypeScript type checking (`tsc`)
+- **Runbooks** (job `Runbook references`, #1614): `scripts/release/check-runbooks.mjs` fails
+  when a file of `docs/runbooks/` cites a script, chart path, doc, workflow or `make` target
+  that does not exist, runs a tool outside its allowed list, or has a numbered step without
+  its **Run**, **Check** and **Data loss** lines. Its tests: `node --test scripts/release/check-runbooks.test.mjs`.
 
 ### 2. **Unit Tests** (Parallel)
 - **Backend**: `go test -v ./...` with coverage reporting

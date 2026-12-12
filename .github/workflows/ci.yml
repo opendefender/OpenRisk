@@ -86,6 +86,24 @@ jobs:
           node --test scripts/ci/check-readme-paths.test.mjs
           node scripts/ci/check-readme-paths.mjs README.md README.fr.md
 
+  # #1614: a runbook that names a moved script, chart path, doc, workflow or make
+  # target fails here, not during an incident. Also refuses a step without its
+  # Run, Check and Data loss lines, and a command outside the allowed tools.
+  runbooks:
+    name: Runbook references
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+      - name: Check docs/runbooks
+        run: |
+          node --test scripts/release/check-runbooks.test.mjs
+          node scripts/release/check-runbooks.mjs
+
   backend-unit-tests:
     name: Backend Unit Tests
     runs-on: ubuntu-latest
