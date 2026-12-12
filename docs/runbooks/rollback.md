@@ -362,26 +362,40 @@ before C2, with the dump's time.
 
 ### C3. Deploy N
 
-**Run** — first restore N's manifests; the backend stays at zero:
+Two branches, depending on where C2 loaded the dump. Never run `helm rollback`
+in the new-database branch. With `backend.autoscaling.enabled=false` (required
+for ReadWriteOnce uploads, and the setting of `helm/kind/values.yaml`), the
+rollback restores N's replica count and N starts at once on the old database
+URL. The chart puts no checksum of the Secret on the pods, so changing the URL
+afterwards would not restart them either.
+
+**Run** — if C2 loaded the dump into the existing database (with autoscaling
+off, N starts here, on the restored database):
 ```bash
 helm -n "$HELM_NS" rollback "$RELEASE" "$REV_N" --wait --timeout 10m
 ```
 
-Only if C2 loaded the dump into a new database: `helm rollback` has just
-restored revision N's values, the old database URL among them, and a backend
-started now would take writes there. Point N at the new database first, from a
-checkout of N's tag (so the chart is N's), reading the URL from the file C2
-wrote, then remove the file and the temporary Secret:
+Only if C2 loaded the dump into a new database: deploy N's chart from a
+checkout of N's tag, with revision N's values, the URL from the file C2 wrote,
+and the backend held at zero. The values file holds secrets: it stays in
+`$DUMP_DIR` (mode 700) and is removed with the URL file and the temporary
+Secret:
 
 ```bash
 git checkout "v$N"
-helm -n "$HELM_NS" upgrade "$RELEASE" helm/openrisk --reuse-values --set-file secrets.inline.databaseUrl="$DUMP_DIR/new-db-url" --wait --timeout 10m
-rm "$DUMP_DIR/new-db-url"
+helm -n "$HELM_NS" get values "$RELEASE" --revision "$REV_N" -o yaml > "$DUMP_DIR/values-n.yaml"
+helm -n "$HELM_NS" upgrade "$RELEASE" helm/openrisk -f "$DUMP_DIR/values-n.yaml" --set-file secrets.inline.databaseUrl="$DUMP_DIR/new-db-url" --set backend.replicaCount=0 --wait --timeout 10m
+kubectl -n "$NS" get deploy backend -o jsonpath='{.spec.replicas}{"\n"}'
+rm "$DUMP_DIR/values-n.yaml" "$DUMP_DIR/new-db-url"
 kubectl -n "$NS" delete secret openrisk-restore-db
 ```
 
-This assumes `secrets.inline`. With an existing or external Secret, change
-the URL in that store instead. Then, in every case, start the backend:
+The `get deploy` line must print `0` before you go on. No backend pod may run
+until the Secret holds the new URL; pods started after that read it. This
+assumes `secrets.inline`. With an existing or external Secret, change the URL
+in that store before the `helm upgrade` and drop the `--set-file`.
+
+Then, in both branches, start the backend:
 
 ```bash
 kubectl -n "$NS" scale deploy/backend --replicas="$BACKEND_REPLICAS"
@@ -389,9 +403,14 @@ kubectl -n "$NS" rollout status deploy/backend --timeout=300s
 ```
 
 **Check** — as steps 6 and 7. The dump carries N's `schema_migrations`, so no
-`force` is needed.
+`force` is needed. In the new-database branch, `helm history` shows the last
+revision as `Upgrade complete` on N's chart, not `Rollback to`, and the
+backend's sign-in finds the accounts as they were at the dump's time. This
+branch is not rehearsed.
 
-**Data loss** — none beyond C2.
+**Data loss** — none beyond C2. In the new-database branch no backend runs
+between C1 and the scale-up, so nothing is written to the database that is
+thrown away.
 
 ## Compose install
 
