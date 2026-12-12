@@ -1,0 +1,242 @@
+#!/usr/bin/env bash
+# Tests ops/deploy/pull-deploy.sh and ops/deploy/install.sh (#1246) without a
+# daemon, a registry or GitHub: docker, curl, git, systemctl and loginctl are
+# stubs that record every call. A stack is "healthy" when /health reports the
+# commit labelled on the backend image that compose last started, unless the
+# image is listed as bad.
+#
+#   ops/deploy/pull-deploy.test.sh
+# shellcheck disable=SC2016 # bash -c and jq programs read their own arguments
+set -euo pipefail
+
+here="$(cd "$(dirname "$0")" && pwd)"
+deploy="${here}/pull-deploy.sh"
+install_sh="${here}/install.sh"
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+
+FAKE="$work/fake"
+mkdir -p "$FAKE" "$work/bin" "$work/home/.config/openrisk-deploy"
+export FAKE HOME="$work/home"
+export XDG_CONFIG_HOME="$HOME/.config" XDG_STATE_HOME="$HOME/.local/state" XDG_DATA_HOME="$HOME/.local/share"
+export OPENRISK_DEPLOY_IMAGE_PREFIX=reg.test/opendefender/openrisk
+export OPENRISK_DEPLOY_GITHUB_API=https://api.test
+export OPENRISK_DEPLOY_HEALTH_TIMEOUT=2
+unset DOCKER_HOST
+conf="$HOME/.config/openrisk-deploy"
+printf 'OPENRISK_DEPLOY_DEV_ENV_FILE=%s\nOPENRISK_DEPLOY_STAGING_ENV_FILE="%s"\n' "$work/dev.env" "$work/staging.env" > "$conf/deploy.conf"
+: > "$work/dev.env"; : > "$work/staging.env"
+TOKEN="ghp_TESTTOKENtesttoken0123456789abcdefXYZ"
+printf '%s\n' "$TOKEN" > "$conf/token"; chmod 600 "$conf/token"
+echo "read:packages, repo_deployment" > "$FAKE/scopes"
+: > "$FAKE/reg"; : > "$FAKE/bad"; : > "$FAKE/calls"; : > "$FAKE/github"
+
+# --- stubs -----------------------------------------------------------------
+cat > "$work/bin/docker" <<'EOF'
+#!/usr/bin/env bash
+printf 'docker %s\n' "$*" >> "$FAKE/calls"
+case "$1" in
+  context) echo unix:///fake.sock ;;
+  info) echo 27.0.0 ;;
+  login) [ "$(cat)" = "$(cat "$HOME/.config/openrisk-deploy/token")" ] || exit 1
+         [ -n "$DOCKER_CONFIG" ] && [ "$DOCKER_CONFIG" != "$HOME/.docker" ] || exit 1 ;;
+  pull) ref="${*: -1}"; grep -q "${ref#*@}" "$FAKE/reg" ;;
+  buildx) ref="$4" fmt="$6"
+    if [[ "$ref" == *@* ]]; then line="$(awk -v d="${ref#*@}" '$2==d' "$FAKE/reg" | tail -n1)"
+    else line="$(awk -v r="$ref" '$1==r' "$FAKE/reg" | tail -n1)"; fi
+    [ -n "$line" ] || exit 1
+    read -r _ digest rev <<< "$line"
+    case "$fmt" in *Digest*) echo "$digest" ;; *) printf '{"org.opencontainers.image.revision":"%s"}\n' "$rev" ;; esac ;;
+  compose)
+    shift; project="" override=""
+    while [ "$#" -gt 0 ]; do
+      case "$1" in
+        --project-name) project="$2"; shift 2 ;;
+        --file) override="$2"; shift 2 ;;
+        --project-directory|--env-file) shift 2 ;;
+        *) break ;;
+      esac
+    done
+    case "$1" in
+      config) [ "$project" = openrisk-dev ] && printf 'db\nredis\nbackend\nfrontend\n' || printf 'postgres-staging\nbackend-staging\nfrontend-staging\n' ;;
+      up) grep -q '!reset null' "$override" || exit 1
+          sed -n 's/.*openrisk-backend@//p' "$override" > "$FAKE/running-$project" ;;
+      port) case "$project/$3" in
+              openrisk-dev/8080) echo 0.0.0.0:18080 ;; openrisk-dev/5173) echo 0.0.0.0:15173 ;;
+              openrisk-staging/8080) echo 0.0.0.0:18082 ;; openrisk-staging/5173) echo 0.0.0.0:13001 ;;
+            esac ;;
+    esac ;;
+esac
+EOF
+cat > "$work/bin/curl" <<'EOF'
+#!/usr/bin/env bash
+printf 'curl %s\n' "$*" >> "$FAKE/calls"
+url="${*: -1}" data=""
+for ((i=1; i<=$#; i++)); do [ "${!i}" = --data-binary ] && { j=$((i+1)); data="${!j}"; }; done
+health() { # <project>
+  local d rev; d="$(cat "$FAKE/running-$1" 2>/dev/null)"
+  rev="$(awk -v d="$d" '$2==d {print $3}' "$FAKE/reg" | tail -n1)"
+  grep -qx "$d" "$FAKE/bad" && rev=0000000000000000000000000000000000000000
+  printf '{"status":"UP","commit":"%s"}\n' "$rev"
+}
+case "$url" in
+  */rate_limit) grep -q "Authorization: token $(cat "$HOME/.config/openrisk-deploy/token")" || exit 1
+    printf 'HTTP/2 200\r\nx-oauth-scopes: %s\r\n\r\n' "$(cat "$FAKE/scopes")" ;;
+  https://api.test/*) cat > /dev/null; printf '%s %s\n' "${url#https://api.test}" "$data" >> "$FAKE/github"; echo '{"id":42}' ;;
+  http://127.0.0.1:18080/api/v1/health|http://127.0.0.1:15173/api/v1/health) health openrisk-dev ;;
+  http://127.0.0.1:18082/api/v1/health|http://127.0.0.1:13001/api/v1/health) health openrisk-staging ;;
+  http://127.0.0.1:15173/|http://127.0.0.1:13001/) echo '<div id="root"></div>' ;;
+  *) exit 7 ;;
+esac
+EOF
+cat > "$work/bin/git" <<'EOF'
+#!/usr/bin/env bash
+printf 'git %s\n' "$*" >> "$FAKE/calls"
+if [ "$1" = clone ]; then dir="${*: -1}"; mkdir -p "$dir/.git"; exit 0; fi
+dir="$2"; shift 2
+case "$1" in
+  cat-file) exit 1 ;;
+  fetch) exit 0 ;;
+  checkout) echo "${*: -1}" > "$dir/.git/FAKE_HEAD"; touch "$dir/docker-compose.yaml" "$dir/docker-compose.staging.yaml" ;;
+  rev-parse) cat "$dir/.git/FAKE_HEAD" ;;
+esac
+EOF
+cat > "$work/bin/sleep" <<'EOF'
+#!/usr/bin/env bash
+exec /usr/bin/env -S sleep 0.2
+EOF
+cat > "$work/bin/systemctl" <<'EOF'
+#!/usr/bin/env bash
+printf 'systemctl %s\n' "$*" >> "$FAKE/calls"
+case "$*" in
+  *is-enabled*|*is-active*) grep -qx "enabled ${*: -1}" "$FAKE/timers" 2>/dev/null ;;
+  *"enable --now"*) echo "enabled ${*: -1}" >> "$FAKE/timers" ;;
+esac
+EOF
+printf '#!/usr/bin/env bash\necho yes\n' > "$work/bin/loginctl"
+chmod +x "$work/bin/"*
+# The sleep stub must not find itself.
+sed -i "s|exec /usr/bin/env -S sleep 0.2|exec $(command -v sleep) 0.2|" "$work/bin/sleep"
+export PATH="$work/bin:$PATH"
+
+# --- helpers ---------------------------------------------------------------
+# A commit and a digest named after a letter, of the real lengths.
+sha() { printf '%s' "commit-$1" | sha1sum | cut -c1-40; }
+dig() { printf 'sha256:%s\n' "$(printf '%s' "image-$1" | sha256sum | cut -c1-64)"; }
+tag() { # <tag> <revision letter> [frontend revision letter]: pushes both images
+  local f="${3:-$2}"
+  echo "${OPENRISK_DEPLOY_IMAGE_PREFIX}-backend:$1 $(dig "b$2") $(sha "$2")" >> "$FAKE/reg"
+  echo "${OPENRISK_DEPLOY_IMAGE_PREFIX}-frontend:$1 $(dig "f$f") $(sha "$f")" >> "$FAKE/reg"
+}
+state() { jq -r ".sha // empty" "$XDG_STATE_HOME/openrisk-deploy/$1/$2" 2>/dev/null || true; }
+
+fail=0
+check() { # <name> <expected exit> <command...>
+  local name="$1" want="$2"; shift 2
+  local got=0
+  : > "$FAKE/calls"
+  "$@" > "$work/out" 2>&1 || got=$?
+  if [ "$got" -eq "$want" ]; then echo "ok   ${name}"
+  else echo "FAIL ${name}: exit ${got}, want ${want}"; sed 's/^/     /' "$work/out"; fail=1; fi
+}
+expect() { # <name> <command...>
+  if "${@:2}"; then echo "ok   $1"; else echo "FAIL $1"; sed 's/^/     /' "$work/out"; fail=1; fi
+}
+ups() { grep -c 'compose.* up ' "$FAKE/calls" || true; }
+
+# --- deploy, idempotence, rollback ------------------------------------------
+tag develop a
+check "first deploy of dev" 0 "$deploy" deploy dev
+expect "dev runs a" test "$(state dev current)" = "$(sha a)"
+expect "a deployment and its success status are posted" grep -q '"state":"success"' "$FAKE/github"
+expect "the deployment names the dev environment and the sha" grep -q "\"ref\":\"$(sha a)\",\"environment\":\"dev\"" "$FAKE/github"
+
+check "second run with the tag unchanged" 0 "$deploy" deploy dev
+expect "... is a no-op" test "$(ups)" -eq 0
+expect "... and says so" grep -q "up to date" "$work/out"
+
+tag develop b
+check "develop moves to b" 0 "$deploy" deploy dev
+expect "dev runs b, a is the way back" test "$(state dev current)/$(state dev previous)" = "$(sha b)/$(sha a)"
+
+check "rollback in one command" 0 "$deploy" rollback dev
+expect "dev runs a again, b is the way forward" test "$(state dev current)/$(state dev previous)" = "$(sha a)/$(sha b)"
+check "the timer leaves a rolled-back commit alone" 0 "$deploy" deploy dev
+expect "... no compose up while held" test "$(ups)" -eq 0
+expect "... and says it is held" grep -q "is held" "$work/out"
+
+tag "sha-$(sha b)" b
+check "an explicit sha lifts the hold" 0 "$deploy" deploy dev "$(sha b)"
+expect "dev runs b" test "$(state dev current)" = "$(sha b)"
+
+# --- a bad image rolls back on its own --------------------------------------
+tag develop c
+dig bc >> "$FAKE/bad"
+: > "$FAKE/github"
+check "a bad image fails the run" 1 "$deploy" deploy dev
+expect "... and dev is back on b" test "$(state dev current)" = "$(sha b)"
+expect "... the stack was restarted on b" test "$(cat "$FAKE/running-openrisk-dev")" = "$(dig bb)"
+expect "... the failure is recorded for #1254" \
+  jq -e --arg c "$(sha c)" --arg b "$(sha b)" 'select(.sha==$c and .rolled_back_to==$b and (.reason|test("health")))' \
+  "$XDG_STATE_HOME"/openrisk-deploy/dev/failures/*-"$(sha c | head -c 12)".json
+expect "... the deployment status is failure" grep -q "\"state\":\"failure\",\"description\":\"rolled back to $(sha b | head -c 12)" "$FAKE/github"
+check "the next timer run does not retry it" 0 "$deploy" deploy dev
+expect "... no compose up" test "$(ups)" -eq 0
+
+# --- tags in transit, the other environment, a broken pull ------------------
+tag develop d e
+check "backend and frontend tags disagree" 0 "$deploy" deploy dev
+expect "... nothing moves" test "$(ups)" -eq 0 -a "$(state dev current)" = "$(sha b)"
+
+tag staging a
+check "deploy staging" 0 "$deploy" deploy staging
+expect "staging runs a" test "$(state staging current)" = "$(sha a)"
+expect "every compose call named openrisk-staging" test "$(grep -c 'compose' "$FAKE/calls")" -eq "$(grep -c 'compose --project-name openrisk-staging ' "$FAKE/calls")"
+expect "... with the staging file" grep -q 'docker-compose.staging.yaml' "$FAKE/calls"
+expect "dev was not touched" test "$(cat "$FAKE/running-openrisk-dev")/$(state dev current)" = "$(dig bb)/$(sha b)"
+
+# --- the token -------------------------------------------------------------
+check "full run for the token checks" 0 "$deploy" status dev
+tag develop g
+check "deploy with the token" 0 "$deploy" deploy dev
+expect "the token is on no command line and in no output" \
+  bash -c '! grep -rqF "$1" "$2" "$3" "$4" "$5"' _ "$TOKEN" "$FAKE/calls" "$work/out" "$FAKE/github" "$XDG_STATE_HOME"
+expect "docker logs in with its own config, not ~/.docker" grep -q '^docker login reg.test --username openrisk-deploy --password-stdin' "$FAKE/calls"
+
+echo "read:packages, repo" > "$FAKE/scopes"
+check "a token with the repo scope is refused" 1 "$deploy" deploy dev
+expect "... naming the scope" grep -q "scope 'repo'" "$work/out"
+echo "repo_deployment" > "$FAKE/scopes"
+check "a token without read:packages is refused" 1 "$deploy" deploy dev
+echo "read:packages" > "$FAKE/scopes"
+chmod 644 "$conf/token"
+check "a token file readable by others is refused" 1 "$deploy" deploy dev
+chmod 600 "$conf/token"
+tag develop h
+: > "$FAKE/github"
+check "read:packages alone deploys" 0 "$deploy" deploy dev
+expect "... without posting a deployment" test ! -s "$FAKE/github"
+mv "$conf/token" "$work/token.bak"
+tag develop i
+check "no token: anonymous pull" 0 "$deploy" deploy dev
+expect "... no login, no deployment" bash -c '! grep -q "docker login" "$1" && test ! -s "$2"' _ "$FAKE/calls" "$FAKE/github"
+mv "$work/token.bak" "$conf/token"
+
+# --- usage -----------------------------------------------------------------
+check "unknown environment" 2 "$deploy" deploy prod
+check "short sha" 1 "$deploy" deploy dev abc1234
+check "rollback takes no sha" 2 "$deploy" rollback dev "$(sha a)"
+
+# --- install.sh ------------------------------------------------------------
+rm -f "$conf/deploy.conf"
+check "install" 0 "$install_sh"
+expect "... installs the script and both units, reloads, enables both timers" bash -c \
+  'grep -q "^installed .*libexec/openrisk-deploy/pull-deploy.sh" "$1" && grep -q "^reloaded" "$1" &&
+   grep -q "enable --now openrisk-deploy@dev.timer" "$2" && grep -q "enable --now openrisk-deploy@staging.timer" "$2"' _ "$work/out" "$FAKE/calls"
+expect "... the config dir is 0700 and the template 0600" test "$(stat -c %a "$conf")/$(stat -c %a "$conf/deploy.conf")" = 700/600
+echo "OPENRISK_DEPLOY_DEV_ENV_FILE=/kept" >> "$conf/deploy.conf"
+check "install again" 0 "$install_sh"
+expect "... changes nothing" bash -c '! grep -qE "^(installed|reloaded|created)" "$1" && ! grep -q "daemon-reload\|enable --now" "$2"' _ "$work/out" "$FAKE/calls"
+expect "... keeps the edited config" grep -q /kept "$conf/deploy.conf"
+
+exit "$fail"

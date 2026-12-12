@@ -1,0 +1,18 @@
+# Pull deployer for one OpenRisk environment (#1246, ADR 0009 D4).
+# The instance is the environment: openrisk-deploy@dev, openrisk-deploy@staging.
+# Installed by ops/deploy/install.sh; started by openrisk-deploy@<env>.timer.
+[Unit]
+Description=OpenRisk pull deployer (%i)
+Documentation=https://github.com/opendefender/OpenRisk/blob/develop/ops/deploy/README.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/libexec/openrisk-deploy/pull-deploy.sh deploy %i
+# A health wait and a rollback fit inside this.
+TimeoutStartSec=20min
+NoNewPrivileges=yes
+UMask=0077
+Nice=5
+SyslogIdentifier=openrisk-deploy-%i

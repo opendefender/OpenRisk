@@ -1,0 +1,14 @@
+# Runs openrisk-deploy@<env>.service every five minutes (#1246). The period is
+# counted from the end of the previous run, so a slow deploy never queues a
+# second one.
+[Unit]
+Description=OpenRisk pull deployer timer (%i)
+
+[Timer]
+OnBootSec=3min
+OnUnitInactiveSec=5min
+RandomizedDelaySec=30s
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target

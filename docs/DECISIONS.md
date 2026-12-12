@@ -11,6 +11,38 @@ No open decision on 2026-12-09.
 
 ## Resolved
 
+### D-142 — The pull deployer's GitHub token: read:packages, plus repo_deployment and nothing else (#1246) · decided 2026-12-12
+**Decided (agent, 2026-12-12)** — #1246 asks for two things that pull against each other:
+"no GitHub token with write scope is stored on the machine" (criterion 6) and "each deployment
+posts a GitHub deployment status" (criterion 7), which is a write. The GHCR packages are
+private, so a pull needs a token too.
+
+**Options**
+1. No token for statuses: drop criterion 7. The board and the PR never show where a commit runs,
+   and #1254 and #1255 lose the signal they read.
+2. A fine-grained token with `Deployments: write` on this repository only. Tight, but GHCR does
+   not accept fine-grained tokens, so a second, classic token would still be needed to pull.
+3. One classic token with exactly `read:packages` and `repo_deployment`. `repo_deployment` writes
+   deployments and their statuses and nothing else: no code, no branch, no PR, no workflow, no
+   package.
+
+**Choice** — 3. `ops/deploy/pull-deploy.sh` reads the token's scopes from GitHub before every
+run and refuses to run when the token carries any scope beyond those two, or lacks
+`read:packages`. With `read:packages` alone it deploys and posts nothing. With no token file at
+all it pulls anonymously. The token is in a 0600 file, handed to `docker login` and `curl` on
+stdin, never on a command line. The registry login lives in a docker config of the deployer's
+own, not in the owner's `~/.docker`.
+**Reason** — it is the only option that satisfies criterion 7 with one credential, and the
+scope check turns criterion 6 from a promise into a refusal: a token that could push or merge
+does not run.
+
+**Also read** — D-102 ("pas de timer") removed the agent runner: nothing runs an *agent* on
+the owner's machine. The deployer is a script with no model call, the one D-100 names ("a
+non-LLM script of the pull deployer"), so its timer is read as compatible. `install.sh`
+enables the timers; `systemctl --user disable --now openrisk-deploy@dev.timer` stops one, and
+`pull-deploy.sh deploy dev` still works by hand.
+**Overturn** — revoke the token, or edit the allowed scopes in `check_token`.
+
 ### D-141 — The organisation purge reads its tables from the live schema, cancels the subscription, keeps invoices, the audit trail and the request as proof (#1533) · decided 2026-12-09
 **Decided (agent, 2026-12-09)** — #1533. Tenant isolation and erasure design, recorded
 under D-089 so the owner can overturn it.

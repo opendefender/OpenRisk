@@ -521,6 +521,23 @@ jobs:
           fail_ci_if_error: false
           token: ${{ secrets.CODECOV_TOKEN }}
 
+  # ==================== OPS SCRIPTS ====================
+  # The pull deployer runs unattended on the owner's machine (#1246). Its test
+  # stubs docker, curl, git and systemctl, so it needs neither a daemon nor a
+  # registry; shellcheck and jq ship on the runner image.
+  pull-deployer:
+    name: Pull deployer (ops/deploy)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          sparse-checkout: ops/deploy
+      - name: shellcheck
+        run: shellcheck ops/deploy/*.sh
+      - name: ops/deploy/pull-deploy.test.sh
+        run: ops/deploy/pull-deploy.test.sh
+
   # ==================== BUILD & DOCKER ====================
   build-backend:
     name: Build Backend Binary
