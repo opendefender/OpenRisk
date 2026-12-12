@@ -76,10 +76,23 @@ export interface Methodology {
 export type SLEBasis = 'explicit' | 'composed' | 'reference';
 export type ALEBasis = 'explicit' | 'reference';
 
-/** Full monetary view of a single risk. */
+/** The closed-form figures of one assessment in the tenant's display currency
+ *  (pkg/crq AssessmentAmounts, #613). Absent from an older backend. */
+export interface AssessmentAmounts {
+  sle: Amount;
+  ale: Amount;
+  ale_worst: Amount;
+  ale_after: Amount;
+  risk_reduction: Amount;
+  remediation_cost: Amount;
+}
+
+/** Full monetary view of a single risk. Below the Monte-Carlo depth (a `basic`
+ *  grant) the backend omits `distribution` and `methodology`. */
 export interface FinancialAssessment {
   distribution?: DistributionAmounts;
   methodology?: Methodology;
+  display?: AssessmentAmounts;
   sle: Money;
   sle_average: Money;
   sle_worst: Money;
