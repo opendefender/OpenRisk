@@ -482,6 +482,54 @@ Both scripts stop with a non-zero exit, naming the step, on any failure: a
 failed copy, a failed archive or a hash that does not match. Before #1502 they
 ignored a failed file copy and still printed success.
 
+### Nightly, encrypted, retained, pushed off-site (#1629)
+
+```bash
+sudo ./scripts/backup-schedule.sh install    # every day at 02:00 UTC; safe to re-run
+./scripts/backup-schedule.sh status
+./scripts/backup-status.sh                   # exit 0 if the last good backup is < 26 h old
+sudo ./scripts/backup-schedule.sh uninstall
+```
+
+`backup-schedule.sh install` writes the systemd timer `openrisk-backup.timer`
+(a run missed while the machine was off happens at the next boot), or, without
+systemd, the cron file `/etc/cron.d/openrisk-backup`. Installing one removes the
+other. The job runs `scripts/backup.sh` as root, into `backups/` of the clone,
+which then belongs to root: run a manual backup with `sudo` too.
+Logs: `journalctl -u openrisk-backup.service`, or `/var/log/openrisk-backup.log`
+with cron.
+
+The rest is set in `deploy/selfhost/backup.env` (copy
+`deploy/selfhost/backup.env.example`, then `chmod 600`: `backup.sh` refuses the
+file when others can write to it). Changing it needs no reinstall.
+
+| Setting | Effect |
+|---|---|
+| `BACKUP_AGE_RECIPIENT` | Encrypts the archive with [age](https://github.com/FiloSottile/age) (`apt install age`) for this public key: `backup.sh` writes `openrisk-backup-<stamp>.tar.gz.age`, never the clear archive. Make the key pair on another machine (`age-keygen -o openrisk-backup.key`, then `age-keygen -y openrisk-backup.key` prints the public key) and keep the private key off this server. |
+| `BACKUP_PUSH_CMD` | Copies each archive off the machine, for example `rclone copy "$1" offsite:openrisk/`. Run by `sh -c` with the archive path as `$1`; a non-zero exit fails the backup. **Refused without `BACKUP_AGE_RECIPIENT`**: no archive leaves the machine in clear. |
+| `BACKUP_RETENTION_DAYS`, `BACKUP_KEEP_MIN` | After a successful backup, archives older than 30 days are deleted, except the 3 newest, kept whatever their age. A failed backup deletes nothing. |
+
+A backup succeeds only when the archive is written, verified and, if
+`BACKUP_PUSH_CMD` is set, pushed. Only then does `backup.sh` write
+`backups/.last-success` and prune. `scripts/backup-status.sh` reads that file and
+exits non-zero, printing the age, when it is older than 26 hours
+(`BACKUP_MAX_AGE_HOURS`) or missing: run it from your monitoring. A failed
+backup prints `[backup] FAILED: <step>` and exits non-zero.
+
+To restore an encrypted archive, decrypt it first, on a machine that holds the
+private key:
+
+```bash
+age -d -i openrisk-backup.key -o openrisk-backup.tar.gz openrisk-backup-<stamp>.tar.gz.age
+./scripts/restore.sh openrisk-backup.tar.gz
+```
+
+`.github/workflows/selfhost-install.yml` runs each of these paths on a fresh VM
+(`scripts/ci/selfhost-backup-proof.sh`), including a restore of a decrypted
+archive over a destroyed stack. Not provided: choosing and paying for the
+off-site storage (#1591), timed restore and RTO/RPO figures (#488),
+point-in-time recovery, and any scheduled backup in the Helm chart.
+
 ## ARM64 (AWS Graviton, Apple Silicon, Raspberry Pi)
 
 Base images (`postgres`, `redis`, `alpine`, `golang`) are multi-arch, so the
