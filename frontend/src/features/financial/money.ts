@@ -27,3 +27,13 @@ export function millions(value: number, locale: LocaleCode, digits = 1): string 
     maximumFractionDigits: digits,
   });
 }
+
+/** The XAF-per-unit rate one assessment's `display` block was presented at.
+ *  The backend presents every figure of an assessment at the same dated rate,
+ *  so any non-zero pair gives it; all-zero figures need no rate (#1111). */
+export function displayRate(
+  amounts: ReadonlyArray<{ xaf: number; value: number }>,
+): number | undefined {
+  const a = amounts.find((x) => x.value > 0 && x.xaf > 0);
+  return a ? a.xaf / a.value : undefined;
+}
