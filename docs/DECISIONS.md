@@ -26,8 +26,9 @@ administrator by accident.
   demotion bites.
 - **b — grants of roles to members and flat groups, resolved on the server (chosen).**
   Six tenant-scoped tables with composite foreign keys, system roles in code, custom roles
-  per tenant, five escalation guards in the use cases, server-side resolution with a
-  per-tenant epoch cache, expand then contract over two releases.
+  per tenant, eight escalation rules in the use cases (membership status changes
+  included), server-side resolution with a per-tenant epoch cache, expand then contract
+  over two releases.
 - **c — a policy engine (ABAC, OPA or Cedar).** Covers resource scopes and attributes, but
   adds a dependency and a policy language nobody in a tenant can read, for needs no
   customer has stated yet.
@@ -40,7 +41,14 @@ same grants (ADR 0014 D9).
 **Sub-decisions**
 - No wildcard: `*` is never a key and never granted; `administrator` is the full catalog.
 - The owner (`root`) holds every key without a grant and no grant operation targets them.
-- A personal access token is refused on grant-management routes.
+- A personal access token is refused on grant-management, member-status and invitation
+  routes, and elsewhere carries only its scopes intersected with its owner's resolved keys
+  (GHSA-92r7-7fhw-45gg stays fixed).
+- The boot backfill runs once per tenant; until the contract release, grants and the
+  legacy `role`/`business_role` columns are mirrored both ways in the same transaction.
+- Amended on 2026-12-12 after the devsecops review of #1544 (4 HIGH, 2 MEDIUM): PAT
+  scope intersection, membership lifecycle as a grant operation, cache rules, single-run
+  backfill and two-way mirror, subset rule on revocation, member-scoped foreign keys.
 - The legacy `/rbac` model is retired in release N; the destructive drop of the legacy
   tables and columns waits for release N+1 and an owner-visible clean parity report.
 
