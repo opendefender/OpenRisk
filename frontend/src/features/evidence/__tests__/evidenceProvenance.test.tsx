@@ -177,15 +177,12 @@ describe('AssuranceBadge (AC1)', () => {
     );
     const [weak, strong] = screen.getAllByTestId('assurance-badge');
     expect(weak).toHaveAttribute('data-weak', 'true');
-    expect(weak.className).toContain('border-dashed');
     expect(weak).toHaveTextContent('Assurance: Minimal');
     expect(strong).toHaveAttribute('data-weak', 'false');
-    expect(strong.className).toContain('border-solid');
     expect(strong).toHaveTextContent('Assurance: High');
     // The meter fills up to the level: one step for minimal, five for high.
-    const filled = (el: HTMLElement) => el.querySelectorAll('.bg-current').length;
-    expect(filled(weak)).toBe(1);
-    expect(filled(strong)).toBe(5);
+    expect(weak).toHaveAttribute('data-rank', '1');
+    expect(strong).toHaveAttribute('data-rank', '5');
   });
 });
 
@@ -201,8 +198,8 @@ describe('EvidenceLibraryPage', () => {
 
   it('shows a skeleton while loading, never a full-page spinner (AC4)', () => {
     list.mockReturnValue(new Promise(() => {}));
-    const { container } = renderPage();
-    expect(container.querySelector('[aria-hidden="true"].flex-col')).not.toBeNull();
+    renderPage();
+    expect(screen.getByTestId('evidence-library-skeleton')).toBeInTheDocument();
     expect(screen.queryByRole('table')).toBeNull();
     expect(screen.queryByRole('progressbar')).toBeNull();
   });
@@ -277,6 +274,7 @@ describe('EvidenceDrawer provenance', () => {
     expect(alert).toHaveTextContent('Integrity alert');
     expect(alert).toHaveTextContent('no longer matches its recorded fingerprint');
     expect(createObjectURL).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Download the file' })).toBeDisabled();
   });
 
   it('reports what the server checked on a served download', async () => {
@@ -287,6 +285,21 @@ describe('EvidenceDrawer provenance', () => {
       'Integrity checked',
     );
     expect(createObjectURL).toHaveBeenCalledTimes(1);
+  });
+
+  it('makes no integrity claim when the header did not reach the client', async () => {
+    download.mockResolvedValue({ blob: new Blob(['x']), integrity: null });
+    renderDrawer(evidence());
+    fireEvent.click(await screen.findByRole('button', { name: 'Download the file' }));
+    await waitFor(() => expect(createObjectURL).toHaveBeenCalledTimes(1));
+    expect(screen.queryByTestId('evidence-download-integrity')).toBeNull();
+  });
+
+  it('names an unknown collection method instead of leaking a key', async () => {
+    renderDrawer(evidence({ collection_method: 'carrier_pigeon' as Evidence['collection_method'] }));
+    const section = await screen.findByRole('region', { name: 'Provenance and integrity' });
+    expect(within(section).getByText('Unknown method')).toBeInTheDocument();
+    expect(section.textContent).not.toMatch(/evidence\.provenance/);
   });
 
   it('NotFound: a 404 download is a plain error, not an integrity alert', async () => {

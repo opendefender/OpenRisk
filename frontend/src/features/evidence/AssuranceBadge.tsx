@@ -23,6 +23,7 @@ export function AssuranceBadge({ level }: { level: EvidenceAssurance }) {
     <span
       data-testid="assurance-badge"
       data-level={level}
+      data-rank={rank}
       data-weak={weak ? 'true' : 'false'}
       title={label}
       className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[12px] border whitespace-nowrap ${

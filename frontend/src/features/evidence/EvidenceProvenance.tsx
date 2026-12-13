@@ -82,7 +82,9 @@ export function EvidenceProvenance({ evidence }: { evidence: Evidence }) {
       </div>
 
       <dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-[13px]">
-        <Field label={p('method')}>{p(`methods.${evidence.collection_method}`)}</Field>
+        <Field label={p('method')}>
+          {t(`evidence.provenance.methods.${evidence.collection_method}`, p('methodUnknown'))}
+        </Field>
         <Field label={p('collector')}>
           <span className="block truncate">{collector}</span>
         </Field>
@@ -153,7 +155,7 @@ export function EvidenceProvenance({ evidence }: { evidence: Evidence }) {
         <div className="space-y-2">
           <Btn
             icon={Download}
-            disabled={state.kind === 'pending'}
+            disabled={state.kind === 'pending' || state.kind === 'integrity_mismatch'}
             onClick={() => download(evidence.id, evidence.filename || evidence.title)}
             label={state.kind === 'pending' ? p('downloading') : p('download')}
           />

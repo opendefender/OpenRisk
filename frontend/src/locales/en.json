@@ -2668,7 +2668,7 @@
       },
       "levelHints": {
         "high": "The strongest level: the full weight of the collection method, with a verified signature.",
-        "substantial": "Strong: an auditor can rely on it with little questioning.",
+        "substantial": "One level below the top of the scale.",
         "moderate": "Usable, but an auditor may ask how it was obtained.",
         "low": "Weak: expect an auditor to challenge it.",
         "minimal": "The weakest level, typical of a manual upload without a signature."
@@ -2711,7 +2711,8 @@
       "downloadVerified": "Integrity checked: the file matches its recorded fingerprint.",
       "downloadUnverified": "Downloaded without an integrity check: no fingerprint was recorded for this file.",
       "integrityAlertTitle": "Integrity alert",
-      "derivation": "Assurance starts from the collection method, one level lower when the signature is not verified, two levels lower without a signature."
+      "derivation": "Assurance starts from the collection method, one level lower when the signature is not verified, two levels lower without a signature.",
+      "methodUnknown": "Unknown method"
     }
   }
 }

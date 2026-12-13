@@ -160,7 +160,9 @@ export function EvidenceLibraryPage() {
       </div>
 
       {isLoading ? (
-        <SkeletonRows rows={6} />
+        <div data-testid="evidence-library-skeleton">
+          <SkeletonRows rows={6} />
+        </div>
       ) : error ? (
         <ErrorState
           title={tr('Impossible de charger la bibliothèque', 'Could not load the library')}
@@ -271,7 +273,10 @@ export function EvidenceLibraryPage() {
                             configuration, and the auditor weighs both. */}
                         <AssuranceBadge level={e.assurance} />
                         <div className="text-[11.5px] text-ink-muted mt-0.5 whitespace-nowrap">
-                          {t(`evidence.provenance.methods.${e.collection_method}`)}
+                          {t(
+                            `evidence.provenance.methods.${e.collection_method}`,
+                            t('evidence.provenance.methodUnknown'),
+                          )}
                         </div>
                       </td>
                       <td className="px-4 py-3">

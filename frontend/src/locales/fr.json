@@ -2668,7 +2668,7 @@
       },
       "levelHints": {
         "high": "Le niveau le plus fort : tout le poids de la méthode de collecte, avec une signature vérifiée.",
-        "substantial": "Solide : un auditeur peut s'y fier sans trop de questions.",
+        "substantial": "Un cran sous le niveau le plus fort de l'échelle.",
         "moderate": "Exploitable, mais un auditeur peut demander comment elle a été obtenue.",
         "low": "Faible : attendez-vous à ce qu'un auditeur la conteste.",
         "minimal": "Le niveau le plus faible, typique d'un téléversement manuel sans signature."
@@ -2711,7 +2711,8 @@
       "downloadVerified": "Intégrité contrôlée : le fichier correspond à son empreinte enregistrée.",
       "downloadUnverified": "Téléchargé sans contrôle d'intégrité : aucune empreinte n'a été enregistrée pour ce fichier.",
       "integrityAlertTitle": "Alerte d'intégrité",
-      "derivation": "L'assurance part de la méthode de collecte, un niveau plus bas si la signature n'est pas vérifiée, deux niveaux plus bas sans signature."
+      "derivation": "L'assurance part de la méthode de collecte, un niveau plus bas si la signature n'est pas vérifiée, deux niveaux plus bas sans signature.",
+      "methodUnknown": "Méthode inconnue"
     }
   }
 }
