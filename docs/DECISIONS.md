@@ -11,9 +11,10 @@ No open decision on 2026-12-09.
 
 ## Resolved
 
-### D-143 — Scheduled self-hosted backups: nightly 02:00 UTC, age encryption, a push command, no Helm backup in V1 (#1629) · decided 2026-12-12
-**Decided (agent, 2026-12-12)** — #1629 cites these choices as "D-142", but that number was
-taken the same day by the pull deployer's token (#1246). They are recorded here under D-143.
+### D-150 — Scheduled self-hosted backups: nightly 02:00 UTC, age encryption, a push command, no Helm backup in V1 (#1629) · decided 2026-12-12
+**Decided (agent, 2026-12-12)** — #1629 cites "D-142", the #320 decision now numbered D-144
+(D-142 is the pull deployer's token, #1246). These are its backup choices in detail, recorded
+here under D-150 (D-143 is ADR 0014, #1544).
 `scripts/backup.sh` made a good archive that nothing ran, pruned or sent anywhere.
 
 **Options**
