@@ -8,7 +8,11 @@ remaining gap honestly rather than hiding it.
 
 - **axe-core in CI** across 15 screens (incl. financial, assets, incidents,
   automation, governance, reports, billing, and a 404) with the `wcag22a/aa` rule
-  tags — zero serious/critical enforced (`tests/e2e/a11y.spec.ts`). 🟢
+  tags — zero serious/critical asserted (`tests/e2e/a11y.spec.ts`). It runs in
+  the nightly E2E schedule, not on pull requests: the spec is not in
+  `tests/e2e/pr-gate.txt`. Pull requests run axe on the design-system gallery and
+  overlays only. The release gate manifest records accessibility as `partial`
+  (`docs/release/GATES.md`, #232). 🟡
 - **Skip-to-content link** (WCAG 2.4.1) as the first focusable element. 🟢
 - **Visible focus ring** on every keyboard-focused control via `:focus-visible`
   (2.4.7/2.4.11), theme-aware. 🟢
