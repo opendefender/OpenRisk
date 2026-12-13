@@ -112,7 +112,7 @@ named just before it. A UI route is the path after the application's address.
 
 | Capability | Level | Evidence | Known limitation |
 |---|---|---|---|
-| Evidence hashed (SHA-256) on upload and re-verified on every download; an altered file is never served | Beta | Claim matrix **C-010** | Shown in the evidence library and drawer: assurance badge, fingerprint, signature state, and an integrity alert when a download is refused ([#1451](https://github.com/opendefender/OpenRisk/issues/1451)); a coordinated change of a file and its stored hash is not detected. |
+| Evidence hashed (SHA-256) on upload and re-verified on every download; an altered file is never served | Beta | Claim matrix **C-010** | Evidence library: assurance badge per row, and a toast when a download is refused for integrity. Evidence drawer: provenance section with fingerprint and signature state, and an integrity alert when a download is refused. The integrity result of a served download shows only where the response header reaches the browser ([#1451](https://github.com/opendefender/OpenRisk/issues/1451)); a coordinated change of a file and its stored hash is not detected. |
 | Evidence library, missing-evidence view, expiry tracking | Preview | `backend/internal/application/evidence/` › `usecases_test.go`, `missing_test.go` · `backend/internal/infrastructure/workers/evidence_expiry_worker_test.go` · UI route `compliance/evidence` | — |
 | Append-only chain of custody for evidence, chained into the audit trail | In Development | [#1450](https://github.com/opendefender/OpenRisk/issues/1450) | — |
 | Tamper-evident evidence vault | Planned | [#380](https://github.com/opendefender/OpenRisk/issues/380): will store evidence so that any later change is detectable | — |
@@ -276,7 +276,7 @@ included (claim matrix C-008, C-009). Upgrades, backups and entitlements:
 - No performance benchmark is published.
 - Release artifacts are unsigned and no release has shipped an SBOM ([#795](https://github.com/opendefender/OpenRisk/issues/795), C-007).
 - SAML2 is off and no screen creates an SSO account ([#1045](https://github.com/opendefender/OpenRisk/issues/1045), [#1165](https://github.com/opendefender/OpenRisk/issues/1165)).
-- Evidence signatures are stored but never verified, so the drawer never shows a signature as verified; the chain of custody is in development ([#1450](https://github.com/opendefender/OpenRisk/issues/1450)).
+- Evidence signatures are stored but never verified, so no signature is shown as verified (the drawer would display one only if the server reported it, which it never does today); the chain of custody is in development ([#1450](https://github.com/opendefender/OpenRisk/issues/1450)).
 - The AI fallback without an API key is unit-tested, not proven end to end ([#559](https://github.com/opendefender/OpenRisk/issues/559)).
 
 ---
