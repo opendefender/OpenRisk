@@ -92,11 +92,13 @@ proof; the script is.
 - **What the check cannot see.** It reads the three profiles and the chart templates of this
   repository line by line, failing closed on any `DEMO_MODE` it cannot prove is `false`. It does not
   render the chart, and it cannot see `helm --set backend.env.DEMO_MODE=true` or an operator's own
-  environment or `.env`. It looks for `//go:embed` lines naming `fixtures` or `demo` and for a
+  environment or `.env`. It matches the literal token, so a key spelled with a YAML escape
+  (`"DEMO_MODE"`) is left to the pull request's human review. It looks for `//go:embed` lines naming `fixtures` or `demo` and for a
   `demo*.json` file inside `backend/`; Go cannot embed `dev/fixtures/` from the backend module.
 - **The backend does not refuse `DEMO_MODE=true` at runtime in production.** The enforcement is the
   profile check above, on the profiles this repository ships. An operator who sets the variable by
-  hand on their own install is not stopped by the binary.
+  hand on their own install is not stopped by the binary, and the seeder then fills the real initial
+  administrator's organisation, if it holds no asset yet.
 - **Docker images seed nothing.** Because no image carries `dev/fixtures/demo.json`, a container
   started with `DEMO_MODE=true` shows the banner but finds no fixture unless `DEMO_FIXTURES_DIR`
   points at a mounted copy (#1202).

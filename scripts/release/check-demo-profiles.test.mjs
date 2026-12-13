@@ -117,6 +117,12 @@ test('a chart template that sets DEMO_MODE fails', () => {
   assert.deepEqual(checkProfiles(repo({ [t]: 'env:\n  - name: LOG_LEVEL\n    value: info\n' })), []);
 });
 
+test('a name/value pair whose value is on the next line fails, in values and templates', () => {
+  const body = 'env:\n  - name: DEMO_MODE\n    value:\n      "true"\n';
+  assert.equal(checkProfiles(repo({ 'helm/values-prod.yaml': body })).length, 1);
+  assert.equal(checkProfiles(repo({ 'helm/openrisk/templates/backend-deployment.yaml': body })).length, 1);
+});
+
 test('a commented-out DEMO_MODE is not a setting', () => {
   assert.deepEqual(demoSettings('    # DEMO_MODE: "true"\n'), []);
 });

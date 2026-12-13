@@ -101,7 +101,10 @@ export function demoSettings(text) {
         if (v) { value = unquote(v[1]); break; }
         if (/^\s*-\s/.test(lines[j])) break; // next list item
       }
-      // valueFrom (a secret or config map) is as open as an interpolation.
+      // valueFrom (a secret or config map) is as open as an interpolation, and
+      // an empty `value:` is either a following-line value or a template hole:
+      // neither is a proven false.
+      if (value === '') value = '<empty or following-line value>';
       found.push({ ...at, value: value ?? '<valueFrom>' });
       continue;
     }
