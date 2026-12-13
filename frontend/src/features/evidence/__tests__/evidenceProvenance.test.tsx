@@ -296,7 +296,9 @@ describe('EvidenceDrawer provenance', () => {
   });
 
   it('names an unknown collection method instead of leaking a key', async () => {
-    renderDrawer(evidence({ collection_method: 'carrier_pigeon' as Evidence['collection_method'] }));
+    renderDrawer(
+      evidence({ collection_method: 'carrier_pigeon' as Evidence['collection_method'] }),
+    );
     const section = await screen.findByRole('region', { name: 'Provenance and integrity' });
     expect(within(section).getByText('Unknown method')).toBeInTheDocument();
     expect(section.textContent).not.toMatch(/evidence\.provenance/);
