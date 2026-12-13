@@ -9,6 +9,7 @@ import { X, Link2, Trash2, Check, Calendar, User, Layers } from 'lucide-react';
 import { Btn } from '../../shared/ui';
 import { useUIStore } from '../../store/uiStore';
 import { useToast } from '../../hooks/useToast';
+import { useI18n } from '../../hooks/useI18n';
 import {
   useEvidence,
   useReviewEvidence,
@@ -30,6 +31,7 @@ export function EvidenceDrawer({
 }) {
   const lang = useUIStore((s) => s.lang);
   const tr = (fr: string, en: string) => (lang === 'fr' ? fr : en);
+  const { t } = useI18n();
   const toast = useToast();
 
   const { data: evidence, isLoading } = useEvidence(evidenceId);
@@ -160,6 +162,7 @@ export function EvidenceDrawer({
                 <div className="flex items-center gap-2">
                   <input
                     type="date"
+                    aria-label={t('evidence.extendValidityDate')}
                     value={newExpiry}
                     onChange={(e) => setNewExpiry(e.target.value)}
                     className="px-2.5 py-1.5 text-[13px] rounded-lg bg-surface-2 border border-line text-ink"

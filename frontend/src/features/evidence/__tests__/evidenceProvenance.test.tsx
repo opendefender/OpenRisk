@@ -126,11 +126,11 @@ function renderPage() {
   );
 }
 
-function renderDrawer(e: Evidence) {
+function renderDrawer(e: Evidence, canWrite = false) {
   get.mockResolvedValue(e);
   return render(
     <QueryClientProvider client={client()}>
-      <EvidenceDrawer evidenceId={e.id} onClose={() => {}} canWrite={false} />
+      <EvidenceDrawer evidenceId={e.id} onClose={() => {}} canWrite={canWrite} />
     </QueryClientProvider>,
   );
 }
@@ -339,7 +339,8 @@ describe('EvidenceDrawer provenance', () => {
     it(`has no serious or critical axe violations with the alert shown, ${lang} (AC7)`, async () => {
       useUIStore.setState({ lang });
       download.mockRejectedValue(httpError(409, { code: 'evidence_integrity_mismatch' }));
-      const { container } = renderDrawer(evidence());
+      // canWrite: the reviewer's controls (validity date, accept, reject) are in the drawer too.
+      const { container } = renderDrawer(evidence(), true);
       fireEvent.click(
         await screen.findByRole('button', { name: /Download the file|Télécharger le fichier/ }),
       );

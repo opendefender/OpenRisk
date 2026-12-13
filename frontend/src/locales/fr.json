@@ -2713,6 +2713,7 @@
       "integrityAlertTitle": "Alerte d'intégrité",
       "derivation": "L'assurance part de la méthode de collecte, un niveau plus bas si la signature n'est pas vérifiée, deux niveaux plus bas sans signature.",
       "methodUnknown": "Méthode inconnue"
-    }
+    },
+    "extendValidityDate": "Nouvelle date de validité"
   }
 }

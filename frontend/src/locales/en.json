@@ -2713,6 +2713,7 @@
       "integrityAlertTitle": "Integrity alert",
       "derivation": "Assurance starts from the collection method, one level lower when the signature is not verified, two levels lower without a signature.",
       "methodUnknown": "Unknown method"
-    }
+    },
+    "extendValidityDate": "New validity date"
   }
 }
