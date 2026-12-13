@@ -19,7 +19,7 @@ import (
 	"github.com/opendefender/openrisk/pkg/monitoring"
 )
 
-// DefaultEvidenceIntegritySweepInterval is the D-142 cadence: one full sweep a day.
+// DefaultEvidenceIntegritySweepInterval is the D-144 cadence: one full sweep a day.
 const DefaultEvidenceIntegritySweepInterval = 24 * time.Hour
 
 // minEvidenceIntegritySweepInterval stops a typo ("1s") from re-hashing every
@@ -75,7 +75,7 @@ type SweepLease interface {
 }
 
 // EvidenceIntegrityWorker re-hashes every stored evidence file on a schedule
-// (#1628, D-142), so a tampered or lost file is found by the platform rather
+// (#1628, D-144), so a tampered or lost file is found by the platform rather
 // than by the auditor who opens it.
 //
 // Production runs several replicas. Without the lease each one would re-hash

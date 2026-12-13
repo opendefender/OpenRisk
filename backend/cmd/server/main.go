@@ -3255,7 +3255,7 @@ func main() {
 		}, zeroLogger)
 	go evidenceExpiryWorker.Start(context.Background())
 
-	// Evidence integrity sweep (#1628, D-142): re-hash every stored evidence
+	// Evidence integrity sweep (#1628, D-144): re-hash every stored evidence
 	// file on a schedule and write an integrity_alert to the owning tenant's
 	// audit chain for each one altered or gone. Tenants come from the
 	// organizations table (the score snapshot repository already lists them);

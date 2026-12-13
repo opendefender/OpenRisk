@@ -399,7 +399,7 @@ groups:
           summary: "Realtime outbox backlog metrics are missing"
           description: "openrisk_realtime_outbox_pending has not been scraped for 10 min: the backlog read is failing or the API is down. Abandoned or stuck announcements would go unnoticed."
 
-  # Evidence integrity sweep (#1628, D-142). Every replica exports the shared
+  # Evidence integrity sweep (#1628, D-144). Every replica exports the shared
   # time of the last complete sweep, hence max(). The thresholds assume the
   # default 24 h cadence: scale them if EVIDENCE_INTEGRITY_SWEEP_INTERVAL
   # changes, and drop this group if the sweep is disabled (0).

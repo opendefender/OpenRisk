@@ -82,7 +82,7 @@ const (
 
 // SweepIntegrityUseCase re-hashes every stored evidence file and records an
 // integrity_alert for each one that no longer matches its recorded hash or is
-// gone from storage (#1628, D-142).
+// gone from storage (#1628, D-144).
 //
 // It only reads: no file is modified, no hash is rewritten, no verdict is
 // persisted on the evidence row (#1456 owns that).
