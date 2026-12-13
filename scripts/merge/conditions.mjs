@@ -91,23 +91,27 @@ export function closingRefs(prBody) {
   return [...String(prBody || '').matchAll(/\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#(\d+)\b/gi)].map((m) => Number(m[1]));
 }
 
-// Comments whose author holds write access on the repository (#1652). On a public repository
-// anyone may comment; only these may carry the report that a local enqueue believes.
-export const TRUSTED_ASSOCIATIONS = ['OWNER', 'MEMBER', 'COLLABORATOR'];
-export const trustedComments = (comments) =>
-  (comments || []).filter((c) => TRUSTED_ASSOCIATIONS.includes(c?.author_association)).map((c) => c.body);
+// Comments written by the account that enqueues (#1652). D-147 trusts the owner's own
+// session; a comment from anyone else, a read-only collaborator included, counts for nothing.
+export const trustedComments = (comments, login) =>
+  (comments || []).filter((c) => login && c?.user?.login === login).map((c) => c.body);
 
-// Paths whose change needs devsecops' PASS, not "not needed" (CLAUDE.md loop step 5).
-// The floor of /work step 5: anything under .claude/, CI, deploy, backend code, env files.
-export const SECURITY_PATHS = /^(internal|cmd|pkg|migrations|database|backend|deploy|helm|charts|k8s|infra|ops|docker|\.github|\.claude|scripts)\/|^(CLAUDE\.md|go\.(mod|sum)|Makefile)$|(^|\/)(Dockerfile[^/]*|docker-compose[^/]*|\.env[^/]*)$/;
+// Paths that may skip devsecops: prose and translations only. Everything else needs its PASS
+// (an allowlist, so a new directory is security until said otherwise).
+export const NON_SECURITY_PATHS = /^(docs\/|frontend\/src\/locales\/|\.claude\/agent-memory\/|(?!CLAUDE\.md$)[^/]+\.md$)/;
+export const isSecurityPath = (f) => !NON_SECURITY_PATHS.test(f);
+// The merge gate itself and the rules around it: never enqueued from a session; the owner
+// merges such a PR by hand, so a PR cannot judge itself with its own copy of the gate.
+export const GATE_PATHS = /^(scripts\/(merge|review|board)\/|\.claude\/(hooks|settings[^/]*)(\/|$)|\.github\/)/;
 // Labels that need devsecops whatever the paths (CLAUDE.md loop step 5).
 export const SECURITY_LABELS = ['area:backend', 'area:infra', 'type:security'];
 
-// The local review verdicts of the latest **Review** line (#1652, D-143). Used when /work
+// The local review verdicts of the latest **Review** line (#1652, D-147). Used when /work
 // enqueues from the owner's session, where the bot statuses of the deleted review workflows
 // never come. Each verdict must cite the head commit it read, so a later push is unreviewed.
-//   "**Review** — code-reviewer PASS (abc1234) · devsecops PASS (abc1234)"
-//   "**Review** — code-reviewer PASS (abc1234) · devsecops not needed (docs only)"
+//   "**Review** — code-reviewer PASS (abc1234def56) · devsecops PASS (abc1234def56)"
+//   "**Review** — code-reviewer PASS (abc1234def56) · devsecops not needed (docs only)"
+// A citation is at least 12 hex characters, so grinding a matching commit is out of reach.
 // → reasons: string[] (empty when the review covers headSha).
 export function localReviewReasons(commentBodies, headSha, changedFiles = [], labels = []) {
   let line = null;
@@ -120,15 +124,17 @@ export function localReviewReasons(commentBodies, headSha, changedFiles = [], la
   if (/\b(BLOCK|BLOCKED|FAIL|FAILED)\b/i.test(line)) reasons.push(`the latest review is not a pass: ${line.trim()}`);
   const sha = String(headSha || '').toLowerCase();
   const cites = (who) => {
-    const m = new RegExp(`${who}\\s+PASS\\s*\\(([0-9a-f]{7,40})\\)`, 'i').exec(line);
+    const m = new RegExp(`${who}\\s+PASS\\s*\\(([0-9a-f]{12,40})\\)`, 'i').exec(line);
     return m && sha.startsWith(m[1].toLowerCase());
   };
-  if (!cites('code-reviewer')) reasons.push(`code-reviewer PASS on the head commit ${sha.slice(0, 7)} is missing from the latest **Review** line`);
-  const security = (changedFiles || []).filter((f) => SECURITY_PATHS.test(f));
+  if (!cites('code-reviewer')) reasons.push(`code-reviewer PASS on the head commit ${sha.slice(0, 12)} is missing from the latest **Review** line`);
+  const gate = (changedFiles || []).filter((f) => GATE_PATHS.test(f));
+  if (gate.length) reasons.push(`the PR changes the merge gate or its rules (${gate.slice(0, 3).join(', ')}${gate.length > 3 ? ', …' : ''}): the owner merges it by hand`);
+  const security = (changedFiles || []).filter(isSecurityPath);
   const label = (labels || []).find((l) => SECURITY_LABELS.includes(l));
   if ((security.length || label) && !cites('devsecops')) {
     const why = label ? `the issue carries ${label}` : `the PR changes ${security.slice(0, 3).join(', ')}${security.length > 3 ? ', …' : ''}`;
-    reasons.push(`devsecops PASS on ${sha.slice(0, 7)} is required: ${why}`);
+    reasons.push(`devsecops PASS on ${sha.slice(0, 12)} is required: ${why}`);
   }
   return reasons;
 }
@@ -160,7 +166,7 @@ export function mayEnqueue(f) {
     if (s !== 'success' && s !== 'skipped') reasons.push(`required check "${c}" is ${s || 'missing'}`);
   }
   if (f.mode === 'local') {
-    // D-143: the owner's session enqueues; the local review verdicts stand in for the bot's.
+    // D-147: the owner's session enqueues; the local review verdicts stand in for the bot's.
     // Not enforced here: Risk class and Red gate, whose workflows were deleted (2026-11-06).
     // The devsecops floor on security paths and labels stands in for the red-class review.
     reasons.push(...localReviewReasons(f.issueComments, f.headSha, f.changedFiles, f.issueLabels));
