@@ -18,9 +18,11 @@ import (
 
 // Observed states an integrity alert can carry. "mismatch": the stored bytes
 // hash to something else. "missing": storage no longer holds the blob.
+// "unreadable": something is stored under the key but cannot be read as a file.
 const (
-	IntegrityStateMismatch = "mismatch"
-	IntegrityStateMissing  = "missing"
+	IntegrityStateMismatch   = "mismatch"
+	IntegrityStateMissing    = "missing"
+	IntegrityStateUnreadable = "unreadable"
 )
 
 // Who noticed. The download path and the scheduled sweep (#1628) write the same
@@ -62,8 +64,11 @@ func appendIntegrityAlert(ctx context.Context, audit IntegrityAudit, at time.Tim
 		return h
 	}
 	summary := "evidence.integrity_alert: stored file does not match its content hash"
-	if f.State == IntegrityStateMissing {
+	switch f.State {
+	case IntegrityStateMissing:
 		summary = "evidence.integrity_alert: stored file is missing from storage"
+	case IntegrityStateUnreadable:
+		summary = "evidence.integrity_alert: stored file can no longer be read"
 	}
 	event := &domain.AuditEvent{
 		ID:         uuid.New(),

@@ -44,6 +44,7 @@ func (r *fakeRepo) ListFilesForIntegrity(_ context.Context, tenantID, after uuid
 type sweepBlobs struct {
 	files   map[string][]byte
 	openErr error
+	errFor  map[string]error
 	opened  int
 }
 
@@ -55,6 +56,9 @@ func (s *sweepBlobs) Open(_ context.Context, key string) (io.ReadCloser, error) 
 	s.opened++
 	if s.openErr != nil {
 		return nil, s.openErr
+	}
+	if err := s.errFor[key]; err != nil {
+		return nil, err
 	}
 	b, ok := s.files[key]
 	if !ok {
@@ -367,5 +371,49 @@ func TestSweepIntegrity_ReportsDuration(t *testing.T) {
 	res, err := e.sweeper(nil).WithClock(clock).Execute(context.Background())
 	if err != nil || res.Duration <= 0 {
 		t.Fatalf("res=%+v err=%v", res, err)
+	}
+}
+
+// Devsecops #1628: altering a file and then making it unreadable (chmod 000, a
+// directory or a pipe in its place) is a finding, not a transient error.
+func TestSweepIntegrity_UnreadableBlobIsAFinding(t *testing.T) {
+	e := newSweepEnv()
+	ev := e.put(e.a, []byte("x"), true)
+	e.blobs.errFor = map[string]error{ev.FileRef: storage.ErrUnreadable}
+
+	res, err := e.sweeper(nil).Execute(context.Background())
+	if err != nil {
+		t.Fatalf("an unreadable file is a verdict, the sweep is complete: %v", err)
+	}
+	got := e.alertsFor(e.a, ev.ID)
+	if len(got) != 1 || got[0].After["observed_state"] != IntegrityStateUnreadable {
+		t.Fatalf("alerts %+v", got)
+	}
+	if res.Unreadable != 1 || res.Errors != 0 || res.Checked != 1 {
+		t.Fatalf("summary %+v", res)
+	}
+}
+
+// Devsecops #1628: a run of failing files in one tenant stops that tenant only;
+// a tenant visited after it is still checked.
+func TestSweepIntegrity_FailingTenantDoesNotStarveTheNextOne(t *testing.T) {
+	e := newSweepEnv()
+	e.blobs.errFor = map[string]error{}
+	for i := 0; i < defaultMaxConsecutiveErrors+3; i++ {
+		ev := e.put(e.a, []byte{byte(i)}, true)
+		e.blobs.errFor[ev.FileRef] = errors.New("input/output error")
+	}
+	evB := e.put(e.b, []byte("b"), true)
+	e.blobs.files[evB.FileRef] = []byte("b'")
+
+	res, err := e.sweeper(nil).Execute(context.Background())
+	if !errors.Is(err, ErrIntegritySweepIncomplete) {
+		t.Fatalf("tenant A was not fully checked, the sweep is incomplete: %v", err)
+	}
+	if len(e.alertsFor(e.b, evB.ID)) != 1 {
+		t.Fatal("tenant B must still be swept and alerted")
+	}
+	if res.Errors != defaultMaxConsecutiveErrors || len(e.alertsFor(e.a, uuid.Nil)) != 0 {
+		t.Fatalf("summary %+v", res)
 	}
 }

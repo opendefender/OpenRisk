@@ -39,7 +39,8 @@ type TenantLister interface {
 }
 
 // IntegritySweepResult is the run summary. Checked counts the hashed files
-// whose verification was attempted: OK + Mismatched + Missing + Errors.
+// whose verification was attempted: OK + Mismatched + Missing + Unreadable +
+// Errors.
 // Unhashed (legacy, D-115) files are counted apart and never opened.
 type IntegritySweepResult struct {
 	Tenants    int
@@ -47,6 +48,11 @@ type IntegritySweepResult struct {
 	OK         int
 	Mismatched int
 	Missing    int
+	// Unreadable: something is stored under the key but it cannot be read as
+	// a file (permission denied, a directory, a pipe). Not transient, so it is
+	// a finding: otherwise altering a file and then chmod-ing it would silence
+	// every future alert for it.
+	Unreadable int
 	Unhashed   int
 	// Errors are transient storage failures (neither "found and different" nor
 	// "not found"). They raise no alert: a flaky disk must not train people to
@@ -128,6 +134,7 @@ const (
 	verdictOK fileVerdict = iota
 	verdictMismatch
 	verdictMissing
+	verdictUnreadable
 	verdictError
 )
 
@@ -147,13 +154,18 @@ func (uc *SweepIntegrityUseCase) Execute(ctx context.Context) (res IntegritySwee
 		return res, fmt.Errorf("%w: list tenants: %v", ErrIntegritySweepIncomplete, lerr)
 	}
 
-	consecutive := 0
+	aborted := 0
+tenants:
 	for _, tenantID := range tenantIDs {
 		if tenantID == uuid.Nil {
 			continue
 		}
 		res.Tenants++
 		after := uuid.Nil
+		// Counted per tenant: a run of failing files in one tenant stops that
+		// tenant only, so it cannot starve every tenant visited after it. A real
+		// storage outage still stops the sweep, one short tenant at a time.
+		consecutive := 0
 		for {
 			if err := ctx.Err(); err != nil {
 				return res, fmt.Errorf("%w: %v", ErrIntegritySweepIncomplete, err)
@@ -184,13 +196,19 @@ func (uc *SweepIntegrityUseCase) Execute(ctx context.Context) (res IntegritySwee
 					res.Errors++
 					consecutive++
 					if consecutive >= uc.maxErrs {
-						return res, fmt.Errorf("%w: storage unreachable (%d consecutive read failures)", ErrIntegritySweepIncomplete, consecutive)
+						aborted++
+						log.Error().Str("tenant_id", tenantID.String()).Int("consecutive_failures", consecutive).
+							Msg("evidence integrity sweep: storage unreachable for this tenant, moving to the next one")
+						continue tenants
 					}
-				case verdictMismatch, verdictMissing:
+				case verdictMismatch, verdictMissing, verdictUnreadable:
 					consecutive = 0
 					state := IntegrityStateMismatch
-					if verdict == verdictMissing {
+					switch verdict {
+					case verdictMissing:
 						state = IntegrityStateMissing
+					case verdictUnreadable:
+						state = IntegrityStateUnreadable
 					}
 					current, cerr := uc.stillCurrent(ctx, tenantID, ev)
 					if cerr != nil {
@@ -203,9 +221,12 @@ func (uc *SweepIntegrityUseCase) Execute(ctx context.Context) (res IntegritySwee
 						res.Checked--
 						continue
 					}
-					if verdict == verdictMissing {
+					switch verdict {
+					case verdictMissing:
 						res.Missing++
-					} else {
+					case verdictUnreadable:
+						res.Unreadable++
+					default:
 						res.Mismatched++
 					}
 					if appendIntegrityAlert(ctx, uc.audit, uc.now(), tenantID, ev, integrityFinding{
@@ -223,6 +244,9 @@ func (uc *SweepIntegrityUseCase) Execute(ctx context.Context) (res IntegritySwee
 			}
 		}
 	}
+	if aborted > 0 {
+		return res, fmt.Errorf("%w: storage unreachable for %d tenant(s)", ErrIntegritySweepIncomplete, aborted)
+	}
 	if res.Errors > 0 {
 		return res, fmt.Errorf("%w: %d file(s) could not be read", ErrIntegritySweepIncomplete, res.Errors)
 	}
@@ -235,6 +259,9 @@ func (uc *SweepIntegrityUseCase) verify(ctx context.Context, ev *domain.Evidence
 	if err != nil {
 		if errors.Is(err, storage.ErrNotFound) {
 			return verdictMissing, ""
+		}
+		if errors.Is(err, storage.ErrUnreadable) {
+			return verdictUnreadable, ""
 		}
 		log.Warn().Err(err).Str("tenant_id", ev.TenantID.String()).Str("evidence_id", ev.ID.String()).
 			Msg("evidence integrity sweep: could not open file, no verdict")

@@ -12,8 +12,8 @@ import (
 
 // EvidenceIntegrityLastSweep is the Unix time the last COMPLETE evidence
 // integrity sweep finished (#1628). An incomplete sweep leaves it unchanged, so
-// "time() - this" is the age of the last full check. Only the replica that held
-// the sweep lease sets it: aggregate with max() across pods.
+// "time() - this" is the age of the last full check. Every replica reads the
+// shared last-complete time from Redis, so all pods agree; alert on max().
 var EvidenceIntegrityLastSweep = promauto.NewGauge(prometheus.GaugeOpts{
 	Namespace: "openrisk",
 	Name:      "evidence_integrity_last_sweep_timestamp_seconds",
@@ -21,7 +21,7 @@ var EvidenceIntegrityLastSweep = promauto.NewGauge(prometheus.GaugeOpts{
 })
 
 // EvidenceIntegrityMismatches counts evidence files the sweep found altered
-// ("mismatch") or gone ("missing"). Never labelled by tenant or file.
+// ("mismatch"), gone ("missing") or no longer readable ("unreadable"). Never labelled by tenant or file.
 var EvidenceIntegrityMismatches = promauto.NewCounterVec(prometheus.CounterOpts{
 	Namespace: "openrisk",
 	Name:      "evidence_integrity_mismatches_total",

@@ -8,6 +8,7 @@ package workers
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -28,6 +29,11 @@ const minEvidenceIntegritySweepInterval = time.Minute
 // evidenceIntegrityLeaseKey is the Redis key the replicas race for. One lease
 // per interval: the winner sweeps, the others skip.
 const evidenceIntegrityLeaseKey = "openrisk:evidence-integrity-sweep:lease"
+
+// evidenceIntegrityLastKey holds the Unix time of the last complete sweep, so
+// every replica exports the same gauge value and a restart does not reset it
+// to zero (which would trip, or mask, the staleness alert).
+const evidenceIntegrityLastKey = "openrisk:evidence-integrity-sweep:last-complete"
 
 // ParseEvidenceIntegritySweepInterval reads EVIDENCE_INTEGRITY_SWEEP_INTERVAL.
 // Empty means the default; "0" disables the sweep. Anything else is a Go
@@ -58,10 +64,13 @@ type IntegritySweeper interface {
 	Execute(ctx context.Context) (evidence.IntegritySweepResult, error)
 }
 
-// SweepLease lets one replica claim a sweep for an interval. The Redis client
-// satisfies it. Nil means a single instance: every tick sweeps.
+// SweepLease lets one replica claim a sweep for an interval and shares the
+// time of the last complete one. The Redis client satisfies it. Nil means a
+// single instance: every tick sweeps.
 type SweepLease interface {
 	SetNX(ctx context.Context, key, value string, ttl time.Duration) (bool, error)
+	Get(ctx context.Context, key string) (string, error)
+	Set(ctx context.Context, key, value string, ttl time.Duration) error
 	Del(ctx context.Context, keys ...string) error
 }
 
@@ -110,6 +119,7 @@ func (w *EvidenceIntegrityWorker) Start(ctx context.Context) {
 		return
 	}
 	w.logger.Info().Dur("interval", w.interval).Msg("Evidence integrity worker started (scheduled re-hash of stored evidence)")
+	w.syncGauge(ctx)
 
 	first := time.NewTimer(w.initialDelay)
 	select {
@@ -135,6 +145,7 @@ func (w *EvidenceIntegrityWorker) Start(ctx context.Context) {
 // RunOnce claims the lease and runs one sweep. It reports whether this replica
 // swept. Exported so tests can drive a single pass without a ticker.
 func (w *EvidenceIntegrityWorker) RunOnce(ctx context.Context) bool {
+	w.syncGauge(ctx)
 	held := false
 	if w.lease != nil {
 		// A little under the interval, so the next tick of whichever replica
@@ -147,7 +158,7 @@ func (w *EvidenceIntegrityWorker) RunOnce(ctx context.Context) bool {
 			// unchecked files. Sweep.
 			w.logger.Warn().Err(err).Msg("evidence integrity: lease unavailable, sweeping without it")
 		case !won:
-			w.logger.Debug().Msg("evidence integrity: another replica holds this interval's sweep")
+			w.logger.Info().Msg("evidence integrity: another replica holds this interval's sweep")
 			return false
 		default:
 			held = true
@@ -161,11 +172,14 @@ func (w *EvidenceIntegrityWorker) RunOnce(ctx context.Context) bool {
 	if res.Missing > 0 {
 		monitoring.EvidenceIntegrityMismatches.WithLabelValues(evidence.IntegrityStateMissing).Add(float64(res.Missing))
 	}
+	if res.Unreadable > 0 {
+		monitoring.EvidenceIntegrityMismatches.WithLabelValues(evidence.IntegrityStateUnreadable).Add(float64(res.Unreadable))
+	}
 
 	ev := w.logger.Info()
 	if err != nil {
 		ev = w.logger.Error().Err(err)
-	} else if res.Mismatched+res.Missing > 0 {
+	} else if res.Mismatched+res.Missing+res.Unreadable > 0 {
 		ev = w.logger.Warn()
 	}
 	ev.Int("tenants", res.Tenants).
@@ -173,6 +187,7 @@ func (w *EvidenceIntegrityWorker) RunOnce(ctx context.Context) bool {
 		Int("ok", res.OK).
 		Int("mismatched", res.Mismatched).
 		Int("missing", res.Missing).
+		Int("unreadable", res.Unreadable).
 		Int("unhashed", res.Unhashed).
 		Int("errors", res.Errors).
 		Int("alerts_written", res.AlertsWritten).
@@ -183,12 +198,45 @@ func (w *EvidenceIntegrityWorker) RunOnce(ctx context.Context) bool {
 		// The gauge keeps the last complete sweep. Give the interval back so
 		// the next replica to tick can retry instead of waiting a full day.
 		if held {
-			if derr := w.lease.Del(context.WithoutCancel(ctx), evidenceIntegrityLeaseKey); derr != nil {
-				w.logger.Warn().Err(derr).Msg("evidence integrity: could not release the lease after an incomplete sweep")
-			}
+			w.release(context.WithoutCancel(ctx))
 		}
 		return true
 	}
-	monitoring.EvidenceIntegrityLastSweep.Set(float64(res.StartedAt.Add(res.Duration).Unix()))
+	finished := res.StartedAt.Add(res.Duration).Unix()
+	monitoring.EvidenceIntegrityLastSweep.Set(float64(finished))
+	if w.lease != nil {
+		if serr := w.lease.Set(context.WithoutCancel(ctx), evidenceIntegrityLastKey, strconv.FormatInt(finished, 10), 0); serr != nil {
+			w.logger.Warn().Err(serr).Msg("evidence integrity: could not share the last sweep time")
+		}
+	}
 	return true
+}
+
+// release gives the lease back only if this replica still holds it: a sweep
+// that outran its TTL must not delete the lease another replica has since
+// claimed. Get-then-Del is not atomic; the window is one round trip and the
+// worst outcome is one duplicate sweep, never a skipped one.
+func (w *EvidenceIntegrityWorker) release(ctx context.Context) {
+	cur, err := w.lease.Get(ctx, evidenceIntegrityLeaseKey)
+	if err != nil || cur != w.holder {
+		return
+	}
+	if derr := w.lease.Del(ctx, evidenceIntegrityLeaseKey); derr != nil {
+		w.logger.Warn().Err(derr).Msg("evidence integrity: could not release the lease after an incomplete sweep")
+	}
+}
+
+// syncGauge sets the gauge from the shared last-complete time, so replicas
+// that did not sweep, and a restarted one, export the real age of the check.
+func (w *EvidenceIntegrityWorker) syncGauge(ctx context.Context) {
+	if w.lease == nil {
+		return
+	}
+	raw, err := w.lease.Get(ctx, evidenceIntegrityLastKey)
+	if err != nil || raw == "" {
+		return
+	}
+	if ts, perr := strconv.ParseInt(raw, 10, 64); perr == nil && ts > 0 {
+		monitoring.EvidenceIntegrityLastSweep.Set(float64(ts))
+	}
 }

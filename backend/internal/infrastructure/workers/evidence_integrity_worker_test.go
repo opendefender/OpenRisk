@@ -25,10 +25,14 @@ type fakeIntegritySweeper struct {
 	res   evidence.IntegritySweepResult
 	err   error
 	calls int
+	onRun func()
 }
 
 func (f *fakeIntegritySweeper) Execute(context.Context) (evidence.IntegritySweepResult, error) {
 	f.calls++
+	if f.onRun != nil {
+		f.onRun()
+	}
 	return f.res, f.err
 }
 
@@ -47,6 +51,21 @@ func (l *fakeSweepLease) SetNX(_ context.Context, key, value string, _ time.Dura
 	}
 	l.held[key] = value
 	return true, nil
+}
+
+func (l *fakeSweepLease) Get(_ context.Context, key string) (string, error) {
+	if l.err != nil {
+		return "", l.err
+	}
+	return l.held[key], nil
+}
+
+func (l *fakeSweepLease) Set(_ context.Context, key, value string, _ time.Duration) error {
+	if l.err != nil {
+		return l.err
+	}
+	l.held[key] = value
+	return nil
 }
 
 func (l *fakeSweepLease) Del(_ context.Context, keys ...string) error {
@@ -156,7 +175,7 @@ func TestEvidenceIntegrityWorker_OneReplicaSweepsPerInterval(t *testing.T) {
 		t.Fatalf("calls %d/%d", sw1.calls, sw2.calls)
 	}
 	if len(lease.deleted) != 0 {
-		t.Fatal("a complete sweep keeps its lease until it expires")
+		t.Fatalf("%v: "+"a complete sweep keeps its lease until it expires", lease.deleted)
 	}
 }
 
@@ -183,5 +202,39 @@ func TestEvidenceIntegrityWorker_StopsBeforeTheFirstSweepOnShutdown(t *testing.T
 	}
 	if sw.calls != 0 {
 		t.Fatal("no sweep before the initial delay")
+	}
+}
+
+// A replica that did not sweep, or one just restarted, exports the shared time
+// of the last complete sweep rather than zero.
+func TestEvidenceIntegrityWorker_EveryReplicaExportsTheSharedLastSweep(t *testing.T) {
+	lease := &fakeSweepLease{held: map[string]string{}}
+	start := time.Date(2026, 12, 13, 3, 0, 0, 0, time.UTC)
+	w1 := NewEvidenceIntegrityWorker(&fakeIntegritySweeper{res: evidence.IntegritySweepResult{StartedAt: start, Duration: time.Minute}}, lease, time.Hour, zerolog.Nop())
+	require := func(cond bool, msg string) {
+		t.Helper()
+		if !cond {
+			t.Fatal(msg)
+		}
+	}
+	require(w1.RunOnce(context.Background()), "w1 sweeps")
+	want := float64(start.Add(time.Minute).Unix())
+
+	monitoring.EvidenceIntegrityLastSweep.Set(0) // a fresh process
+	w2 := NewEvidenceIntegrityWorker(&fakeIntegritySweeper{}, lease, time.Hour, zerolog.Nop())
+	require(!w2.RunOnce(context.Background()), "w2 must skip: w1 holds the interval")
+	require(testutil.ToFloat64(monitoring.EvidenceIntegrityLastSweep) == want, "w2 must export the shared last sweep")
+}
+
+// An incomplete sweep releases the lease only while it still holds it.
+func TestEvidenceIntegrityWorker_NeverReleasesAnotherReplicasLease(t *testing.T) {
+	lease := &fakeSweepLease{held: map[string]string{}}
+	sw := &fakeIntegritySweeper{err: evidence.ErrIntegritySweepIncomplete}
+	w := NewEvidenceIntegrityWorker(sw, lease, time.Hour, zerolog.Nop())
+	// The sweep outran its TTL and another replica claimed the interval.
+	sw.onRun = func() { lease.held[evidenceIntegrityLeaseKey] = "another-replica" }
+	w.RunOnce(context.Background())
+	if lease.held[evidenceIntegrityLeaseKey] != "another-replica" || len(lease.deleted) != 0 {
+		t.Fatalf("deleted another replica's lease: %v", lease.held)
 	}
 }
