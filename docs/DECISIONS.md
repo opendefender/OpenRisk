@@ -14,9 +14,8 @@ No open decision on 2026-12-09.
 ### D-146 — A completed audit is a record: reopening stays, but never lifts the evidence seal (#1644) · decided 2026-12-12
 **Decided (agent, 2026-12-12)** — #1644. Tenant-scoped data rule on the audit and compliance
 modules, recorded under D-089 so the owner can overturn it. It closes the known gap named in
-the evidence-seal decision (#1627, PR #1646, which records it as D-142 on its branch; the id
-collides with the pull-deployer D-142 now on develop and needs renumbering by whoever merges
-second).
+the evidence-seal decision D-148 (#1627, PR #1646; first recorded as "D-142", the id the pull
+deployer holds on `develop`).
 
 **Question** — may a completed audit be reopened, and what may happen to it afterwards, so that
 evidence an auditor relied on cannot be rewritten after the fact?
