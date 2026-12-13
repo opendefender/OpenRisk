@@ -9,14 +9,52 @@
 // Exit 0: enqueued, already queued, or (--all) done. Exit 3: refused, with every unmet
 // condition printed. AUTOMERGE_ENABLED=false (the default until the owner switches it on)
 // makes every PR refused.
+//
+// Two modes. Bot: only with a GitHub App installation token (checked against GitHub, not
+// read from env); the review is the bot's statuses (D-095). Local (#1652, D-147): `/work`
+// runs it from the owner's session; the review is the **Review** line of the latest report
+// written by the enqueuing account, citing the head commit; a PR that changes the gate is
+// refused; and the script refuses to run when its own gate code differs from origin/develop.
+// In both modes the kill switch is the repository variable AUTOMERGE_ENABLED, read from
+// GitHub (guard-bash.sh blocks writing it from a session). --all is bot-only.
 
-import { gql } from '../board/lib.mjs';
-import { R, OWNER, REPO, rest, restAll, statuses, comments, arg, BOT_LOGIN } from '../review/gh.mjs';
-import { mayEnqueue, bodyAtClaim, followUpRefs } from './conditions.mjs';
+import { execFileSync } from 'node:child_process';
+import { gql, ROOT } from '../board/lib.mjs';
+import { R, OWNER, REPO, rest, restAll, statuses, comments, arg } from '../review/gh.mjs';
+import { mayEnqueue, bodyAtClaim, followUpRefs, trustedComments } from './conditions.mjs';
 import { judgeAll } from './run.mjs';
 
 const DRY = process.argv.includes('--dry-run');
-const ENABLED = (process.env.AUTOMERGE_ENABLED ?? 'false').toLowerCase() === 'true';
+// Hard-coded: an env override would let a session name itself the bot (D-095).
+const BOT_LOGIN = 'opendefender-delivery-bot[bot]';
+
+// Bot mode needs an installation token: /installation/repositories answers only to one.
+async function detectMode() {
+  if (!process.env.GITHUB_ACTIONS) return 'local';
+  try {
+    return (await rest('GET', '/installation/repositories')) ? 'bot' : 'local';
+  } catch {
+    return 'local';
+  }
+}
+const MODE = await detectMode();
+
+async function enabled() {
+  const v = await rest('GET', `${R}/actions/variables/AUTOMERGE_ENABLED`);
+  return String(v?.value ?? 'false').toLowerCase() === 'true';
+}
+
+// Local mode runs from a worktree: its gate code must be develop's, so a branch cannot
+// loosen the conditions that judge it. Fail closed when git cannot tell.
+function gateIsDevelops() {
+  try {
+    execFileSync('git', ['-C', ROOT, 'fetch', '-q', 'origin', 'develop'], { stdio: 'ignore' });
+    execFileSync('git', ['-C', ROOT, 'diff', '--quiet', 'origin/develop', '--', 'scripts/merge', 'scripts/review', 'scripts/board'], { stdio: 'ignore' });
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 async function checkRuns(sha) {
   const out = {};
@@ -55,16 +93,24 @@ async function facts(pr) {
   if (!p) throw new Error(`PR #${pr} not found`);
   const issueNo = /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#(\d+)\b/i.exec(p.body || '')?.[1];
   const issue = issueNo ? await rest('GET', `${R}/issues/${issueNo}`) : null;
+  const all = issueNo ? await comments(issueNo) : [];
+  const me = MODE === 'local' ? (await rest('GET', '/user'))?.login : null;
   return {
     p,
     f: {
-      enabled: ENABLED,
+      mode: MODE,
+      enabled: await enabled(),
+      headSha: p.head.sha,
+      // A rename counts under both names, so moving a file out of a security path still counts.
+      changedFiles: MODE === 'local' ? (await restAll(`${R}/pulls/${pr}/files`)).flatMap((x) => [x.filename, x.previous_filename].filter(Boolean)) : [],
+      issueLabels: (issue?.labels ?? []).map((l) => l.name),
       pr: { draft: p.draft, fork: p.head.repo?.full_name !== p.base.repo.full_name, body: p.body, baseRef: p.base.ref },
       contexts: await checkRuns(p.head.sha),
       // D-095: agent-review and Red gate count only when the bot wrote them.
       statuses: await statuses(p.head.sha, { onlyFrom: BOT_LOGIN }),
       issueBody: issue?.body ?? '',
-      issueComments: issueNo ? (await comments(issueNo)).map((c) => c.body) : [],
+      // Local: only reports written by the enqueuing account count (#1652).
+      issueComments: MODE === 'local' ? trustedComments(all, me) : all.map((c) => c.body),
       issueBodyAtClaim: issueNo ? await claimedBody(issueNo) : null,
       followUps: Object.fromEntries(await Promise.all(followUpRefs(p.body).map(async (m) => {
         const i = await rest('GET', `${R}/issues/${m}`);
@@ -82,9 +128,7 @@ async function one(pr) {
   const v = mayEnqueue(f);
   if (!v.ok) return { pr, result: 'refused', reasons: v.reasons };
   if (DRY) return { pr, result: 'would enqueue' };
-  // Only the Merge workflow enqueues, as the bot (D-092, D-095). Run anywhere else, this
-  // script would enqueue with the caller's account; an agent asks the workflow instead.
-  if (!process.env.GITHUB_ACTIONS) return { pr, result: 'refused', reasons: ['enqueue runs only in the Merge workflow; use `gh workflow run merge.yml -f pr=<n> -f dry_run=false`'] };
+  // Local mode enqueues with the caller's account, the owner's (D-147 overturns D-092 here).
   // expectedHeadOid pins the commit that was judged: a push after facts() read the PR makes
   // GitHub refuse the enqueue, so an unreviewed head never enters the queue (#1330).
   await gql(`mutation($id: ID!, $sha: GitObjectID!) { enqueuePullRequest(input: { pullRequestId: $id, expectedHeadOid: $sha }) { mergeQueueEntry { position } } }`, { id: p.node_id, sha: p.head.sha });
@@ -97,6 +141,14 @@ const print = (o) => {
 };
 
 try {
+  if (MODE === 'local' && !gateIsDevelops()) {
+    console.error('enqueue: scripts/merge, scripts/review or scripts/board differ from origin/develop here; run the gate as develop has it');
+    process.exit(2);
+  }
+  if (process.argv.includes('--all') && MODE === 'local') {
+    console.error('enqueue: --all runs only in Actions; /work enqueues its own PR with --pr <n>');
+    process.exit(2);
+  }
   if (process.argv.includes('--all')) {
     const prs = await restAll(`${R}/pulls?state=open&base=develop`);
     const errored = await judgeAll(prs.map((p) => p.number), one);

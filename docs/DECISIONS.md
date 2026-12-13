@@ -11,6 +11,53 @@ No open decision on 2026-12-09.
 
 ## Resolved
 
+### D-147 — `/work` picks its issue, queues its own PR for develop and proposes the next one (#1652) · decided 2026-12-13
+**Decided (owner, 2026-12-13)** — "Donnons plus de compétences à l'agent PO : quand je lance
+/work, il choisit l'issue appropriée ; quand il finit, il crée une PR et la met dans la queue
+pour develop, et il dit directement sur quelle issue enchaîner ; si je dis oui, il lance la
+suite dans une nouvelle session." Asked how the queue entry should happen, the owner chose the
+local guarded script over a manual `gh` command and over restoring the Merge workflow, and a
+new terminal window over a headless session.
+
+**What changes** (#1652)
+1. `/work` with no number: `scripts/work/next.mjs` ranks the workable issues, `po-openrisk`
+   picks one and says why.
+2. After review PASS and green required checks, `/work` runs
+   `node scripts/merge/enqueue.mjs --pr <pr>` from the owner's session. Outside a verified
+   GitHub App installation token the script runs in local mode:
+   - the bot statuses of the deleted review workflows are replaced by the **Review** line of
+     the latest report written by the enqueuing account itself, each PASS citing at least 12
+     characters of the head commit;
+   - devsecops' PASS is required unless the diff is prose or translations only (`docs/`, root
+     `*.md` but `CLAUDE.md`, locales, agent memory) and the issue is not `area:backend`,
+     `area:infra` or `type:security`;
+   - a PR that changes the gate or its rules (`scripts/merge|review|board`, `.claude/hooks`,
+     `.claude/settings*`, `.github/`) is refused: the owner merges it by hand;
+   - the script refuses to run when its own gate code differs from `origin/develop`, so a
+     branch cannot loosen the conditions that judge it;
+   - `--all` is refused.
+   The other conditions of `conditions.mjs` hold, except Risk class and Red gate, whose
+   workflows were deleted on 2026-11-06: the devsecops floor stands in for them. The kill
+   switch is the repository variable `AUTOMERGE_ENABLED`, read from GitHub in both modes, and
+   `guard-bash.sh` blocks a session from writing it. The enqueue pins the judged head commit,
+   and the merge queue re-runs the required checks on the merged result.
+3. At the end, `/work` proposes the next issue (script + PO), asks, and on yes opens a new
+   terminal window running `claude "/work <n>"`.
+
+**Overturns** — the merge part of the 2026-11-06 call ("automation off; the owner reviews and
+merges") for `develop` only; D-092 and D-095 "only the bot enqueues / only the bot's statuses
+count" for the local mode; CLAUDE.md "Never merge a PR" now reads "never by hand".
+**Unchanged** — no bot workflow comes back; nothing runs outside a session the owner opened;
+merging by hand and raw enqueue mutations stay blocked by `guard-bash.sh`; `staging` and
+`master` stay the owner's (D-101, D-105).
+**Known limits** — the review line is written by the session that did the work, under the
+owner's account, so the local mode trusts that session's own review agents; the required
+checks and the queue's re-run are the independent gate. The hook rules are pattern matches on
+shell commands, not permissions: a script written to disk with the file tools is not read by
+them, and the owner's token stays admin. Switch it off with
+`gh variable set AUTOMERGE_ENABLED -b false -R opendefender/OpenRisk` (the owner, by hand).
+Numbered D-147: D-143 to D-146 are taken on open branches.
+
 ### D-142 — The pull deployer's GitHub token: read:packages, plus repo_deployment and nothing else (#1246) · decided 2026-12-12
 **Decided (agent, 2026-12-12)** — #1246 asks for two things that pull against each other:
 "no GitHub token with write scope is stored on the machine" (criterion 6) and "each deployment

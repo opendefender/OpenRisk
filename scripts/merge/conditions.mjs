@@ -91,6 +91,55 @@ export function closingRefs(prBody) {
   return [...String(prBody || '').matchAll(/\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#(\d+)\b/gi)].map((m) => Number(m[1]));
 }
 
+// Comments written by the account that enqueues (#1652). D-147 trusts the owner's own
+// session; a comment from anyone else, a read-only collaborator included, counts for nothing.
+export const trustedComments = (comments, login) =>
+  (comments || []).filter((c) => login && c?.user?.login === login).map((c) => c.body);
+
+// Paths that may skip devsecops: prose, images and translations only (docs/openapi.yaml
+// and mockups are not prose). Everything else needs its PASS
+// (an allowlist, so a new directory is security until said otherwise).
+export const NON_SECURITY_PATHS = /^(docs\/.*\.(md|png|jpe?g|svg)$|frontend\/src\/locales\/|\.claude\/agent-memory\/|(?!CLAUDE\.md$)[^/]+\.md$)/;
+export const isSecurityPath = (f) => !NON_SECURITY_PATHS.test(f);
+// The merge gate itself and the rules around it: never enqueued from a session; the owner
+// merges such a PR by hand, so a PR cannot judge itself with its own copy of the gate.
+export const GATE_PATHS = /^(scripts\/(merge|review|board)\/|\.claude\/(hooks|settings[^/]*)(\/|$)|\.github\/)/;
+// Labels that need devsecops whatever the paths (CLAUDE.md loop step 5).
+export const SECURITY_LABELS = ['area:backend', 'area:infra', 'type:security'];
+
+// The local review verdicts of the latest **Review** line (#1652, D-147). Used when /work
+// enqueues from the owner's session, where the bot statuses of the deleted review workflows
+// never come. Each verdict must cite the head commit it read, so a later push is unreviewed.
+//   "**Review** — code-reviewer PASS (abc1234def56) · devsecops PASS (abc1234def56)"
+//   "**Review** — code-reviewer PASS (abc1234def56) · devsecops not needed (docs only)"
+// A citation is at least 12 hex characters, so grinding a matching commit is out of reach.
+// → reasons: string[] (empty when the review covers headSha).
+export function localReviewReasons(commentBodies, headSha, changedFiles = [], labels = []) {
+  let line = null;
+  for (const body of commentBodies || []) {
+    const l = String(body || '').split('\n').find((x) => /^\s*\*\*Review\*\*/.test(x));
+    if (l) line = l;
+  }
+  if (!line) return ['no progress report with a **Review** line on the issue'];
+  const reasons = [];
+  if (/\b(BLOCK|BLOCKED|FAIL|FAILED)\b/i.test(line)) reasons.push(`the latest review is not a pass: ${line.trim()}`);
+  const sha = String(headSha || '').toLowerCase();
+  const cites = (who) => {
+    const m = new RegExp(`${who}\\s+PASS\\s*\\(([0-9a-f]{12,40})\\)`, 'i').exec(line);
+    return m && sha.startsWith(m[1].toLowerCase());
+  };
+  if (!cites('code-reviewer')) reasons.push(`code-reviewer PASS on the head commit ${sha.slice(0, 12)} is missing from the latest **Review** line`);
+  const gate = (changedFiles || []).filter((f) => GATE_PATHS.test(f));
+  if (gate.length) reasons.push(`the PR changes the merge gate or its rules (${gate.slice(0, 3).join(', ')}${gate.length > 3 ? ', …' : ''}): the owner merges it by hand`);
+  const security = (changedFiles || []).filter(isSecurityPath);
+  const label = (labels || []).find((l) => SECURITY_LABELS.includes(l));
+  if ((security.length || label) && !cites('devsecops')) {
+    const why = label ? `the issue carries ${label}` : `the PR changes ${security.slice(0, 3).join(', ')}${security.length > 3 ? ', …' : ''}`;
+    reasons.push(`devsecops PASS on ${sha.slice(0, 12)} is required: ${why}`);
+  }
+  return reasons;
+}
+
 // The highest numbered criterion (kept for callers that only need the count).
 export function criteriaCount(issueBody) {
   return criteriaOf(issueBody).count;
@@ -101,6 +150,8 @@ export function criteriaCount(issueBody) {
 //   statuses: { context: state }, issueBody, issueComments: [bodies], enabled: boolean,
 //   issueBodyAtClaim: string | null,      body when status:in-progress was first set
 //   followUps: { [issueNumber]: { state: 'open' | 'closed' | 'missing', body } }   named by `After merge: #m`
+//   mode: 'bot' | 'local',                 local (#1652): the review comes from the report, not statuses
+//   headSha, changedFiles: [paths], issueLabels: [names]   local mode only
 // }
 // → { ok: boolean, reasons: string[] } — reasons lists every unmet condition.
 export function mayEnqueue(f) {
@@ -115,12 +166,19 @@ export function mayEnqueue(f) {
     const s = f.contexts[c];
     if (s !== 'success' && s !== 'skipped') reasons.push(`required check "${c}" is ${s || 'missing'}`);
   }
-  const review = f.statuses['agent-review'];
-  if (review !== 'success') reasons.push(`agent-review is ${review || 'missing'} (#1271)`);
-  const risk = f.contexts['Risk class'];
-  const red = f.statuses['Red gate'];
-  if (risk !== 'success') reasons.push(`Risk class is ${risk || 'missing'} (#1250)`);
-  if (red !== 'success') reasons.push(`Red gate is ${red || 'missing'}: a red-class PR needs the stricter review`);
+  if (f.mode === 'local') {
+    // D-147: the owner's session enqueues; the local review verdicts stand in for the bot's.
+    // Not enforced here: Risk class and Red gate, whose workflows were deleted (2026-11-06).
+    // The devsecops floor on security paths and labels stands in for the red-class review.
+    reasons.push(...localReviewReasons(f.issueComments, f.headSha, f.changedFiles, f.issueLabels));
+  } else {
+    const review = f.statuses['agent-review'];
+    if (review !== 'success') reasons.push(`agent-review is ${review || 'missing'} (#1271)`);
+    const risk = f.contexts['Risk class'];
+    const red = f.statuses['Red gate'];
+    if (risk !== 'success') reasons.push(`Risk class is ${risk || 'missing'} (#1250)`);
+    if (red !== 'success') reasons.push(`Red gate is ${red || 'missing'}: a red-class PR needs the stricter review`);
+  }
 
   const { count: n, afterMerge } = criteriaOf(f.issueBody);
   const exempt = exemptCriteria(f.issueBody, f.issueBodyAtClaim);
