@@ -264,7 +264,7 @@ func TestReplaceFile_FreshVerdictAndNoLapsedExpiry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// D-142: the reviewer's note and identity stay on the old file, but a
+	// D-149: the reviewer's note and identity stay on the old file, but a
 	// rejection is not undone by an upload: the new file waits for a review.
 	if e2.Review != domain.EvidenceReviewPending || e2.ReviewNote != "" || e2.ReviewedBy != nil {
 		t.Fatalf("a replaced rejected file starts pending with no verdict of its own, got %q", e2.Review)
@@ -351,7 +351,7 @@ func TestList_SummarySkipsSupersededVersions(t *testing.T) {
 	}
 }
 
-// D-142: replacing an accepted or unreviewed file gives the default of any
+// D-149: replacing an accepted or unreviewed file gives the default of any
 // human upload, accepted; only a rejection holds the new file back.
 func TestReplaceFile_AcceptedStaysAccepted(t *testing.T) {
 	f, _ := setupVersions(t)

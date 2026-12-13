@@ -656,7 +656,7 @@ type ReplaceFileInput struct {
 // file's own SHA-256 and the replacement instant as its collection date. The
 // review verdict and source are those of a fresh human upload (accepted,
 // manual): a verdict on the old file says nothing about the new one. The one
-// exception is a rejected old version: its replacement starts pending (D-142).
+// exception is a rejected old version: its replacement starts pending (D-149).
 //
 // The old version keeps its row, file, hash and links; it is only marked
 // superseded, in the same transaction that creates the new row, and from then
@@ -715,7 +715,7 @@ func (s *Service) ReplaceFile(ctx context.Context, tenantID, id uuid.UUID, in Re
 		next.Filename = prev.Filename
 	}
 	if prev.Review == domain.EvidenceReviewRejected {
-		// D-142: a reviewer's rejection is not undone by an upload. The new file
+		// D-149: a reviewer's rejection is not undone by an upload. The new file
 		// waits for a review, so it covers nothing until someone accepts it.
 		next.Review = domain.EvidenceReviewPending
 	}

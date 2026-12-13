@@ -11,7 +11,9 @@ No open decision on 2026-12-09.
 
 ## Resolved
 
-### D-142 — A new version of a rejected evidence file starts pending, not accepted (#1626) · decided 2026-12-11
+### D-149 — A new version of a rejected evidence file starts pending, not accepted (#1626) · decided 2026-12-11
+**Numbering** — first recorded as "D-142", the id the pull deployer (#1246) holds on `develop`.
+It details a part of D-144 (#320).
 **Decided (agent, 2026-12-11)** — #1626, raised by the devsecops review (LOW). Recorded
 under D-089 so the owner can overturn it.
 
