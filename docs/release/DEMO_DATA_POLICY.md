@@ -93,7 +93,8 @@ proof; the script is.
   repository line by line, failing closed on any `DEMO_MODE` it cannot prove is `false`. It does not
   render the chart, and it cannot see `helm --set backend.env.DEMO_MODE=true` or an operator's own
   environment or `.env`. It matches the literal token, so a key spelled with a YAML escape
-  (`"DEMO_MODE"`) is left to the pull request's human review. It looks for `//go:embed` lines naming `fixtures` or `demo` and for a
+  (`"DEMO_\u004DODE"`) is left to the pull request's human review. It looks for
+  `//go:embed` lines naming `fixtures` or `demo` and for a
   `demo*.json` file inside `backend/`; Go cannot embed `dev/fixtures/` from the backend module.
 - **The backend does not refuse `DEMO_MODE=true` at runtime in production.** The enforcement is the
   profile check above, on the profiles this repository ships. An operator who sets the variable by
