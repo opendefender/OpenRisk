@@ -96,9 +96,10 @@ export function closingRefs(prBody) {
 export const trustedComments = (comments, login) =>
   (comments || []).filter((c) => login && c?.user?.login === login).map((c) => c.body);
 
-// Paths that may skip devsecops: prose and translations only. Everything else needs its PASS
+// Paths that may skip devsecops: prose, images and translations only (docs/openapi.yaml
+// and mockups are not prose). Everything else needs its PASS
 // (an allowlist, so a new directory is security until said otherwise).
-export const NON_SECURITY_PATHS = /^(docs\/|frontend\/src\/locales\/|\.claude\/agent-memory\/|(?!CLAUDE\.md$)[^/]+\.md$)/;
+export const NON_SECURITY_PATHS = /^(docs\/.*\.(md|png|jpe?g|svg)$|frontend\/src\/locales\/|\.claude\/agent-memory\/|(?!CLAUDE\.md$)[^/]+\.md$)/;
 export const isSecurityPath = (f) => !NON_SECURITY_PATHS.test(f);
 // The merge gate itself and the rules around it: never enqueued from a session; the owner
 // merges such a PR by hand, so a PR cannot judge itself with its own copy of the gate.

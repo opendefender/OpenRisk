@@ -224,8 +224,8 @@ test('local mode: the latest review line wins; a security change passes with dev
 });
 
 test('security paths are an allowlist of prose and translations', () => {
-  for (const p of ['docs/a.md', 'README.md', 'ROADMAP.md', 'frontend/src/locales/fr.json', '.claude/agent-memory/x/MEMORY.md']) assert.equal(isSecurityPath(p), false, p);
-  for (const p of ['CLAUDE.md', 'agent/main.go', 'Dockerfile', 'package.json', 'frontend/src/features/auth/x.tsx', '.claude/skills/work/SKILL.md', 'install.sh', 'scripts/work/next.mjs', 'docs']) assert.equal(isSecurityPath(p), true, p);
+  for (const p of ['docs/a.md', 'docs/adr/0014.md', 'docs/img/x.png', 'README.md', 'ROADMAP.md', 'frontend/src/locales/fr.json', '.claude/agent-memory/x/MEMORY.md']) assert.equal(isSecurityPath(p), false, p);
+  for (const p of ['CLAUDE.md', 'agent/main.go', 'Dockerfile', 'package.json', 'frontend/src/features/auth/x.tsx', '.claude/skills/work/SKILL.md', 'install.sh', 'scripts/work/next.mjs', 'docs', 'docs/openapi.yaml', 'docs/mockups/a.html']) assert.equal(isSecurityPath(p), true, p);
   for (const p of ['scripts/merge/enqueue.mjs', 'scripts/review/gh.mjs', 'scripts/board/lib.mjs', '.claude/hooks/guard-bash.sh', '.claude/settings.json', '.claude/settings.local.json', '.github/workflows/ci.yml']) assert.match(p, GATE_PATHS, p);
   assert.doesNotMatch('scripts/work/next.mjs', GATE_PATHS);
 });
