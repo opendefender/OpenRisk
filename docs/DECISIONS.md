@@ -14,7 +14,8 @@ No open decision on 2026-12-09.
 ### D-144 — Backup, restore scope, RPO/RTO targets and evidence sealing for the launch gate (#320) · decided 2026-12-11
 **Numbering** — refined as "D-142", the id #1246 took on `develop` the next day. The issues of
 #320 (#1626 to #1631, #1644, #1456, #1591) that cite "D-142" for backup, sealing or the sweep
-mean this decision.
+mean this decision. Its parts are recorded in detail as D-148 (seal, #1627), D-149 (a rejected
+file's new version, #1626) and D-150 (scheduled backups, #1629).
 **Decided (po-openrisk, 2026-12-11, D-089)** — #320 is split into #1626 to #1631. Nothing here
 spends money or is irreversible: the off-site storage and VPS cost is the owner's under D-137
 and is bought through #1591; the code is provider-agnostic.
