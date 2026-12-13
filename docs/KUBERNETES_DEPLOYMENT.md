@@ -310,10 +310,14 @@ On Kubernetes, back up yourself, on a schedule of your own, the three things a
 restore needs:
 
 ```bash
+umask 077   # the files below hold your data and keys: owner-only
 STAMP=$(date -u +%Y%m%dT%H%M%SZ)
 # 1. The database. The chart runs no PostgreSQL: dump the one DATABASE_URL names,
 #    from a machine that reaches it, with pg_dump of the server's major version.
-pg_dump "$DATABASE_URL" --clean --if-exists -f "openrisk-db-$STAMP.sql"
+#    The password goes in ~/.pgpass (chmod 600), not on the command line, where
+#    the process list and the shell history would show it.
+pg_dump "postgres://openrisk@postgres.example.internal:5432/openrisk?sslmode=require" \
+  --clean --if-exists -f "openrisk-db-$STAMP.sql"
 
 # 2. The uploaded files (evidence and exports), on the backend-uploads PVC.
 kubectl exec -n openrisk deploy/backend -- tar -C /app/uploads -czf - . > "openrisk-uploads-$STAMP.tgz"
@@ -325,7 +329,7 @@ kubectl get secret -n openrisk openrisk-secrets openrisk-rsa -o yaml > "openrisk
 
 The three files hold your data and your keys: encrypt them (for example
 `age -r <public-key>`) before they leave the machine. To restore, load the dump
-with `psql "$DATABASE_URL" -f openrisk-db-<stamp>.sql`, re-apply the Secrets, and
+with `psql "postgres://openrisk@postgres.example.internal:5432/openrisk?sslmode=require" -f openrisk-db-<stamp>.sql`, re-apply the Secrets, and
 extract the uploads into the PVC with
 `kubectl exec -i -n openrisk deploy/backend -- tar -C /app/uploads -xzf - < openrisk-uploads-<stamp>.tgz`.
 This procedure has not been rehearsed on a cluster; the restore drill is #488.

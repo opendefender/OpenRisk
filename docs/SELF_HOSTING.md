@@ -494,10 +494,11 @@ sudo ./scripts/backup-schedule.sh uninstall
 `backup-schedule.sh install` writes the systemd timer `openrisk-backup.timer`
 (a run missed while the machine was off happens at the next boot), or, without
 systemd, the cron file `/etc/cron.d/openrisk-backup`. Installing one removes the
-other. The job runs `scripts/backup.sh` as root, into `backups/` of the clone,
-which then belongs to root: run a manual backup with `sudo` too.
-Logs: `journalctl -u openrisk-backup.service`, or `/var/log/openrisk-backup.log`
-with cron.
+other. The job runs `scripts/backup.sh` as the user who owns the clone, never as
+root, so that user must be in the `docker` group; the install refuses otherwise.
+It writes into `backups/` of the clone. Logs: `journalctl -u openrisk-backup.service`,
+or `backups/backup.log` with cron. Whoever can write the clone decides what the
+job runs: keep the clone writable by its owner only.
 
 The rest is set in `deploy/selfhost/backup.env` (copy
 `deploy/selfhost/backup.env.example`, then `chmod 600`: `backup.sh` refuses the
@@ -505,7 +506,7 @@ file when others can write to it). Changing it needs no reinstall.
 
 | Setting | Effect |
 |---|---|
-| `BACKUP_AGE_RECIPIENT` | Encrypts the archive with [age](https://github.com/FiloSottile/age) (`apt install age`) for this public key: `backup.sh` writes `openrisk-backup-<stamp>.tar.gz.age`, never the clear archive. Make the key pair on another machine (`age-keygen -o openrisk-backup.key`, then `age-keygen -y openrisk-backup.key` prints the public key) and keep the private key off this server. |
+| `BACKUP_AGE_RECIPIENT` | Encrypts the archive with [age](https://github.com/FiloSottile/age) (`apt install age`) for this public key: `backup.sh` writes `openrisk-backup-<stamp>.tar.gz.age` and no clear archive file. During the run the dump, `secrets/` and `.env` are staged in clear in `.backup-work.*` inside the clone (owner-only), removed at the end, or by the next run after a crash. Make the key pair on another machine (`age-keygen -o openrisk-backup.key`, then `age-keygen -y openrisk-backup.key` prints the public key) and keep the private key off this server. |
 | `BACKUP_PUSH_CMD` | Copies each archive off the machine, for example `rclone copy "$1" offsite:openrisk/`. Run by `sh -c` with the archive path as `$1`; a non-zero exit fails the backup. **Refused without `BACKUP_AGE_RECIPIENT`**: no archive leaves the machine in clear. |
 | `BACKUP_RETENTION_DAYS`, `BACKUP_KEEP_MIN` | After a successful backup, archives older than 30 days are deleted, except the 3 newest, kept whatever their age. A failed backup deletes nothing. |
 

@@ -24,9 +24,10 @@ taken the same day by the pull deployer's token (#1246). They are recorded here 
 
 **Choice** — a systemd timer at 02:00 UTC with `Persistent=true`, falling back to
 `/etc/cron.d/openrisk-backup`, installed by `scripts/backup-schedule.sh` (one schedule at a
-time). Local retention 30 days, the 3 newest always kept, pruned only after a success. age
+time), running as the clone's owner, never as root. Local retention 30 days, the 3 newest always kept, pruned only after a success. age
 (BSD-3-Clause, no cost, one static binary) encrypts when `BACKUP_AGE_RECIPIENT` is set; the
-archive is piped into age, so the clear archive never reaches the disk. The off-site copy is
+archive is piped into age, so no clear archive file is written (the dump and keys are staged
+in clear in an owner-only work directory during the run, removed after it). The off-site copy is
 `BACKUP_PUSH_CMD`, any command, refused unless the archive is encrypted. `backups/.last-success`
 is written after verification and push, and `scripts/backup-status.sh` fails past 26 hours.
 No Helm backup in V1: the dead `backup:` values are removed and `docs/KUBERNETES_DEPLOYMENT.md`
@@ -35,10 +36,13 @@ says what to dump by hand.
 and a public key is all the server holds, so a stolen server cannot decrypt its own backups;
 a command keeps the provider choice (#1591, the owner's) free of code; a Helm CronJob would
 ship an unrehearsed restore path for an install base that does not yet exist.
-**Residual** — the push command runs as root and comes from `deploy/selfhost/backup.env`,
-which `backup.sh` refuses when it is writable by group or others. Whoever is root on the
-server can still read the clear data from the live database: encryption protects the copies,
-not the host. Losing the private key loses every encrypted backup.
+**Residual** — whoever can write the clone (its scripts, `deploy/selfhost/backup.env`, the
+compose file) decides what the job runs, as the clone's owner. That owner is in the `docker`
+group, which is root-equivalent on the host: the job adds no privilege that user lacked, and
+it is never run as root on a clone someone else can edit (devsecops, #1629). `backup.env` is
+refused when group or others can write it. Whoever is root on the server can still read the
+clear data from the live database: encryption protects the copies, not the host. Losing the
+private key loses every encrypted backup.
 **Overturn** — unset `BACKUP_AGE_RECIPIENT` and `BACKUP_PUSH_CMD`, or
 `sudo scripts/backup-schedule.sh uninstall`.
 
