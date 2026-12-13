@@ -91,6 +91,41 @@ export function closingRefs(prBody) {
   return [...String(prBody || '').matchAll(/\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#(\d+)\b/gi)].map((m) => Number(m[1]));
 }
 
+// Comments whose author holds write access on the repository (#1652). On a public repository
+// anyone may comment; only these may carry the report that a local enqueue believes.
+export const TRUSTED_ASSOCIATIONS = ['OWNER', 'MEMBER', 'COLLABORATOR'];
+export const trustedComments = (comments) =>
+  (comments || []).filter((c) => TRUSTED_ASSOCIATIONS.includes(c?.author_association)).map((c) => c.body);
+
+// Paths whose change needs devsecops' PASS, not "not needed" (CLAUDE.md loop step 5).
+export const SECURITY_PATHS = /^(internal|cmd|pkg|migrations|database|backend|deploy|helm|charts|k8s|\.github|\.claude\/hooks|scripts\/(merge|review|security|ci))\//;
+
+// The local review verdicts of the latest **Review** line (#1652, D-143). Used when /work
+// enqueues from the owner's session, where the bot statuses of the deleted review workflows
+// never come. Each verdict must cite the head commit it read, so a later push is unreviewed.
+//   "**Review** — code-reviewer PASS (abc1234) · devsecops PASS (abc1234)"
+//   "**Review** — code-reviewer PASS (abc1234) · devsecops not needed (docs only)"
+// → reasons: string[] (empty when the review covers headSha).
+export function localReviewReasons(commentBodies, headSha, changedFiles = []) {
+  let line = null;
+  for (const body of commentBodies || []) {
+    const l = String(body || '').split('\n').find((x) => /^\s*\*\*Review\*\*/.test(x));
+    if (l) line = l;
+  }
+  if (!line) return ['no progress report with a **Review** line on the issue'];
+  const reasons = [];
+  if (/\b(BLOCK|FAIL)\b/.test(line)) reasons.push(`the latest review is not a pass: ${line.trim()}`);
+  const sha = String(headSha || '').toLowerCase();
+  const cites = (who) => {
+    const m = new RegExp(`${who}\\s+PASS\\s*\\(([0-9a-f]{7,40})\\)`, 'i').exec(line);
+    return m && sha.startsWith(m[1].toLowerCase());
+  };
+  if (!cites('code-reviewer')) reasons.push(`code-reviewer PASS on the head commit ${sha.slice(0, 7)} is missing from the latest **Review** line`);
+  const security = (changedFiles || []).filter((f) => SECURITY_PATHS.test(f));
+  if (security.length && !cites('devsecops')) reasons.push(`devsecops PASS on ${sha.slice(0, 7)} is required: the PR changes ${security.slice(0, 3).join(', ')}${security.length > 3 ? ', …' : ''}`);
+  return reasons;
+}
+
 // The highest numbered criterion (kept for callers that only need the count).
 export function criteriaCount(issueBody) {
   return criteriaOf(issueBody).count;
@@ -101,6 +136,8 @@ export function criteriaCount(issueBody) {
 //   statuses: { context: state }, issueBody, issueComments: [bodies], enabled: boolean,
 //   issueBodyAtClaim: string | null,      body when status:in-progress was first set
 //   followUps: { [issueNumber]: { state: 'open' | 'closed' | 'missing', body } }   named by `After merge: #m`
+//   mode: 'bot' | 'local',                 local (#1652): the review comes from the report, not statuses
+//   headSha, changedFiles: [paths]          local mode only
 // }
 // → { ok: boolean, reasons: string[] } — reasons lists every unmet condition.
 export function mayEnqueue(f) {
@@ -115,12 +152,17 @@ export function mayEnqueue(f) {
     const s = f.contexts[c];
     if (s !== 'success' && s !== 'skipped') reasons.push(`required check "${c}" is ${s || 'missing'}`);
   }
-  const review = f.statuses['agent-review'];
-  if (review !== 'success') reasons.push(`agent-review is ${review || 'missing'} (#1271)`);
-  const risk = f.contexts['Risk class'];
-  const red = f.statuses['Red gate'];
-  if (risk !== 'success') reasons.push(`Risk class is ${risk || 'missing'} (#1250)`);
-  if (red !== 'success') reasons.push(`Red gate is ${red || 'missing'}: a red-class PR needs the stricter review`);
+  if (f.mode === 'local') {
+    // D-143: the owner's session enqueues; the local review verdicts stand in for the bot's.
+    reasons.push(...localReviewReasons(f.issueComments, f.headSha, f.changedFiles));
+  } else {
+    const review = f.statuses['agent-review'];
+    if (review !== 'success') reasons.push(`agent-review is ${review || 'missing'} (#1271)`);
+    const risk = f.contexts['Risk class'];
+    const red = f.statuses['Red gate'];
+    if (risk !== 'success') reasons.push(`Risk class is ${risk || 'missing'} (#1250)`);
+    if (red !== 'success') reasons.push(`Red gate is ${red || 'missing'}: a red-class PR needs the stricter review`);
+  }
 
   const { count: n, afterMerge } = criteriaOf(f.issueBody);
   const exempt = exemptCriteria(f.issueBody, f.issueBodyAtClaim);

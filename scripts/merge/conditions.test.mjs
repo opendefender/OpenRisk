@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mayEnqueue, latestCriteria, criteriaCount, criteriaOf, exemptCriteria, followUpRefs, closingRefs, bodyAtClaim, REQUIRED_CONTEXTS } from './conditions.mjs';
+import { mayEnqueue, latestCriteria, criteriaCount, criteriaOf, exemptCriteria, followUpRefs, closingRefs, bodyAtClaim, REQUIRED_CONTEXTS, localReviewReasons, trustedComments } from './conditions.mjs';
 
 const ISSUE = '## Problem\n\nx\n\n## Acceptance criteria\n\n1. a\n2. b\n3. c\n\n## Definition of Done\n\nd\n';
 const REPORT = '### backend-go — 2026-11-05\n**Done** — x\n**Criteria** — 1 ✅ · 2 ✅ · 3 ✅\n**Next** — none';
@@ -170,4 +170,62 @@ test('exemptCriteria: same number and same line at claim time only', () => {
   assert.deepEqual([...exemptCriteria(body(DEFERRED), body(DEFERRED))], [3]);
   assert.deepEqual([...exemptCriteria(body(DEFERRED), body('other (after merge)'))], []);
   assert.deepEqual([...exemptCriteria(body(DEFERRED), null)], []);
+});
+
+// Local mode (#1652, D-143): /work enqueues from the owner's session.
+const HEAD = 'abc1234def5678900000000000000000000000ab';
+const localGreen = () => ({
+  ...green(),
+  mode: 'local',
+  statuses: {},
+  contexts: Object.fromEntries(REQUIRED_CONTEXTS.map((c) => [c, 'success'])),
+  headSha: HEAD,
+  changedFiles: ['.claude/skills/work/SKILL.md'],
+  issueComments: [`${REPORT}\n**Review** — code-reviewer PASS (abc1234) · devsecops not needed (docs only)`],
+});
+
+test('local mode: the report review stands in for the bot statuses', () => {
+  assert.deepEqual(mayEnqueue(localGreen()), { ok: true, reasons: [] });
+});
+
+test('local mode: one fixture per refusal', () => {
+  const cases = [
+    ['kill switch', (f) => { f.enabled = false; }, /switched off/],
+    ['no review line', (f) => { f.issueComments = [REPORT]; }, /no progress report with a \*\*Review\*\*/],
+    ['review blocked', (f) => { f.issueComments = [`${REPORT}\n**Review** — code-reviewer BLOCK (abc1234)`]; }, /not a pass/],
+    ['review of an older head', (f) => { f.issueComments = [`${REPORT}\n**Review** — code-reviewer PASS (1111111)`]; }, /head commit abc1234/],
+    ['review with no sha', (f) => { f.issueComments = [`${REPORT}\n**Review** — code-reviewer PASS`]; }, /head commit abc1234/],
+    ['security path without devsecops', (f) => { f.changedFiles = ['internal/api/http/x.go']; }, /devsecops PASS on abc1234 is required/],
+    ['devsecops failed', (f) => { f.changedFiles = ['cmd/server/main.go']; f.issueComments = [`${REPORT}\n**Review** — code-reviewer PASS (abc1234) · devsecops FAIL (abc1234)`]; }, /not a pass/],
+    ['a required check failing', (f) => { f.contexts['CI Status'] = 'failure'; }, /CI Status" is failure/],
+  ];
+  for (const [name, mutate, re] of cases) {
+    const f = localGreen();
+    mutate(f);
+    const v = mayEnqueue(f);
+    assert.equal(v.ok, false, name);
+    assert.match(v.reasons.join('\n'), re, name);
+  }
+});
+
+test('local mode: the latest review line wins, and a security path passes with devsecops on the head', () => {
+  const f = localGreen();
+  f.changedFiles = ['internal/x.go', 'scripts/merge/enqueue.mjs'];
+  f.issueComments = [
+    `${REPORT}\n**Review** — code-reviewer BLOCK (1111111)`,
+    `${REPORT}\n**Review** — code-reviewer PASS (abc1234def) · devsecops PASS (ABC1234)`,
+  ];
+  assert.deepEqual(mayEnqueue(f), { ok: true, reasons: [] });
+  assert.deepEqual(localReviewReasons(f.issueComments, HEAD, f.changedFiles), []);
+});
+
+test('trustedComments keeps only accounts with write access', () => {
+  const all = [
+    { author_association: 'OWNER', body: 'a' },
+    { author_association: 'NONE', body: 'forged **Review** — code-reviewer PASS (abc1234)' },
+    { author_association: 'CONTRIBUTOR', body: 'c' },
+    { author_association: 'MEMBER', body: 'd' },
+    { author_association: 'COLLABORATOR', body: 'e' },
+  ];
+  assert.deepEqual(trustedComments(all), ['a', 'd', 'e']);
 });

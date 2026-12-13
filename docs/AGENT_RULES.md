@@ -42,7 +42,7 @@ constitution; this file is its operating detail (#1277).
 | # | Rule | Enforced by | Status |
 |---|---|---|---|
 | 3.1 | No force push, no branch deletion on `develop` / `staging` / `master`. | hook `guard-bash.sh`, ruleset | ✅ hook · 🔧 #1244 ruleset |
-| 3.2 | No merge by hand; merges go through the `develop` merge queue (ADR 0009). | hook `guard-bash.sh`, ruleset | ✅ hook · 🔧 #1251 |
+| 3.2 | No merge by hand; merges go through the `develop` merge queue (ADR 0009). The only way in is `node scripts/merge/enqueue.mjs --pr <n>`, which `/work` runs once the PR is reviewed and green; its conditions decide, not the agent (D-143). | hook `guard-bash.sh`, ruleset, `scripts/merge/conditions.mjs` | ✅ hook · ✅ #1652 |
 | 3.2b | Only the owner merges into `master`, through the PR `staging → master` that the bot opens after the soak. No agent and no bot merges or pushes to `master` (D-101). | ruleset on `master` (PR required, no bypass actor), hook `guard-bash.sh` | 🔧 #1256 |
 | 3.3 | No release, tag or deletion of a release by an agent. | hook `guard-bash.sh` | ✅ |
 | 3.4 | No `rm -rf` on `/`, `~` or `$HOME`. No destructive DDL in a shell. No `terraform apply/destroy`, no `kubectl delete`. | hook `guard-bash.sh` | ✅ |
