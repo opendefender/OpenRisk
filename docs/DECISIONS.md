@@ -27,9 +27,14 @@ new terminal window over a headless session.
    script runs in local mode: the bot statuses of the deleted review workflows are replaced by
    the **Review** line of the latest report, which must cite the head commit (and devsecops
    when the diff touches a security path), and only reports from accounts with write access
-   count. Every other condition of `conditions.mjs` holds unchanged, the kill switch is the
-   repository variable `AUTOMERGE_ENABLED`, read from GitHub, and the enqueue pins the judged
-   head commit. The merge queue re-runs the required checks on the merged result.
+   count. devsecops' PASS is required when the diff touches a security path (anything under
+   `.claude/`, `scripts/`, CI, deploy, backend code, env files) or the issue carries
+   `area:backend`, `area:infra` or `type:security`. The other conditions of `conditions.mjs`
+   hold, except Risk class and Red gate, whose workflows were deleted on 2026-11-06: the
+   devsecops floor stands in for them. The kill switch is the repository variable
+   `AUTOMERGE_ENABLED`, read from GitHub, never from the session's env, and `guard-bash.sh`
+   blocks a session from writing it. `--all` is refused outside Actions. The enqueue pins the
+   judged head commit, and the merge queue re-runs the required checks on the merged result.
 3. At the end, `/work` proposes the next issue (script + PO), asks, and on yes opens a new
    terminal window running `claude "/work <n>"`.
 
@@ -40,7 +45,9 @@ count" for the local mode; CLAUDE.md "Never merge a PR" now reads "never by hand
 merging by hand and raw enqueue mutations stay blocked by `guard-bash.sh`; `staging` and
 `master` stay the owner's (D-101, D-105).
 **Known limit** — the review line is written by the session that did the work, under the
-owner's account, so the local mode trusts the session's own review agents. The required
+owner's account, so the local mode trusts the session's own review agents, and the hook that
+guards the kill switch is a pattern match, not a permission: a session determined to work
+around it could. The token stays the owner's. The required
 checks and the queue's re-run remain the independent gate. Switch it off with
 `gh variable set AUTOMERGE_ENABLED -b false -R opendefender/OpenRisk`.
 

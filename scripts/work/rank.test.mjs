@@ -55,6 +55,7 @@ test('ranking: priority, then tier, then milestone due date, then size, then age
 
 test('blockersOf, estimateOf, claimedBy, line', () => {
   assert.deepEqual(blockersOf('Blocked by #1 and #2. Depends on #3, #4\nrequires #5. refs #6'), [1, 2, 3, 4, 5]);
+  assert.deepEqual(blockersOf('This is not blocked by #7. After merge: #8'), []);
   assert.equal(estimateOf('## Estimate\n\n**S** — small'), 'S');
   assert.equal(estimateOf('## Estimate\nL'), 'L');
   assert.equal(estimateOf('no estimate'), null);

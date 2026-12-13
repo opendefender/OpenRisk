@@ -98,7 +98,10 @@ export const trustedComments = (comments) =>
   (comments || []).filter((c) => TRUSTED_ASSOCIATIONS.includes(c?.author_association)).map((c) => c.body);
 
 // Paths whose change needs devsecops' PASS, not "not needed" (CLAUDE.md loop step 5).
-export const SECURITY_PATHS = /^(internal|cmd|pkg|migrations|database|backend|deploy|helm|charts|k8s|\.github|\.claude\/hooks|scripts\/(merge|review|security|ci))\//;
+// The floor of /work step 5: anything under .claude/, CI, deploy, backend code, env files.
+export const SECURITY_PATHS = /^(internal|cmd|pkg|migrations|database|backend|deploy|helm|charts|k8s|infra|ops|docker|\.github|\.claude|scripts)\/|^(CLAUDE\.md|go\.(mod|sum)|Makefile)$|(^|\/)(Dockerfile[^/]*|docker-compose[^/]*|\.env[^/]*)$/;
+// Labels that need devsecops whatever the paths (CLAUDE.md loop step 5).
+export const SECURITY_LABELS = ['area:backend', 'area:infra', 'type:security'];
 
 // The local review verdicts of the latest **Review** line (#1652, D-143). Used when /work
 // enqueues from the owner's session, where the bot statuses of the deleted review workflows
@@ -106,7 +109,7 @@ export const SECURITY_PATHS = /^(internal|cmd|pkg|migrations|database|backend|de
 //   "**Review** — code-reviewer PASS (abc1234) · devsecops PASS (abc1234)"
 //   "**Review** — code-reviewer PASS (abc1234) · devsecops not needed (docs only)"
 // → reasons: string[] (empty when the review covers headSha).
-export function localReviewReasons(commentBodies, headSha, changedFiles = []) {
+export function localReviewReasons(commentBodies, headSha, changedFiles = [], labels = []) {
   let line = null;
   for (const body of commentBodies || []) {
     const l = String(body || '').split('\n').find((x) => /^\s*\*\*Review\*\*/.test(x));
@@ -114,7 +117,7 @@ export function localReviewReasons(commentBodies, headSha, changedFiles = []) {
   }
   if (!line) return ['no progress report with a **Review** line on the issue'];
   const reasons = [];
-  if (/\b(BLOCK|FAIL)\b/.test(line)) reasons.push(`the latest review is not a pass: ${line.trim()}`);
+  if (/\b(BLOCK|BLOCKED|FAIL|FAILED)\b/i.test(line)) reasons.push(`the latest review is not a pass: ${line.trim()}`);
   const sha = String(headSha || '').toLowerCase();
   const cites = (who) => {
     const m = new RegExp(`${who}\\s+PASS\\s*\\(([0-9a-f]{7,40})\\)`, 'i').exec(line);
@@ -122,7 +125,11 @@ export function localReviewReasons(commentBodies, headSha, changedFiles = []) {
   };
   if (!cites('code-reviewer')) reasons.push(`code-reviewer PASS on the head commit ${sha.slice(0, 7)} is missing from the latest **Review** line`);
   const security = (changedFiles || []).filter((f) => SECURITY_PATHS.test(f));
-  if (security.length && !cites('devsecops')) reasons.push(`devsecops PASS on ${sha.slice(0, 7)} is required: the PR changes ${security.slice(0, 3).join(', ')}${security.length > 3 ? ', …' : ''}`);
+  const label = (labels || []).find((l) => SECURITY_LABELS.includes(l));
+  if ((security.length || label) && !cites('devsecops')) {
+    const why = label ? `the issue carries ${label}` : `the PR changes ${security.slice(0, 3).join(', ')}${security.length > 3 ? ', …' : ''}`;
+    reasons.push(`devsecops PASS on ${sha.slice(0, 7)} is required: ${why}`);
+  }
   return reasons;
 }
 
@@ -137,7 +144,7 @@ export function criteriaCount(issueBody) {
 //   issueBodyAtClaim: string | null,      body when status:in-progress was first set
 //   followUps: { [issueNumber]: { state: 'open' | 'closed' | 'missing', body } }   named by `After merge: #m`
 //   mode: 'bot' | 'local',                 local (#1652): the review comes from the report, not statuses
-//   headSha, changedFiles: [paths]          local mode only
+//   headSha, changedFiles: [paths], issueLabels: [names]   local mode only
 // }
 // → { ok: boolean, reasons: string[] } — reasons lists every unmet condition.
 export function mayEnqueue(f) {
@@ -154,7 +161,9 @@ export function mayEnqueue(f) {
   }
   if (f.mode === 'local') {
     // D-143: the owner's session enqueues; the local review verdicts stand in for the bot's.
-    reasons.push(...localReviewReasons(f.issueComments, f.headSha, f.changedFiles));
+    // Not enforced here: Risk class and Red gate, whose workflows were deleted (2026-11-06).
+    // The devsecops floor on security paths and labels stands in for the red-class review.
+    reasons.push(...localReviewReasons(f.issueComments, f.headSha, f.changedFiles, f.issueLabels));
   } else {
     const review = f.statuses['agent-review'];
     if (review !== 'success') reasons.push(`agent-review is ${review || 'missing'} (#1271)`);

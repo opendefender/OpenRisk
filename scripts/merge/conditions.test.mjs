@@ -180,7 +180,7 @@ const localGreen = () => ({
   statuses: {},
   contexts: Object.fromEntries(REQUIRED_CONTEXTS.map((c) => [c, 'success'])),
   headSha: HEAD,
-  changedFiles: ['.claude/skills/work/SKILL.md'],
+  changedFiles: ['docs/guide.md'],
   issueComments: [`${REPORT}\n**Review** — code-reviewer PASS (abc1234) · devsecops not needed (docs only)`],
 });
 
@@ -228,4 +228,21 @@ test('trustedComments keeps only accounts with write access', () => {
     { author_association: 'COLLABORATOR', body: 'e' },
   ];
   assert.deepEqual(trustedComments(all), ['a', 'd', 'e']);
+});
+
+test('local mode: devsecops floor follows the /work rule (paths, renames, labels), verdicts in any case', () => {
+  for (const path of ['.claude/agents/x.md', 'CLAUDE.md', 'backend/Dockerfile', 'docker-compose.yml', '.env.example', 'go.mod', 'scripts/work/next.mjs']) {
+    const f = localGreen();
+    f.changedFiles = [path];
+    assert.match(mayEnqueue(f).reasons.join(), /devsecops PASS on abc1234 is required/, path);
+  }
+  const l = localGreen();
+  l.issueLabels = ['area:infra'];
+  assert.match(mayEnqueue(l).reasons.join(), /carries area:infra/);
+  const d = localGreen();
+  d.changedFiles = ['docs/x.md', 'frontend/src/a.tsx'];
+  assert.equal(mayEnqueue(d).ok, true, 'docs and frontend need no devsecops');
+  const b = localGreen();
+  b.issueComments = [`${REPORT}\n**Review** — code-reviewer PASS (abc1234) · devsecops blocked (abc1234)`];
+  assert.match(mayEnqueue(b).reasons.join(), /not a pass/);
 });

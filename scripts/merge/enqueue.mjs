@@ -14,7 +14,8 @@
 // switch is the env var. Anywhere else (local, #1652, D-143): `/work` runs it from the
 // owner's session; the review is the **Review** line of the latest report written by an
 // account with write access, which must cite the head commit, and the kill switch is the
-// repository variable AUTOMERGE_ENABLED, read from GitHub so a session cannot set it.
+// repository variable AUTOMERGE_ENABLED, read from GitHub rather than from the session's env
+// (guard-bash.sh blocks writing it from a session; the owner sets it). --all is Actions-only.
 
 import { gql } from '../board/lib.mjs';
 import { R, OWNER, REPO, rest, restAll, statuses, comments, arg, BOT_LOGIN } from '../review/gh.mjs';
@@ -74,7 +75,9 @@ async function facts(pr) {
       mode: MODE,
       enabled: await enabled(),
       headSha: p.head.sha,
-      changedFiles: MODE === 'local' ? (await restAll(`${R}/pulls/${pr}/files`)).map((x) => x.filename) : [],
+      // A rename counts under both names, so moving a file out of a security path still counts.
+      changedFiles: MODE === 'local' ? (await restAll(`${R}/pulls/${pr}/files`)).flatMap((x) => [x.filename, x.previous_filename].filter(Boolean)) : [],
+      issueLabels: (issue?.labels ?? []).map((l) => l.name),
       pr: { draft: p.draft, fork: p.head.repo?.full_name !== p.base.repo.full_name, body: p.body, baseRef: p.base.ref },
       contexts: await checkRuns(p.head.sha),
       // D-095: agent-review and Red gate count only when the bot wrote them.
@@ -112,6 +115,10 @@ const print = (o) => {
 };
 
 try {
+  if (process.argv.includes('--all') && MODE === 'local') {
+    console.error('enqueue: --all runs only in Actions; /work enqueues its own PR with --pr <n>');
+    process.exit(2);
+  }
   if (process.argv.includes('--all')) {
     const prs = await restAll(`${R}/pulls?state=open&base=develop`);
     const errored = await judgeAll(prs.map((p) => p.number), one);

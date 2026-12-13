@@ -12,7 +12,7 @@ const rankOf = (table, labels, missing) => Math.min(missing, ...labels.map((l) =
 // "Blocked by #12", "Depends on #12, #13", "Requires #12" → [12, 13].
 export function blockersOf(body) {
   const out = new Set();
-  for (const m of String(body || '').matchAll(/\b(?:blocked by|depends on|requires|after)\s+((?:#\d+[\s,and&]*)+)/gi)) {
+  for (const m of String(body || '').matchAll(/(?<!\bnot\s)\b(?:blocked by|depends on|requires|after)\s+((?:#\d+[\s,and&]*)+)/gi)) {
     for (const n of m[1].matchAll(/#(\d+)/g)) out.add(Number(n[1]));
   }
   return [...out];

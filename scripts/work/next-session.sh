@@ -29,4 +29,4 @@ else
   echo "  cd $root && claude \"/work $n\""
   exit 2
 fi
-echo "opened a new session on #$n in $root"
+echo "asked the terminal to open a new session on #$n in $root (best effort: if no window appears, run: cd $root && claude \"/work $n\")"
