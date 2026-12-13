@@ -62,6 +62,24 @@ The check proves the jobs exist and run on pull requests. It does not check that
 required check of the branch ruleset, nor read a candidate's check results; the release
 candidate verifier does that (#1613).
 
+### Demonstration data (#1615)
+
+[`docs/release/DEMO_DATA_POLICY.md`](release/DEMO_DATA_POLICY.md) says where demo data may
+exist. `scripts/release/check-demo-profiles.mjs` enforces it in **Backend Lint & Format** on
+every pull request. It fails when:
+
+- `helm/values-prod.yaml`, `helm/openrisk/values.yaml` or `deploy/selfhost/docker-compose.yml`
+  sets `DEMO_MODE` to anything but a literal `false` (an interpolation or a `valueFrom` fails too),
+  or one of them has moved;
+- a Dockerfile copies `dev/`, a fixtures directory or the whole repository into an image, or
+  `backend/Dockerfile.dockerignore` lets `dev/` in;
+- a `//go:embed` under `backend/` names a demo fixture.
+
+```bash
+node --test scripts/release/check-demo-profiles.test.mjs
+node scripts/release/check-demo-profiles.mjs
+```
+
 ## Running Locally
 
 ### Prerequisites
