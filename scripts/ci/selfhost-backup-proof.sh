@@ -71,9 +71,14 @@ timers="$(systemctl list-timers --all --no-legend 'openrisk-backup*' | wc -l)"
 calendar="$(systemctl show -p TimersCalendar --value openrisk-backup.timer)"
 echo "      list-timers: $(systemctl list-timers --all --no-legend 'openrisk-backup*')"
 echo "      TimersCalendar: $calendar"
+OWNER="$(stat -c %U "$ROOT")"
+job_user="$(systemctl show -p User --value openrisk-backup.service)"
 if [ "$timers" = 1 ] && grep -q '02:00:00 UTC' <<<"$calendar" && systemctl is-enabled -q openrisk-backup.timer; then
   pass "C1 one enabled timer after two installs, OnCalendar 02:00:00 UTC"
 else fail "C1 expected one enabled timer at 02:00 UTC, got $timers timer(s): $calendar"; fi
+if [ "$job_user" = "$OWNER" ] && [ "$OWNER" != root ]; then
+  pass "C1 the service runs as $job_user, the clone's owner, not root"
+else fail "C1 the service runs as '$job_user', expected the clone's owner $OWNER (not root)"; fi
 
 say "C1 cron fallback (BACKUP_SCHEDULER=cron), twice"
 "${SUDO[@]}" mkdir -p /etc/cron.d
@@ -82,10 +87,10 @@ say "C1 cron fallback (BACKUP_SCHEDULER=cron), twice"
 jobs="$(grep -c 'scripts/backup.sh' /etc/cron.d/openrisk-backup || true)"
 cat /etc/cron.d/openrisk-backup | sed 's/^/      /'
 if [ "$jobs" = 1 ] && grep -qx 'CRON_TZ=UTC' /etc/cron.d/openrisk-backup &&
-   grep -q "^0 2 \* \* \* root $ROOT/scripts/backup.sh " /etc/cron.d/openrisk-backup &&
+   grep -q "^0 2 \* \* \* $OWNER $ROOT/scripts/backup.sh " /etc/cron.d/openrisk-backup &&
    [ ! -e /etc/systemd/system/openrisk-backup.timer ] &&
    [ "$(systemctl list-timers --all --no-legend 'openrisk-backup*' | wc -l)" = 0 ]; then
-  pass "C1 one cron job at 0 2 * * * CRON_TZ=UTC, and the systemd timer it replaced is gone"
+  pass "C1 one cron job at 0 2 * * * CRON_TZ=UTC as $OWNER, and the systemd timer it replaced is gone"
 else fail "C1 cron fallback: $jobs job line(s), or the systemd timer is still there"; fi
 "${SUDO[@]}" "$ROOT/scripts/backup-schedule.sh" uninstall >/dev/null
 if [ ! -e /etc/cron.d/openrisk-backup ] && [ ! -e /etc/systemd/system/openrisk-backup.timer ]; then
@@ -148,7 +153,7 @@ if run_backup "$WORK/c2.log" "$OUT2" BACKUP_AGE_RECIPIENT="$RECIPIENT" BACKUP_PU
     pass "C3 restore.sh refuses the encrypted file and says how to decrypt it"
   else fail "C3 restore.sh did not refuse the .age file"; fi
   if age -d -i "$WORK/key" -o "$WORK/decrypted.tar.gz" "$OUT2/$new" &&
-     tar -tzf "$WORK/decrypted.tar.gz" | grep -qx './database.sql'; then
+     tar -tzf "$WORK/decrypted.tar.gz" > "$WORK/decrypted.list" && grep -qx './database.sql' "$WORK/decrypted.list"; then
     pass "C3 decrypts with the private key into an archive holding database.sql"
     if [ "$DESTRUCTIVE" = 1 ]; then
       cd deploy/selfhost
@@ -173,6 +178,18 @@ if run_backup "$WORK/c2.log" "$OUT2" BACKUP_AGE_RECIPIENT="$RECIPIENT" BACKUP_PU
 else
   cat "$WORK/c2.log"; fail "C2/C3 the encrypted, pushed backup failed"
 fi
+
+# --- C2 (recent archives beyond the 3 newest) --------------------------------
+say "C2 backup_prune over 1, 2, 5, 10, 35 and 40-day archives"
+OUTP="$WORK/c2p"; mkdir -p "$OUTP"
+for d in 40 35 10 5 2 1; do : > "$OUTP/openrisk-backup-$(stamp "$d").tar.gz"; done
+recent="$(cd "$OUTP" && ls -1 | sort -r | head -4)"
+# shellcheck source=scripts/lib/backup-settings.sh
+. "$ROOT/scripts/lib/backup-settings.sh"
+backup_prune "$OUTP" 30 3 >/dev/null
+if [ "$(listing "$OUTP")" = "$(sort <<<"$recent")" ]; then
+  pass "C2 every archive of the last 30 days kept (4, more than the 3 newest); the 35 and 40-day ones removed"
+else fail "C2 expected [$recent] got [$(listing "$OUTP")]"; fi
 
 # --- C6 -------------------------------------------------------------------
 say "C6 backup-status.sh"
