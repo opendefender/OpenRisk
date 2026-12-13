@@ -236,7 +236,14 @@ func (w *EvidenceIntegrityWorker) syncGauge(ctx context.Context) {
 	if err != nil || raw == "" {
 		return
 	}
-	if ts, perr := strconv.ParseInt(raw, 10, 64); perr == nil && ts > 0 {
-		monitoring.EvidenceIntegrityLastSweep.Set(float64(ts))
+	ts, perr := strconv.ParseInt(raw, 10, 64)
+	if perr != nil || ts <= 0 {
+		return
 	}
+	// A time in the future would hide the staleness alert for ever.
+	if time.Unix(ts, 0).After(time.Now().Add(5 * time.Minute)) {
+		w.logger.Warn().Int64("last_complete", ts).Msg("evidence integrity: shared last sweep time is in the future, ignored")
+		return
+	}
+	monitoring.EvidenceIntegrityLastSweep.Set(float64(ts))
 }

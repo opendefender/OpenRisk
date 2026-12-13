@@ -238,3 +238,23 @@ func TestEvidenceIntegrityWorker_NeverReleasesAnotherReplicasLease(t *testing.T)
 		t.Fatalf("deleted another replica's lease: %v", lease.held)
 	}
 }
+
+// A last-complete time in the future (a tampered Redis key) is ignored.
+func TestEvidenceIntegrityWorker_IgnoresAFutureSharedSweepTime(t *testing.T) {
+	future := time.Now().Add(24 * time.Hour).Unix()
+	lease := &fakeSweepLease{held: map[string]string{
+		evidenceIntegrityLastKey:  fmt.Sprint(future),
+		evidenceIntegrityLeaseKey: "another-replica",
+	}}
+	monitoring.EvidenceIntegrityLastSweep.Set(42)
+	NewEvidenceIntegrityWorker(&fakeIntegritySweeper{}, lease, time.Hour, zerolog.Nop()).RunOnce(context.Background())
+	if got := testutil.ToFloat64(monitoring.EvidenceIntegrityLastSweep); got != 42 {
+		t.Fatalf("gauge took a future time: %v", got)
+	}
+}
+
+func TestEvidenceIntegrityMismatches_EveryStateExistsFromBoot(t *testing.T) {
+	if n := testutil.CollectAndCount(monitoring.EvidenceIntegrityMismatches); n < 3 {
+		t.Fatalf("want the three states pre-initialised, got %d series", n)
+	}
+}

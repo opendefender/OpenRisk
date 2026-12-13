@@ -76,3 +76,13 @@ func TestOpen_ErrorsNeverCarryTheStoragePath(t *testing.T) {
 	require.NotContains(t, err.Error(), s.BasePath)
 	require.NotContains(t, err.Error(), key)
 }
+
+// A symlink loop (ELOOP) or a symlink at all, in place of a blob, is unreadable.
+func TestOpen_SymlinkLoopIsUnreadable(t *testing.T) {
+	s := newTestStorage(t)
+	key, path := savedKey(t, s)
+	require.NoError(t, os.Remove(path))
+	require.NoError(t, os.Symlink(filepath.Base(path), path))
+	_, err := s.Open(context.Background(), key)
+	require.True(t, errors.Is(err, ErrUnreadable), "got %v", err)
+}

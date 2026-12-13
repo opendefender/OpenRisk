@@ -121,6 +121,12 @@ func (s *LocalStorage) Open(_ context.Context, key string) (io.ReadCloser, error
 	if err != nil {
 		return nil, ErrNotFound
 	}
+	// Decide by what is on disk, not by which errno open returns: a symlink
+	// (a loop answers ELOOP), a socket (ENXIO), a pipe or a directory in place
+	// of a blob is unreadable, never transient. Save only writes regular files.
+	if fi, lerr := os.Lstat(fullPath); lerr == nil && !fi.Mode().IsRegular() {
+		return nil, ErrUnreadable
+	}
 	// O_NONBLOCK: opening a named pipe planted in place of a blob must not
 	// block the caller forever. It has no effect on reads of a regular file.
 	f, err := os.OpenFile(fullPath, os.O_RDONLY|syscall.O_NONBLOCK, 0)

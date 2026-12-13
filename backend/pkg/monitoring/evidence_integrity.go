@@ -27,3 +27,11 @@ var EvidenceIntegrityMismatches = promauto.NewCounterVec(prometheus.CounterOpts{
 	Name:      "evidence_integrity_mismatches_total",
 	Help:      "Evidence files the integrity sweep found altered or missing, by observed state.",
 }, []string{"state"})
+
+func init() {
+	// Every state exists from boot at 0, so increase() sees the first finding
+	// of a process lifetime instead of treating it as a new series' start.
+	for _, state := range []string{"mismatch", "missing", "unreadable"} {
+		EvidenceIntegrityMismatches.WithLabelValues(state).Add(0)
+	}
+}
