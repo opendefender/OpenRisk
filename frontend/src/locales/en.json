@@ -2653,5 +2653,65 @@
   },
   "dangerZone": {
     "deleteNotice": "Irreversible once the grace period ends. An export is made automatically, every administrator is notified, and you have {days} days to cancel."
+  },
+  "evidence": {
+    "provenance": {
+      "title": "Provenance and integrity",
+      "assuranceColumn": "Assurance",
+      "assuranceLabel": "Assurance: {level}",
+      "levels": {
+        "high": "High",
+        "substantial": "Substantial",
+        "moderate": "Moderate",
+        "low": "Low",
+        "minimal": "Minimal"
+      },
+      "levelHints": {
+        "high": "The strongest level: the full weight of the collection method, with a verified signature.",
+        "substantial": "Strong: an auditor can rely on it with little questioning.",
+        "moderate": "Usable, but an auditor may ask how it was obtained.",
+        "low": "Weak: expect an auditor to challenge it.",
+        "minimal": "The weakest level, typical of a manual upload without a signature."
+      },
+      "scaleNote": "This scale is internal to OpenRisk. It is not an eIDAS level of assurance.",
+      "method": "Collection method",
+      "methods": {
+        "manual_upload": "Manual upload",
+        "automated_collector": "Automated collector",
+        "api_pull": "API pull",
+        "attestation": "Attestation"
+      },
+      "collector": "Collector",
+      "collectorKinds": {
+        "user": "User",
+        "connector": "Connector",
+        "job": "Scheduled job"
+      },
+      "collectorUnknown": "Not recorded",
+      "observation": "Observation period",
+      "observationRange": "{from} to {to}",
+      "observationUnknown": "Not recorded",
+      "fingerprint": "Fingerprint",
+      "copyFingerprint": "Copy the full fingerprint",
+      "fingerprintCopied": "Fingerprint copied",
+      "fingerprintCopyFailed": "Could not copy the fingerprint",
+      "integrityUnhashed": "No fingerprint recorded (legacy file).",
+      "integrityNone": "No file attached, nothing to fingerprint.",
+      "signature": "Signature",
+      "signatureNone": "Not signed",
+      "signatureNoneHint": "Without a signature, the assurance of this evidence is lowered.",
+      "signatureUnverified": "Signature present, not verified",
+      "signatureUnverifiedHint": "OpenRisk does not verify signatures yet, so it only counts for part of its weight.",
+      "signatureVerified": "Signature verified",
+      "confidence": "Confidence",
+      "confidenceValue": "{percent} %",
+      "confidenceHint": "Base confidence of the collection method, before any review.",
+      "download": "Download the file",
+      "downloading": "Downloading…",
+      "downloadVerified": "Integrity checked: the file matches its recorded fingerprint.",
+      "downloadUnverified": "Downloaded without an integrity check: no fingerprint was recorded for this file.",
+      "integrityAlertTitle": "Integrity alert",
+      "derivation": "Assurance starts from the collection method, one level lower when the signature is not verified, two levels lower without a signature."
+    }
   }
 }

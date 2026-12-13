@@ -17,6 +17,7 @@ import {
 } from './useEvidence';
 import { EVIDENCE_STATUS_META, EVIDENCE_TYPE_META, expiryLabel } from './evidenceMeta';
 import { localeTag } from '../../i18n/locales';
+import { EvidenceProvenance } from './EvidenceProvenance';
 
 export function EvidenceDrawer({
   evidenceId,
@@ -137,6 +138,8 @@ export function EvidenceDrawer({
                 <dd className="text-ink mt-0.5">{evidence.source}</dd>
               </div>
             </dl>
+
+            <EvidenceProvenance key={evidence.id} evidence={evidence} />
 
             {evidence.review_note ? (
               <div className="rounded-lg border border-line bg-surface-2 px-3 py-2.5">
