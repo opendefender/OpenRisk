@@ -11,9 +11,10 @@ No open decision on 2026-12-09.
 
 ## Resolved
 
-### D-142 — Evidence is sealed while an audit relies on it, derived on read (#1627) · decided 2026-12-12
+### D-148 — Evidence is sealed while an audit relies on it, derived on read (#1627) · decided 2026-12-12
 **Decided (agent, 2026-12-12)** — #1627. Tenant-scoped data rule, recorded under D-089 so the
-owner can overturn it. The issue cites D-142; this is its record.
+owner can overturn it. The issue cites "D-142", the #320 decision now numbered D-144 (point 5,
+sealing); this is its detailed record. D-142 on `develop` is the pull deployer's.
 
 **Question** — when may evidence no longer be deleted, edited or unlinked, and how is that
 known?

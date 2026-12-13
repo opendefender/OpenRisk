@@ -5,7 +5,7 @@
 
 package handler
 
-// Proof for #1627 (D-142) at the HTTP boundary: real handler, real repository.
+// Proof for #1627 (D-148) at the HTTP boundary: real handler, real repository.
 // Evidence an in-progress audit relies on answers 409 evidence_sealed to a
 // delete or an edit, reads back as sealed, and frees once the audit is
 // cancelled.

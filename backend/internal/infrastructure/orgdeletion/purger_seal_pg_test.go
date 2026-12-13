@@ -18,7 +18,7 @@ import (
 	"github.com/opendefender/openrisk/internal/infrastructure/repository"
 )
 
-// TestPurge_SealedEvidence_Postgres pins #1627 criterion 7: the seal (D-142) is
+// TestPurge_SealedEvidence_Postgres pins #1627 criterion 7: the seal (D-148) is
 // an application rule of the evidence library, and the organisation purge
 // (D-141) is not subject to it. Evidence an in-progress audit relies on is
 // erased with the rest of the organisation.

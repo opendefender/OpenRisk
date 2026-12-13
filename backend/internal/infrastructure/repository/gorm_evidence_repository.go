@@ -241,7 +241,7 @@ func (r *GormEvidenceRepository) ListLinks(ctx context.Context, tenantID uuid.UU
 	return out, err
 }
 
-// ListSeals derives the seals on a set of artifacts (D-142) in one query.
+// ListSeals derives the seals on a set of artifacts (D-148) in one query.
 //
 // Every join is pinned to the link's tenant: the audit, the control and the link
 // must all belong to tenantID, so another tenant's audit of the same framework

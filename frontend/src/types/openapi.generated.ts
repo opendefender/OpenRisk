@@ -3262,7 +3262,7 @@ export interface components {
             readonly collector_kind?: "user" | "connector" | "job";
             readonly collector_ref?: string;
             /**
-             * @description True while an audit relies on the record (D-142): linked to a control
+             * @description True while an audit relies on the record (D-148): linked to a control
              *     of a framework whose audit is in progress, or was completed after the
              *     link was made. Derived on read. A sealed record refuses delete, edit
              *     and unlink from the sealing control with 409 `evidence_sealed`.
@@ -11600,7 +11600,7 @@ export interface operations {
                 content?: never;
             };
             /**
-             * @description The record is sealed (D-142): an audit in progress or completed relies
+             * @description The record is sealed (D-148): an audit in progress or completed relies
              *     on it, and the update would change one of the fields above. Body `code`
              *     is `evidence_sealed`; replace the proof with a new version instead.
              *     Re-sending the stored values is not a change and succeeds.

@@ -116,7 +116,7 @@ func NewEvidenceIntegrityError(id any) *AppError {
 }
 
 // ReasonEvidenceSealed is the stable code of a change refused because an audit
-// relies on the artifact (D-142).
+// relies on the artifact (D-148).
 const ReasonEvidenceSealed = "evidence_sealed"
 
 // NewEvidenceSealedError refuses a delete, an edit or an unlink of evidence an

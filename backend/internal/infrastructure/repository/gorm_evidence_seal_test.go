@@ -105,7 +105,7 @@ func TestListSeals_CompletedSealsForGood(t *testing.T) {
 	assert.Equal(t, []domain.EvidenceSeal{{EvidenceID: f.ev, ControlID: f.ctlF, AuditID: audit}}, f.seals(t))
 }
 
-// D-142 bound: a link made after the audit closed was never part of it.
+// D-148 bound: a link made after the audit closed was never part of it.
 func TestListSeals_CompletedDoesNotSealLaterLinks(t *testing.T) {
 	f := newSealFixture(t)
 	closed := f.linkedAt.Add(-24 * time.Hour)

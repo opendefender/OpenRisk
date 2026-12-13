@@ -696,7 +696,7 @@ func (s *Service) Unlink(ctx context.Context, tenantID, evidenceID, controlID uu
 }
 
 // =============================================================================
-// Seal (D-142)
+// Seal (D-148)
 // =============================================================================
 
 // refuseIfSealed returns the evidence_sealed conflict when an audit relies on

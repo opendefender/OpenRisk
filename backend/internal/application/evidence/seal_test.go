@@ -16,7 +16,7 @@ import (
 	"github.com/opendefender/openrisk/internal/domain"
 )
 
-// The seal (#1627, D-142). Which audits seal is SQL, pinned in the repository
+// The seal (#1627, D-148). Which audits seal is SQL, pinned in the repository
 // tests; these pin what the use cases do with a seal once the repository
 // reports one.
 
