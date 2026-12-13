@@ -84,9 +84,13 @@ func TestSeed_Success(t *testing.T) {
 	db := newSeedDB(t)
 	tenant, other := uuid.New(), uuid.New()
 
+	// Another tenant already holds data. The "already seeded?" test must be
+	// scoped to the target tenant, so this must not make the seeder skip.
+	require.NoError(t, db.Create(&domain.Asset{ID: uuid.New(), TenantID: other, OrganizationID: other, Name: "real asset", Type: "server"}).Error)
+
 	res, err := Seed(db, tenant, uuid.New())
 	require.NoError(t, err)
-	require.False(t, res.Skipped)
+	require.False(t, res.Skipped, "data in another tenant must not stop this tenant being seeded")
 	require.Positive(t, res.Assets)
 	require.Positive(t, res.Risks)
 	require.Positive(t, res.Incidents)
@@ -95,11 +99,14 @@ func TestSeed_Success(t *testing.T) {
 	assert.EqualValues(t, res.Assets, count(t, db, "assets", "tenant_id = ?", tenant))
 	assert.EqualValues(t, res.Risks, count(t, db, "risks", "tenant_id = ?", tenant))
 	assert.EqualValues(t, res.Incidents, count(t, db, "incidents", "tenant_id = ?", tenant.String()))
-	assert.Zero(t, count(t, db, "assets", "tenant_id <> ?", tenant))
+	assert.EqualValues(t, res.Dependencies, count(t, db, "asset_dependencies", "tenant_id = ?", tenant))
+	assert.EqualValues(t, 1, count(t, db, "assets", "tenant_id <> ?", tenant), "only the other tenant's own asset")
 	assert.Zero(t, count(t, db, "risks", "tenant_id <> ?", tenant))
+	assert.Zero(t, count(t, db, "asset_dependencies", "tenant_id <> ?", tenant))
+	assert.Zero(t, count(t, db, "incidents", "tenant_id <> ?", tenant.String()))
 
-	// Every asset says it is demonstration content.
-	assert.Zero(t, count(t, db, "assets", "source <> ?", "DEMO"))
+	// Every seeded asset says it is demonstration content.
+	assert.Zero(t, count(t, db, "assets", "tenant_id = ? AND source <> ?", tenant, "DEMO"))
 
 	// A restart does not multiply the dataset.
 	again, err := Seed(db, tenant, uuid.New())
@@ -107,8 +114,16 @@ func TestSeed_Success(t *testing.T) {
 	assert.True(t, again.Skipped)
 	assert.EqualValues(t, res.Assets, count(t, db, "assets", "tenant_id = ?", tenant))
 
-	// Another tenant on the same instance is untouched by the first run.
-	assert.Zero(t, count(t, db, "assets", "tenant_id = ?", other))
+	// The other tenant still holds exactly its own asset.
+	assert.EqualValues(t, 1, count(t, db, "assets", "tenant_id = ?", other))
+
+	// A third, empty tenant is seeded in full: the skip is per tenant.
+	third := uuid.New()
+	res3, err := Seed(db, third, uuid.New())
+	require.NoError(t, err)
+	assert.False(t, res3.Skipped)
+	assert.Equal(t, res.Assets, res3.Assets)
+	assert.Equal(t, res.Risks, res3.Risks)
 }
 
 func TestSeed_NotFound(t *testing.T) {

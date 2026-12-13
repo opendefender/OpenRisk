@@ -32,8 +32,10 @@ install.
 | Self-hosted Docker Compose install | **Forbidden** | must stay absent or `false` | `deploy/selfhost/docker-compose.yml` |
 
 "Forbidden" also rules out handing the switch to the install's environment: a compose
-interpolation such as `DEMO_MODE: ${DEMO_MODE:-false}`, or a Kubernetes `valueFrom`, fails the
-check. In a production profile the value is written out as `false`, or the variable is left out.
+interpolation such as `DEMO_MODE: ${DEMO_MODE:-false}`, a compose pass-through (`- DEMO_MODE`,
+or `DEMO_MODE:` with no value), a compose `env_file:`, or a Kubernetes `valueFrom` fails the check,
+as does any line naming `DEMO_MODE` in a shape the check cannot read. In a production profile the
+value is written out as `false`, or the variable is left out.
 
 ## How it is labelled
 
@@ -44,9 +46,11 @@ check. In a production profile the value is written out as `false`, or the varia
   page. The banner cannot be dismissed. It is driven by the backend, not by a frontend build flag,
   so the two cannot disagree.
 - Seeded assets carry `source = 'DEMO'`.
-- Everything the seeder writes goes to one tenant: the default organisation of the seed
-  administrator `admin@opendefender.io`. It writes in a single transaction and does nothing if that
-  tenant already holds an asset.
+- Everything the seeder writes goes to one tenant: the default organisation of the initial
+  administrator `admin@opendefender.io` (`InitialAdminEmail` in
+  `backend/internal/handler/seed_admin.go`). If that user or its default organisation is missing,
+  `main.go` logs it and seeds nothing. It writes in a single transaction and does nothing if that
+  tenant already holds an asset; data in other tenants does not stop it.
 
 ## How it is reset
 
@@ -54,8 +58,9 @@ There is no in-app reset. To start a demo again from a clean state:
 
 1. Stop the stack and drop its database. With the development stack that means removing its
    volumes (`docker compose -f docker-compose.yaml down -v`). Elsewhere, drop and recreate the database.
-2. Start the backend with `DEMO_MODE=true`. The first boot creates the seed administrator, then
-   seeds that administrator's organisation from `dev/fixtures/demo.json`.
+2. Start the backend with `DEMO_MODE=true`. On an empty database the boot creates the initial
+   administrator (`handler.SeedAdminUser`), then the seeder fills that administrator's default
+   organisation from `dev/fixtures/demo.json`, or logs why it skipped.
 
 A database that has been seeded is never reused with `DEMO_MODE` off: see the limitations below.
 
@@ -63,9 +68,9 @@ A database that has been seeded is never reused with `DEMO_MODE` off: see the li
 
 | Rule | Check | Where it runs |
 |---|---|---|
-| Production profiles leave `DEMO_MODE` off | `scripts/release/check-demo-profiles.mjs`, tests in `scripts/release/check-demo-profiles.test.mjs` (each profile shape set to `true` must fail) | `ci.yml` › Backend Lint & Format, every pull request |
-| No image copies `dev/` or the fixtures; the backend build context denies everything but `backend/` and `migrations/` | same script: `Dockerfile`, `backend/Dockerfile`, `frontend/Dockerfile`, `deployment/docker/Dockerfile.render`, `backend/Dockerfile.dockerignore` | same |
-| No Go file embeds a demo fixture | same script: no `//go:embed` under `backend/` names `fixtures` or `demo` | same |
+| Production profiles and chart templates leave `DEMO_MODE` off | `scripts/release/check-demo-profiles.mjs`, tests in `scripts/release/check-demo-profiles.test.mjs` (each shape that could turn it on must fail, CRLF, flow style and pass-through included) | `ci.yml` › Backend Lint & Format, every pull request |
+| No image copies `dev/` or the fixtures; the backend build context denies everything but `backend/` and `migrations/` | same script, over every `Dockerfile*` in the repository (continuations, JSON form, globs and heredocs read) and `backend/Dockerfile.dockerignore` | same |
+| No Go file embeds a demo fixture | same script: no `//go:embed` under `backend/` names `fixtures` or `demo`, and no `demo*.json` sits inside `backend/` | same |
 | The seeder writes nothing unless `DEMO_MODE` is exactly `true`, and only into the tenant it is given | `backend/internal/infrastructure/demoseed/demoseed_test.go` (`TestSeed_Unauthorized`, `TestSeed_Success`, `TestEnabled_OnlyLiteralTrue`) | `ci.yml` › Backend Unit Tests |
 | `/health` reports `demo_mode` true with `DEMO_MODE=true`, false when unset | `backend/cmd/server/health_wiring_test.go` (`TestHealthHandler_DemoModeOn`, `TestHealthHandler_DemoModeUnset`, `TestHealthHandler_DemoModeOnlyLiteralTrue`) | same |
 | No frontend module holds fabricated data | `frontend/eslint-rules/no-mock-data.js`, `frontend/src/__tests__/deceptive-ui.test.ts` | frontend lint and unit tests |
@@ -83,7 +88,12 @@ proof; the script is.
 - **Turning `DEMO_MODE` off does not remove seeded data.** Restart a seeded database without the
   flag and the demo rows stay, with no banner. Only the assets keep a mark (`source = 'DEMO'`);
   risks are stored with `source = 'import'`. The reset procedure above, dropping the database, is
-  the only supported way out of a demo.
+  the only supported way out of a demo. Tracked by #1655.
+- **What the check cannot see.** It reads the three profiles and the chart templates of this
+  repository line by line, failing closed on any `DEMO_MODE` it cannot prove is `false`. It does not
+  render the chart, and it cannot see `helm --set backend.env.DEMO_MODE=true` or an operator's own
+  environment or `.env`. It looks for `//go:embed` lines naming `fixtures` or `demo` and for a
+  `demo*.json` file inside `backend/`; Go cannot embed `dev/fixtures/` from the backend module.
 - **The backend does not refuse `DEMO_MODE=true` at runtime in production.** The enforcement is the
   profile check above, on the profiles this repository ships. An operator who sets the variable by
   hand on their own install is not stopped by the binary.
