@@ -30,12 +30,9 @@ HERE="$(cd "$(dirname "$0")/.." && pwd)"
 COMPOSE_DIR="$HERE/deploy/selfhost"
 OUT_DIR="${1:-$HERE/backups}"
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
-# Inside the clone, not /tmp: the helper container bind-mounts this directory,
-# and Docker Desktop shares only some host paths (/tmp is not one of them).
-# The clone is always shared, since compose already mounts ./secrets from it.
-WORK="$(mktemp -d "$HERE/.backup-work.XXXXXX")"
+WORK=""
 PARTIAL=""
-trap 'rm -rf "$WORK"; if [ -n "$PARTIAL" ]; then rm -f "$PARTIAL"; fi' EXIT
+trap 'if [ -n "$WORK" ]; then rm -rf "$WORK"; fi; if [ -n "$PARTIAL" ]; then rm -f "$PARTIAL"; fi' EXIT
 
 fail() { echo "[backup] FAILED: $*" >&2; exit 1; }
 
@@ -59,12 +56,24 @@ fi
 
 mkdir -p "$OUT_DIR" || fail "creating $OUT_DIR"
 OUT_DIR="$(cd "$OUT_DIR" && pwd)" || fail "resolving $OUT_DIR"
-# One backup at a time in a directory: the timer and a manual run must not
-# prune or record over each other.
+# One backup at a time per clone: the timer and a manual run must not prune or
+# record over each other, nor clean up each other's work directory.
 if command -v flock >/dev/null 2>&1; then
-  exec 9>"$OUT_DIR/.lock" || fail "opening $OUT_DIR/.lock"
-  flock -n 9 || fail "another backup is running in $OUT_DIR"
+  exec 9>>"$HERE/.backup.lock" || fail "opening $HERE/.backup.lock"
+  flock -n 9 || fail "another backup of this clone is running"
+  # A run killed outright (SIGKILL, power loss) skips its EXIT trap and leaves
+  # its work directory, the dump and the keys in clear. The lock is held: no
+  # other run owns one, so remove them now.
+  for stale in "$HERE"/.backup-work.*; do
+    if [ -d "$stale" ]; then rm -rf -- "$stale" && echo "[backup] removed $stale, left by an interrupted run"; fi
+  done
+else
+  echo "[backup] warning: flock is not installed: concurrent runs are not prevented, and a work directory left by an interrupted run is not removed" >&2
 fi
+# Inside the clone, not /tmp: the helper container bind-mounts this directory,
+# and Docker Desktop shares only some host paths (/tmp is not one of them).
+# The clone is always shared, since compose already mounts ./secrets from it.
+WORK="$(mktemp -d "$HERE/.backup-work.XXXXXX")" || fail "creating a work directory in $HERE"
 
 cd "$COMPOSE_DIR"
 if docker compose version >/dev/null 2>&1; then DC="docker compose"; else DC="docker-compose"; fi

@@ -10,8 +10,10 @@
 # removes the other, so exactly one schedule exists. BACKUP_SCHEDULER=cron
 # forces the cron file on a systemd machine.
 #
-# The job runs backup.sh from this clone as root, with its default output
-# directory (backups/ of the clone). Encryption, the off-site push and
+# The job runs backup.sh from this clone as the user who owns the clone, never
+# as root: root running files that user can edit would hand that user root.
+# That user must be able to run docker (the docker group). Output goes to
+# backups/ of the clone. Encryption, the off-site push and
 # retention are read by backup.sh from deploy/selfhost/backup.env, so changing
 # them needs no reinstall. A missed run (machine off at 02:00) runs at the next
 # boot with systemd; cron skips it. backup-status.sh tells you either way.
@@ -21,7 +23,7 @@ HERE="$(cd "$(dirname "$0")/.." && pwd)"
 UNIT=openrisk-backup
 SYSTEMD_DIR=/etc/systemd/system
 CRON_FILE=/etc/cron.d/openrisk-backup
-LOG_FILE=/var/log/openrisk-backup.log
+LOG_FILE="$HERE/backups/backup.log"
 
 fail() { echo "[backup-schedule] FAILED: $*" >&2; exit 1; }
 usage() { echo "usage: $0 install|uninstall|status" >&2; exit 2; }
@@ -40,6 +42,19 @@ need_root() { [ "$(id -u)" = 0 ] || fail "$1 writes to /etc: run it with sudo"; 
 # A path with a space or a quote would need escaping in both unit and cron
 # syntax; refuse it rather than write a schedule that runs something else.
 case "$HERE" in *[!A-Za-z0-9/._+-]*) fail "the clone path '$HERE' has characters a unit or cron file cannot carry safely; move the clone" ;; esac
+
+# The clone's owner, who runs the job. Root only when root owns the clone.
+job_user() {
+  local u
+  u="$(stat -c %U "$HERE")" || fail "reading the owner of $HERE"
+  if [ "$u" != root ]; then
+    case " $(id -nG "$u") " in
+      *" docker "*) ;;
+      *) fail "$u owns $HERE but is not in the docker group, so the job could not reach docker. Fix: usermod -aG docker $u" ;;
+    esac
+  fi
+  printf '%s' "$u"
+}
 
 remove_systemd() {
   if has_systemd; then
@@ -69,6 +84,7 @@ After=docker.service
 
 [Service]
 Type=oneshot
+User=$JOB_USER
 WorkingDirectory=$HERE
 ExecStart=$HERE/scripts/backup.sh
 UNITEOF
@@ -86,8 +102,9 @@ Unit=$UNIT.service
 WantedBy=timers.target
 UNITEOF
   systemctl daemon-reload
-  systemctl enable --now "$UNIT.timer" >/dev/null 2>&1 || fail "systemctl enable --now $UNIT.timer"
-  echo "[backup-schedule] ✅ systemd timer $UNIT.timer: every day at 02:00 UTC, runs $HERE/scripts/backup.sh"
+  local out
+  out="$(systemctl enable --now "$UNIT.timer" 2>&1)" || fail "systemctl enable --now $UNIT.timer: $out"
+  echo "[backup-schedule] ✅ systemd timer $UNIT.timer: every day at 02:00 UTC, runs $HERE/scripts/backup.sh as $JOB_USER"
   echo "[backup-schedule] logs: journalctl -u $UNIT.service"
 }
 
@@ -99,11 +116,11 @@ install_cron() {
 # Written by $HERE/scripts/backup-schedule.sh (#1629). Rewritten on every install.
 CRON_TZ=UTC
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-0 2 * * * root $HERE/scripts/backup.sh >> $LOG_FILE 2>&1
+0 2 * * * $JOB_USER $HERE/scripts/backup.sh >> $LOG_FILE 2>&1
 CRONEOF
   chmod 0644 "$tmp"
   mv "$tmp" "$CRON_FILE"
-  echo "[backup-schedule] ✅ $CRON_FILE: every day at 02:00 UTC, runs $HERE/scripts/backup.sh"
+  echo "[backup-schedule] ✅ $CRON_FILE: every day at 02:00 UTC, runs $HERE/scripts/backup.sh as $JOB_USER"
   echo "[backup-schedule] logs: $LOG_FILE"
   if [ "$(date +%z)" != "+0000" ]; then
     echo "[backup-schedule] note: this machine's clock is not UTC ($(date +%Z)). The file sets CRON_TZ=UTC, but not every cron honours it: check man 5 crontab, or the job runs at 02:00 local time."
@@ -116,13 +133,18 @@ case "$1" in
     need_root install
     [ -x "$HERE/scripts/backup.sh" ] || fail "$HERE/scripts/backup.sh is missing or not executable"
     S="$(scheduler)"
+    JOB_USER="$(job_user)"
+    # The job's output directory and log, owned by the job's user.
+    install -d -m 0700 -o "$JOB_USER" "$HERE/backups" || fail "creating $HERE/backups"
+    # The new schedule is in place before the other is removed: a failed
+    # install never leaves the machine with no schedule.
     if [ "$S" = systemd ]; then
-      remove_cron
       install_systemd
+      remove_cron
     else
-      remove_systemd
       [ -d "$(dirname "$CRON_FILE")" ] || fail "$(dirname "$CRON_FILE") does not exist: install cron (cronie or cron) first"
       install_cron
+      remove_systemd
     fi
     ;;
   uninstall)

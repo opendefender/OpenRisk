@@ -60,6 +60,8 @@ dev/.seed-dev-state.json
 # Self-hosted backups and their working directories (#1502).
 /backups/
 /.backup-work.*/
+/.backup.lock
+/.backup-proof.*/
 /.restore-work.*/
 
 # Database dumps the runbooks take (#1614): every tenant's data, never committed.
