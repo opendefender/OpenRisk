@@ -65,7 +65,10 @@ if command -v flock >/dev/null 2>&1; then
   # its work directory, the dump and the keys in clear. The lock is held: no
   # other run owns one, so remove them now.
   for stale in "$HERE"/.backup-work.*; do
-    if [ -d "$stale" ]; then rm -rf -- "$stale" && echo "[backup] removed $stale, left by an interrupted run"; fi
+    if [ -d "$stale" ]; then
+      if rm -rf -- "$stale"; then echo "[backup] removed $stale, left by an interrupted run"
+      else echo "[backup] warning: could not remove $stale, left by an interrupted run: it holds a database dump and keys in clear" >&2; fi
+    fi
   done
 else
   echo "[backup] warning: flock is not installed: concurrent runs are not prevented, and a work directory left by an interrupted run is not removed" >&2

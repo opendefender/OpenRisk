@@ -135,6 +135,8 @@ case "$1" in
     S="$(scheduler)"
     JOB_USER="$(job_user)"
     # The job's output directory and log, owned by the job's user.
+    # Root would chmod and chown the target of a symlink planted there.
+    [ ! -L "$HERE/backups" ] || fail "$HERE/backups is a symbolic link: make it a real directory"
     install -d -m 0700 -o "$JOB_USER" "$HERE/backups" || fail "creating $HERE/backups"
     # The new schedule is in place before the other is removed: a failed
     # install never leaves the machine with no schedule.
