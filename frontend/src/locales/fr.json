@@ -2654,5 +2654,67 @@
   },
   "dangerZone": {
     "deleteNotice": "Action irréversible après le délai de grâce. Un export est effectué automatiquement, tous les administrateurs sont notifiés, et vous disposez de {days} jours pour annuler."
+  },
+  "evidence": {
+    "provenance": {
+      "title": "Provenance et intégrité",
+      "assuranceColumn": "Assurance",
+      "assuranceLabel": "Assurance : {level}",
+      "levels": {
+        "high": "Élevée",
+        "substantial": "Substantielle",
+        "moderate": "Modérée",
+        "low": "Faible",
+        "minimal": "Minimale"
+      },
+      "levelHints": {
+        "high": "Le niveau le plus fort : tout le poids de la méthode de collecte, avec une signature vérifiée.",
+        "substantial": "Un cran sous le niveau le plus fort de l'échelle.",
+        "moderate": "Exploitable, mais un auditeur peut demander comment elle a été obtenue.",
+        "low": "Faible : attendez-vous à ce qu'un auditeur la conteste.",
+        "minimal": "Le niveau le plus faible, typique d'un téléversement manuel sans signature."
+      },
+      "scaleNote": "Cette échelle est propre à OpenRisk. Ce n'est pas un niveau de garantie eIDAS.",
+      "method": "Méthode de collecte",
+      "methods": {
+        "manual_upload": "Téléversement manuel",
+        "automated_collector": "Collecteur automatisé",
+        "api_pull": "Extraction par API",
+        "attestation": "Attestation"
+      },
+      "collector": "Collecteur",
+      "collectorKinds": {
+        "user": "Utilisateur",
+        "connector": "Connecteur",
+        "job": "Tâche planifiée"
+      },
+      "collectorUnknown": "Non renseigné",
+      "observation": "Période d'observation",
+      "observationRange": "du {from} au {to}",
+      "observationUnknown": "Non renseignée",
+      "fingerprint": "Empreinte",
+      "copyFingerprint": "Copier l'empreinte complète",
+      "fingerprintCopied": "Empreinte copiée",
+      "fingerprintCopyFailed": "Impossible de copier l'empreinte",
+      "integrityUnhashed": "Aucune empreinte enregistrée (fichier ancien).",
+      "integrityNone": "Aucun fichier joint, rien à empreinter.",
+      "signature": "Signature",
+      "signatureNone": "Non signée",
+      "signatureNoneHint": "Sans signature, l'assurance de cette preuve est abaissée.",
+      "signatureUnverified": "Signature présente, non vérifiée",
+      "signatureUnverifiedHint": "OpenRisk ne vérifie pas encore les signatures : elle ne compte donc que pour une partie de son poids.",
+      "signatureVerified": "Signature vérifiée",
+      "confidence": "Confiance",
+      "confidenceValue": "{percent} %",
+      "confidenceHint": "Confiance de base de la méthode de collecte, avant toute relecture.",
+      "download": "Télécharger le fichier",
+      "downloading": "Téléchargement…",
+      "downloadVerified": "Intégrité contrôlée : le fichier correspond à son empreinte enregistrée.",
+      "downloadUnverified": "Téléchargé sans contrôle d'intégrité : aucune empreinte n'a été enregistrée pour ce fichier.",
+      "integrityAlertTitle": "Alerte d'intégrité",
+      "derivation": "L'assurance part de la méthode de collecte, un niveau plus bas si la signature n'est pas vérifiée, deux niveaux plus bas sans signature.",
+      "methodUnknown": "Méthode inconnue"
+    },
+    "extendValidityDate": "Nouvelle date de validité"
   }
 }
