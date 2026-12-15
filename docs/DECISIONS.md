@@ -48,6 +48,53 @@ sealing at upload (rejected: it would block correcting a wrong file before any a
 
 **Raised by** — refinement of #320 on 2026-12-11. Related: #488, #1591, #380, #1456, #1450.
 
+### D-143 — Authorization model: roles on a fixed permission list, granted to members or flat groups, resolved on the server (#1544, ADR 0014) · decided 2026-12-12
+**Decided (agent, 2026-12-12)** — #1544, design of #227's RBAC half. Auth and tenant
+isolation design, recorded under D-089 so the owner can overturn it. The full design is
+`docs/adr/0014-authorization-model-roles-groups-grants.md`.
+
+**Question** — how an administrator grants access step by step, to one person or to a
+group, from roles built on a fixed list of permissions, without anyone becoming an
+administrator by accident.
+
+**Options**
+- **a — keep one role per member and add more presets.** Smallest change; still all or
+  nothing for administration, still one preset per member, still 15 minutes before a
+  demotion bites.
+- **b — grants of roles to members and flat groups, resolved on the server (chosen).**
+  Six tenant-scoped tables with composite foreign keys, system roles in code, custom roles
+  per tenant, eight escalation rules in the use cases (membership status changes
+  included), server-side resolution with a per-tenant epoch cache, expand then contract
+  over two releases.
+- **c — a policy engine (ABAC, OPA or Cedar).** Covers resource scopes and attributes, but
+  adds a dependency and a policy language nobody in a tenant can read, for needs no
+  customer has stated yet.
+
+**Reason** — b gives what the owner asked (step-by-step grants, groups, a fixed list,
+no accidental administrator) with guards a test can break one by one, and keeps the
+catalog and presets that already gate the routes. c stays possible later on top of the
+same grants (ADR 0014 D9).
+
+**Sub-decisions**
+- No wildcard: `*` is never a key and never granted; `administrator` is the full catalog.
+- The owner (`root`) holds every key without a grant and no grant operation targets them.
+- A personal access token is refused on grant-management, member-status and invitation
+  routes, and elsewhere carries only its scopes intersected with its owner's resolved keys
+  (GHSA-92r7-7fhw-45gg stays fixed).
+- The boot backfill runs once per tenant; until the contract release, grants and the
+  legacy `role`/`business_role` columns are mirrored both ways in the same transaction.
+- Amended on 2026-12-12 after the devsecops review of #1544 (4 HIGH, 2 MEDIUM): PAT
+  scope intersection, membership lifecycle as a grant operation, cache rules, single-run
+  backfill and two-way mirror, subset rule on revocation, member-scoped foreign keys.
+- The legacy `/rbac` model is retired in release N; the destructive drop of the legacy
+  tables and columns waits for release N+1 and an owner-visible clean parity report.
+
+**Numbering** — the slices #1534 to #1543 were filed citing "D-131", which #1520 had
+already used. They are corrected to D-143.
+
+**Not covered** — ABAC, resource-scoped and time-bound grants, nested groups, IdP and SCIM
+group mapping, service accounts, organisation hierarchy, ownership transfer (#227).
+
 ### D-142 — The pull deployer's GitHub token: read:packages, plus repo_deployment and nothing else (#1246) · decided 2026-12-12
 **Decided (agent, 2026-12-12)** — #1246 asks for two things that pull against each other:
 "no GitHub token with write scope is stored on the machine" (criterion 6) and "each deployment
