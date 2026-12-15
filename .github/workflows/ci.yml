@@ -4,9 +4,9 @@ on:
   merge_group:
     types: [checks_requested]
   push:
-    # Not develop: its commits come only from the merge queue, which already ran this
-    # workflow on the same commit (#1291).
-    branches: [master, staging]
+    # develop again since the merge queue came off its ruleset on 2026-12-13 (#1660).
+    # merge_group stays, so turning the queue back on needs no change here.
+    branches: [master, staging, develop]
   pull_request:
     branches: [master, develop, staging]
 
@@ -666,9 +666,10 @@ jobs:
 
   build-docker-image:
     name: Build Docker Image
-    # Not required and not in CI Status. Skipped in develop's merge queue and on PRs
-    # to develop, whose images images.yml builds once per commit (#1245, #1377).
-    if: github.event_name != 'merge_group' && (github.event_name != 'pull_request' || github.base_ref != 'develop')
+    # Not required and not in CI Status. Skipped in develop's merge queue, on PRs to
+    # develop and on pushes to develop, whose images images.yml builds once per commit
+    # (#1245, #1377, #1660).
+    if: github.event_name != 'merge_group' && (github.event_name != 'pull_request' || github.base_ref != 'develop') && (github.event_name != 'push' || github.ref != 'refs/heads/develop')
     runs-on: ubuntu-latest
     needs: [backend-unit-tests, frontend-unit-tests]
     permissions:
