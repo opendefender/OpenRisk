@@ -24,7 +24,6 @@ on:
   # runs on every push to the long-lived branches, nightly and on demand.
   push:
     # develop again since the merge queue came off its ruleset on 2026-12-13 (#1660).
-    # merge_group stays, so turning the queue back on needs no change here.
     branches: [master, staging, develop]
   schedule:
     - cron: '41 2 * * *'
@@ -35,7 +34,8 @@ permissions:
 
 concurrency:
   group: dast-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: true
+  # A push keeps its run, so every develop commit gets a result (#1660).
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   zap-baseline:

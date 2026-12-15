@@ -23,7 +23,8 @@ concurrency:
   # The event is part of the key so a push to master cannot cancel the nightly
   # full-suite run on the same ref.
   group: e2e-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: true
+  # A push keeps its run, so every develop commit gets a result (#1660).
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   # ==================== PR-BLOCKING E2E (chromium + Mobile Chrome) ============
