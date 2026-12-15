@@ -40,6 +40,8 @@ import {
 } from './useEvidence';
 import { EVIDENCE_STATUS_META, EVIDENCE_TYPE_META, expiryLabel } from './evidenceMeta';
 import { EvidenceDrawer } from './EvidenceDrawer';
+import { AssuranceBadge } from './AssuranceBadge';
+import { saveBlob } from './useEvidenceDownload';
 import { CreateEvidenceModal } from './CreateEvidenceModal';
 import { evidenceService } from '../../services/evidenceService';
 import type { Evidence, EvidenceStatus, EvidenceType } from '../../types/evidence';
@@ -101,15 +103,8 @@ export function EvidenceLibraryPage() {
 
   async function handleDownload(e: Evidence) {
     try {
-      const blob = await evidenceService.download(e.id);
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = e.filename || e.title;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 0);
+      const { blob } = await evidenceService.download(e.id);
+      saveBlob(blob, e.filename || e.title);
     } catch (err) {
       toast.error(await downloadErrorMessage(err, t, t('errors.failedToDownloadEvidence')));
     }
@@ -165,7 +160,9 @@ export function EvidenceLibraryPage() {
       </div>
 
       {isLoading ? (
-        <SkeletonRows rows={6} />
+        <div data-testid="evidence-library-skeleton">
+          <SkeletonRows rows={6} />
+        </div>
       ) : error ? (
         <ErrorState
           title={tr('Impossible de charger la bibliothèque', 'Could not load the library')}
@@ -205,13 +202,16 @@ export function EvidenceLibraryPage() {
       ) : (
         <Card className="overflow-hidden">
           <div className="overflow-x-auto">
-            <table className="w-full text-[13px] min-w-[860px]">
+            <table className="w-full text-[13px] min-w-[980px]">
               <thead>
                 <tr className="text-left text-ink-muted border-b border-line">
                   <th className="px-4 py-2.5 font-medium">{tr('Preuve', 'Evidence')}</th>
                   <th className="px-4 py-2.5 font-medium">{tr('Type', 'Type')}</th>
                   <th className="px-4 py-2.5 font-medium">{tr('Couvre', 'Covers')}</th>
                   <th className="px-4 py-2.5 font-medium">{tr('Collectée', 'Collected')}</th>
+                  <th className="px-4 py-2.5 font-medium">
+                    {t('evidence.provenance.assuranceColumn')}
+                  </th>
                   <th className="px-4 py-2.5 font-medium">{tr('Statut', 'Status')}</th>
                   <th className="px-4 py-2.5" />
                 </tr>
@@ -266,6 +266,18 @@ export function EvidenceLibraryPage() {
                       </td>
                       <td className="px-4 py-3 text-ink-muted whitespace-nowrap">
                         {new Date(e.collected_at).toLocaleDateString(localeTag(lang))}
+                      </td>
+                      <td className="px-4 py-3">
+                        {/* Assurance sits apart from status: a fresh, accepted
+                            screenshot is still a weaker proof than a pulled
+                            configuration, and the auditor weighs both. */}
+                        <AssuranceBadge level={e.assurance} />
+                        <div className="text-[11.5px] text-ink-muted mt-0.5 whitespace-nowrap">
+                          {t(
+                            `evidence.provenance.methods.${e.collection_method}`,
+                            t('evidence.provenance.methodUnknown'),
+                          )}
+                        </div>
                       </td>
                       <td className="px-4 py-3">
                         <span

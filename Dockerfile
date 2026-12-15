@@ -15,7 +15,7 @@ COPY backend/ ./
 RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -o openrisk ./cmd/server
 
 # Stage 2: Build frontend
-FROM node:25-alpine AS frontend-builder
+FROM node:26-alpine AS frontend-builder
 WORKDIR /app
 COPY frontend/package*.json ./
 RUN npm ci
@@ -25,7 +25,7 @@ RUN npm run build
 
 # Stage 3: Runtime
 # alpine:3.18 reached end of life in May 2025 and no longer gets fixes.
-FROM alpine:3.24
+FROM alpine:3.25
 RUN apk upgrade --no-cache && apk add --no-cache ca-certificates curl
 
 WORKDIR /app
