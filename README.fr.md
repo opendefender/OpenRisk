@@ -116,7 +116,7 @@ de l'application.
 
 | Fonction | Niveau | Preuve | Limite connue |
 |---|---|---|---|
-| Preuve hachée (SHA-256) au dépôt et revérifiée à chaque téléchargement ; un fichier altéré n'est jamais servi | Beta | Claim matrix **C-010** | API seule, pas encore d'écran ([#1451](https://github.com/opendefender/OpenRisk/issues/1451)) ; une modification coordonnée du fichier et de son empreinte enregistrée n'est pas détectée. |
+| Preuve hachée (SHA-256) au dépôt et revérifiée à chaque téléchargement ; un fichier altéré n'est jamais servi | Beta | Claim matrix **C-010** | Bibliothèque : badge d'assurance par ligne, et notification quand un téléchargement est refusé pour intégrité. Tiroir de preuve : section de provenance avec empreinte et état de signature, et alerte d'intégrité quand un téléchargement est refusé. Le résultat d'intégrité d'un téléchargement servi n'apparaît que là où l'en-tête de réponse parvient au navigateur ([#1451](https://github.com/opendefender/OpenRisk/issues/1451)) ; une modification coordonnée du fichier et de son empreinte enregistrée n'est pas détectée. |
 | Bibliothèque de preuves, vue des preuves manquantes, suivi des expirations | Preview | `backend/internal/application/evidence/` › `usecases_test.go`, `missing_test.go` · `backend/internal/infrastructure/workers/evidence_expiry_worker_test.go` · route UI `compliance/evidence` | — |
 | Chaîne de garde des preuves en ajout seul, chaînée dans la piste d'audit | In Development | [#1450](https://github.com/opendefender/OpenRisk/issues/1450) | — |
 | Coffre de preuves inviolable | Planned | [#380](https://github.com/opendefender/OpenRisk/issues/380) : stockera les preuves de sorte que toute modification ultérieure soit détectable | — |
@@ -282,7 +282,7 @@ fournisseurs compris (claim matrix C-008, C-009). Mises à jour, sauvegardes et 
 - Aucun benchmark de performance n'est publié.
 - Les artefacts de version ne sont pas signés et aucune version n'a livré de SBOM ([#795](https://github.com/opendefender/OpenRisk/issues/795), C-007).
 - SAML2 est désactivé et aucun écran ne crée de compte SSO ([#1045](https://github.com/opendefender/OpenRisk/issues/1045), [#1165](https://github.com/opendefender/OpenRisk/issues/1165)).
-- L'intégrité des preuves n'a pas d'écran ([#1451](https://github.com/opendefender/OpenRisk/issues/1451)) ; la chaîne de garde est en développement ([#1450](https://github.com/opendefender/OpenRisk/issues/1450)).
+- Les signatures de preuve sont stockées mais jamais vérifiées : aucune signature n'est donc affichée comme vérifiée (le tiroir n'en afficherait une que si le serveur la déclarait vérifiée, ce qu'il ne fait jamais aujourd'hui) ; la chaîne de garde est en développement ([#1450](https://github.com/opendefender/OpenRisk/issues/1450)).
 - Le repli de l'IA sans clé d'API est testé unitairement, pas prouvé de bout en bout ([#559](https://github.com/opendefender/OpenRisk/issues/559)).
 
 ---
@@ -294,7 +294,7 @@ Rien dans cette section n'est disponible aujourd'hui. Le statut par module est d
 
 - [v1.0 — Launch](https://github.com/opendefender/OpenRisk/milestone/21) : apportera la chaîne de garde des preuves ([#1450](https://github.com/opendefender/OpenRisk/issues/1450)) et l'enregistrement de la revue des référentiels ([#1469](https://github.com/opendefender/OpenRisk/issues/1469)).
 - [trust-v1](https://github.com/opendefender/OpenRisk/milestone/11) : signera les artefacts de version et les images ([#795](https://github.com/opendefender/OpenRisk/issues/795)).
-- [Release 1.4 — Evidence Fabric](https://github.com/opendefender/OpenRisk/milestone/15) : ajoutera le coffre de preuves inviolable ([#380](https://github.com/opendefender/OpenRisk/issues/380)) et les écrans d'intégrité des preuves ([#1451](https://github.com/opendefender/OpenRisk/issues/1451)).
+- [Release 1.4 — Evidence Fabric](https://github.com/opendefender/OpenRisk/milestone/15) : ajoutera le coffre de preuves inviolable ([#380](https://github.com/opendefender/OpenRisk/issues/380)) et l'écran de la chaîne de garde ([#1450](https://github.com/opendefender/OpenRisk/issues/1450)).
 - [Release 1.5 — Governed AI](https://github.com/opendefender/OpenRisk/milestone/16)
 - [Release 1.6 — IT-native & Ecosystem](https://github.com/opendefender/OpenRisk/milestone/17)
 
