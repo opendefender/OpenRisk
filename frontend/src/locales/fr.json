@@ -182,8 +182,7 @@
       },
       "assetsLabel": "Actifs concernés"
     },
-    "scoreName": "Score P×I×C",
-    "priorityName": "Priorité (SmartScore)"
+    "scoreName": "Score P×I×C"
   },
   "statuses": {
     "open": "Ouvert",
@@ -1396,7 +1395,7 @@
       "title": "Exposition de l'organisation sur {count} mois",
       "range": "de {from} à {to}",
       "building": "L'historique se construit jour après jour. Premier relevé : {date}.",
-      "aria": "Exposition de l'organisation mensuelle, de {from} en {fromMonth} à {to} en {toMonth}"
+      "aria": "Évolution mensuelle de l'exposition de l'organisation, de {from} en {fromMonth} à {to} en {toMonth}"
     },
     "matrix": {
       "title": "Matrice des risques",

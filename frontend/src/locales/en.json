@@ -182,8 +182,7 @@
       },
       "assetsLabel": "Affected assets"
     },
-    "scoreName": "P×I×C score",
-    "priorityName": "Priority (SmartScore)"
+    "scoreName": "P×I×C score"
   },
   "statuses": {
     "open": "Open",
