@@ -39,6 +39,13 @@
       "loading": "Loading…",
       "empty": "No option",
       "noMatch": "No match"
+    },
+    "orgExposure": {
+      "name": "Organisation exposure",
+      "incidentLine": {
+        "one": "incl. {count} open incident: +{points} pt",
+        "other": "incl. {count} open incidents: +{points} pt"
+      }
     }
   },
   "risks": {
@@ -174,7 +181,9 @@
         "descriptionLong": "The description cannot exceed 5,000 characters."
       },
       "assetsLabel": "Affected assets"
-    }
+    },
+    "scoreName": "P×I×C score",
+    "priorityName": "Priority (SmartScore)"
   },
   "statuses": {
     "open": "Open",
@@ -1298,7 +1307,6 @@
       "elapsedMin": "{m} min"
     },
     "score": {
-      "label": "Exposure score",
       "detail": "Details",
       "of100": "/100",
       "delta": "{delta} pts in 30 d",
@@ -1385,10 +1393,10 @@
       "unavailable": "—"
     },
     "trend": {
-      "title": "Exposure score over {count} months",
+      "title": "Organisation exposure over {count} months",
       "range": "from {from} to {to}",
       "building": "The history builds up day by day. First reading: {date}.",
-      "aria": "Monthly exposure score, from {from} in {fromMonth} to {to} in {toMonth}"
+      "aria": "Monthly organisation exposure, from {from} in {fromMonth} to {to} in {toMonth}"
     },
     "matrix": {
       "title": "Risk matrix",
@@ -1439,7 +1447,6 @@
     "exported": "Board report generated",
     "exportFailed": "The report could not be generated",
     "kpi": {
-      "score": "Exposure score",
       "ale": "Annualised exposure",
       "critical": "Critical risks",
       "criticalUnit": "open",
@@ -2400,7 +2407,9 @@
         "other": "{count} risks exported as CSV"
       },
       "empty": "No risk to export.",
-      "failed": "Export failed: the register could not be read in full. Please retry."
+      "failed": "Export failed: the register could not be read in full. Please retry.",
+      "inherentScore": "Inherent P×I×C score (out of 30)",
+      "residualScore": "Residual P×I×C score (out of 30)"
     },
     "view": {
       "label": "Register views",
@@ -2462,7 +2471,7 @@
     "col": {
       "id": "ID",
       "risk": "Risk",
-      "score": "Score",
+      "score": "P×I×C score",
       "band": "Criticality",
       "status": "Status",
       "owner": "Owner",
@@ -2576,8 +2585,9 @@
         "one": "Probability {p}, {pName}; impact {i}, {iName}; {count} risk",
         "other": "Probability {p}, {pName}; impact {i}, {iName}; {count} risks"
       },
-      "markerAria": "{title} — score {score}, level {band}",
-      "truncated": "Matrix limited to the first {limit} risks of {total}. Narrow the filters to see the others."
+      "markerAria": "{title} — P×I×C score {score}, level {band}",
+      "truncated": "Matrix limited to the first {limit} risks of {total}. Narrow the filters to see the others.",
+      "markerTitle": "{title} — P×I×C score {score}"
     },
     "drawer": {
       "sections": "Risk sections",
@@ -2594,8 +2604,8 @@
         "history": "History",
         "ownership": "Responsibilities and controls",
         "lifecycle": "Lifecycle",
-        "score": "Score working",
-        "smart": "Smart score",
+        "score": "P×I×C score working",
+        "smart": "Priority (SmartScore)",
         "financial": "Financial",
         "cti": "Threat Intel (CTI)",
         "ai": "AI treatment plan"
@@ -2603,9 +2613,9 @@
       "probability": "Probability",
       "impact": "Impact",
       "levelSet": "{field}: level {level}",
-      "inherentScore": "Inherent score",
+      "inherentScore": "Inherent P×I×C score",
       "inherentAle": "Inherent ALE",
-      "residualScore": "Residual score",
+      "residualScore": "Residual P×I×C score",
       "status": "Status",
       "owner": "Owner",
       "unassigned": "Unassigned",

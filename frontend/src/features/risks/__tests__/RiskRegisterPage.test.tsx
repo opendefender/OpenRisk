@@ -388,8 +388,9 @@ describe('the table, in the one display format', () => {
     // The id and the first two assets sit under the title, in mono.
     expect(row).toHaveTextContent('#r1');
     expect(row).toHaveTextContent('Exchange, Active Directory +1');
-    // Score: one decimal, never "/25"; P and I in its tooltip (and the drawer).
-    const score = within(row).getByText('7,2');
+    // Score: one decimal on its own scale, "/30" (#1664), never "/25"; P and I
+    // in its tooltip (and the drawer).
+    const score = within(row).getByText('7,2/30');
     expect(score).toHaveAttribute('title', 'P 0,62 · I 8,0');
     expect(row).not.toHaveTextContent('/25');
     expect(row).toHaveTextContent('Critique');
@@ -429,7 +430,7 @@ describe('the table, in the one display format', () => {
     await screen.findByText('Compromission de la messagerie');
     const headers = screen.getAllByRole('columnheader');
     const byName = (re: RegExp) => headers.find((h) => re.test(h.textContent ?? ''));
-    expect(within(byName(/^Score$/)!).getByRole('button')).toBeInTheDocument();
+    expect(within(byName(/^Score P×I×C$/)!).getByRole('button')).toBeInTheDocument();
     expect(within(byName(/^Risque$/)!).getByRole('button')).toBeInTheDocument();
     expect(within(byName(/^Revue$/)!).getByRole('button')).toBeInTheDocument();
     expect(byName(/^ID$/)).toBeUndefined();
@@ -832,12 +833,15 @@ describe('the drawer', () => {
     ).toBeVisible();
     const figures = within(drawer).getByTestId('risk-figures');
     // Inherent and residual scores are never left unlabelled, same format as the table.
-    expect(figures).toHaveTextContent('Score inhérent');
-    expect(figures).toHaveTextContent('7,2');
+    // Named and scaled (#1664): a 0–30 figure is not read against a 0–100 one.
+    expect(figures).toHaveTextContent('Score P×I×C inhérent');
+    expect(figures).toHaveTextContent('7,2/30');
     expect(figures).toHaveTextContent('ALE inhérente');
     expect(figures).toHaveTextContent('117,2 M FCFA');
-    expect(figures).toHaveTextContent('Score résiduel');
-    expect(figures).toHaveTextContent('3,1');
+    expect(figures).toHaveTextContent('Score P×I×C résiduel');
+    expect(figures).toHaveTextContent('3,1/30');
+    // The header carries the same name and scale, whichever tab is open.
+    expect(within(drawer).getByTestId('risk-drawer-score')).toHaveTextContent('Score P×I×C 7,2/30');
     expect(figures).not.toHaveTextContent('/25');
     // Linked assets and controls are links.
     expect(within(drawer).getByRole('link', { name: 'Exchange' })).toHaveAttribute(
@@ -1088,7 +1092,7 @@ describe('round-1 review and live-pass fixes', () => {
   it('prints the score in neutral ink, the band and the status without a pill (V2)', async () => {
     renderPage();
     const row = (await screen.findByText('Compromission de la messagerie')).closest('tr')!;
-    const score = within(row).getByText('7,2');
+    const score = within(row).getByText('7,2/30');
     expect(score.className).toMatch(/text-ink/);
     expect(score.getAttribute('style') ?? '').not.toMatch(/color/);
     const open = within(row).getByText('Ouvert');
@@ -1124,7 +1128,7 @@ describe('round-1 review and live-pass fixes', () => {
     renderPage();
     await userEvent.click(await screen.findByText('Compromission de la messagerie'));
     const figures = await screen.findByTestId('risk-figures');
-    const residual = within(figures).getByText('3,1');
+    const residual = within(figures).getByText('3,1/30');
     expect(residual.getAttribute('style') ?? '').not.toMatch(/color/);
     expect(figures).toHaveTextContent('117,2 M FCFA');
     // Never truncated.
