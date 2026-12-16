@@ -9,8 +9,8 @@ name: Board sync
 #
 # Security:
 # - The job runs the sync script from the default branch, never from the PR head.
-#   That is what makes pull_request_target safe here: the job reads no PR content
-#   but the list of changed file names, and puts no PR-controlled string in a shell.
+#   That is what makes pull_request_target safe here: no PR code runs, and no
+#   PR-controlled string reaches a shell or is executed.
 # - A fork PR is skipped by the job's `if`, so no fork run ever holds a secret;
 #   the schedule picks up its effect.
 # - GITHUB_TOKEN cannot write an organisation project, so the job needs BOARD_TOKEN:
