@@ -1832,6 +1832,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/evidence/{evidenceId}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Restore a deleted evidence record with its control links
+         * @description Undo of `DELETE /evidence/{evidenceId}` (#1178). A delete soft-deletes the
+         *     record and keeps its control links and its stored file; this call makes
+         *     the record live again with every link it had, and the controls it backs
+         *     count it again. Restoring a record that is already live is a no-op and
+         *     answers 200. Requires `compliance:evidences:delete`, the permission of the
+         *     delete it reverses.
+         */
+        post: operations["restoreEvidence"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/compliance/evidences/{evidenceId}": {
         parameters: {
             query?: never;
@@ -11795,6 +11820,56 @@ export interface operations {
             };
             /** @description The file is larger than the upload limit */
             413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    restoreEvidence: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                evidenceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The restored record, with its control links */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvidenceRecord"];
+                };
+            };
+            /** @description The id is not a UUID */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No tenant or user in the session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing `compliance:evidences:delete` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not found in the caller's organization (also for another tenant's id) */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
