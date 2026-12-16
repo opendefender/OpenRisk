@@ -5,11 +5,114 @@ recommends, and surfaces these in the daily brief. Run `/decide` to clear them.
 
 ## Open
 
-No open decision on 2026-12-09.
+### D-145-open — Licences and verification copies for proprietary standards (#1479) · raised 2026-12-12
+**Raised by** — legal-counsel, #1479. Spends money, so it is the owner's call.
+
+**Question** — Do we buy or ask for any of these? The catalogue ships under D-145 option B
+either way. None of this blocks #1479.
+1. **One single-user copy of ISO/IEC 27001:2022 (and 27002:2022)**, so a reviewer can run the
+   D-145 6-word check on the ISO rewrite. Without it, the ISO catalogue stays `Review:
+   unreviewed`. One copy is roughly a hundred-odd euros (AFNOR or ISO store). That is not a
+   licence to redistribute.
+2. **AICPA permission** to show the TSC criteria word for word (AICPA copyright permissions).
+   It may carry a fee.
+3. **ISO or national-body (AFNOR/NBN) licence** to show Annex A control text in the product.
+   Commercial, likely a recurring fee.
+4. **PCI SSC licence** (already open under D-057 option B).
+5. **Counsel opinion** on shipping the full ordered set of 93 Annex A titles (EU database
+   right / compilation). Low cost, recommended before the first enterprise sale in the EU.
+
+**Recommendation** — 1 yes, it is cheap and lets the ISO review close. 5 yes. 2–4 not now:
+option B serves customers, who bring their own copy of the standard. Revisit if auditors or
+customers ask for the official text in the product. A cheaper route that needs no licence:
+let a tenant paste text from its own licensed copy into its own controls.
+
+**Cost of delay** — Low. Option B ships without any of these.
 
 ---
 
 ## Resolved
+
+### D-145 — ISO 27001, SOC 2 and PCI DSS catalogues ship identifier, title and our own one-line wording, never the standard's sentence (#1479) · decided 2026-12-12
+**Decided (legal-counsel / agent, 2026-12-12)** — #1479. Licensing, recorded under D-089 so
+the owner can overturn it. Advisory risk assessment by an agent, not legal advice.
+
+**Question** — The headers of `catalog_iso27001_2022.go` (93 rows), `catalog_soc2_tsc.go`
+(51) and `catalog_pci_dss_4_0.go` (12) say their descriptions are original summaries. Are
+they, and what form of content may a product sold under both AGPL-3.0 and
+`LICENSE.commercial` ship for standards that are © ISO, © AICPA (with COSO) and © PCI SSC?
+
+**Finding** — Checked from memory of the published text, no licensed copy available.
+- Every ISO description is the Annex A control sentence turned into an imperative. Seven of
+  them (A.5.3, A.5.8, A.5.32, A.7.8, A.7.9, A.7.12, A.7.14) carry the superseded 2013 sentence.
+- Every SOC 2 description is the AICPA criterion nearly word for word. CC1–CC5 are the 17
+  COSO 2013 principles.
+- 11 of 12 PCI descriptions restate the requirement title. Five also carry sub-requirement
+  wording. The headers' claim is not true. Flagged rows: 93 / 51 / 11, listed on #1479.
+
+**Options**
+- **A — own-wording summaries** of each control, any length.
+- **B — identifier, official short title, and one sentence of our own** (purpose or expected
+  outcome, 25 words or fewer).
+- **C — a licence** from ISO, AICPA or PCI SSC to show the official text.
+
+**Choice**
+- **ISO/IEC 27001:2022 — B.**
+  - Codes and ISO's control titles stay as Names.
+  - All 93 descriptions are rewritten.
+  - A summary of a one-sentence control slides back into that sentence; that is how these 93 were written.
+- **SOC 2 TSC — B.**
+  - Codes and our own coined titles stay; P4.1 is retitled "Use of Personal Information"
+    because its description now covers P4.1 alone.
+  - All 51 descriptions are rewritten, with no "The entity…" formula.
+  - The free download of the TSC is not a licence to redistribute it.
+- **PCI DSS v4.0 — B.**
+  - Codes and the 12 principal-requirement titles stay.
+  - All 12 descriptions are rewritten (PCI-12, not flagged, for consistency) so they
+    neither restate the title nor carry sub-requirement wording.
+  - D-057 is unchanged: family level only.
+- **For all three:**
+  - Each file header states this posture and D-145.
+  - The rewrite bumps the content version to 1.0.1 (ADR 0013), its changelog listing
+    every changed row (`backend/pkg/compliance/catalog_content.go`).
+  - `TestProprietaryCatalogues_OwnWording` enforces the mechanical rules (one sentence,
+    25 words or fewer, no signature formula); the 6-word check stays a reviewer's job.
+  - Already-imported tenant rows are left as the tenant has them.
+  - Published git history is not rewritten.
+
+**Why** — Codes and short titles are a reference system the whole field uses. The
+operative sentence is where the rights holder's expression lies. Reproducing all 93 or
+51 of them, even with "shall be" turned into an imperative, in a product we sell, is the
+exposure. Our own one line costs nothing and loses nothing an auditor needs: the auditor
+holds the standard.
+
+**Rule for every future pack** (proprietary standards only — not law or public-sector
+text such as GDPR, NIS2, DORA, NIST, HIPAA). A row's Description fails review if:
+1. it shares a run of 6 or more consecutive words with the source's operative text (case and
+   punctuation ignored; a run made only of the row's own title does not count);
+2. the same holds against the source sentence rewritten in the imperative or in any other
+   voice (a passive or "outcome" rewording that keeps the source's skeleton through
+   synonyms fails rule 4 too);
+3. it contains 3 or more of the source sentence's verbs in the same order;
+4. it follows the source sentence clause by clause (same subject or object, main verb and
+   qualifier, in order) instead of stating purpose or expected outcome in our own structure;
+5. it uses the source's signature formulas (e.g. AICPA's "The entity … to meet its
+   objectives");
+6. it is longer than one sentence of 25 words, unless a decision allows option A for that pack.
+
+A Name may be the official title as published (12 words or fewer, except a principal
+requirement title that is itself longer, such as PCI DSS requirement 7). The header states the posture and
+this decision. Source text is never committed, not even in tests or issue comments. A row
+that no one could check against the source keeps `Review` unreviewed. Every new pack issue
+under #369 cites D-145 in its acceptance criteria. Why 6: 5 trips on terms of art, 8 lets
+real paraphrases through (A.8.2 shares a 7-word run).
+
+**Stays with the owner** — see Open: any licence or purchase (it costs money). Also open:
+whether a counsel opinion is wanted on the residual EU database-right point of shipping
+all 93 Annex A titles in order.
+
+**Follow-up** — #1643: the same check on `iso31000-2018`, `iso27005-2022`, `iso22301-2019` and
+`cis-v8`. CIS-1 and CIS-3 appear to reproduce CIS text that is under CC BY-NC-ND 4.0.
 
 ### D-144 — Backup, restore scope, RPO/RTO targets and evidence sealing for the launch gate (#320) · decided 2026-12-11
 **Numbering** — refined as "D-142", the id #1246 took on `develop` the next day. The issues of
