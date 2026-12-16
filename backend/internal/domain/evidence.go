@@ -373,7 +373,14 @@ type EvidenceRepository interface {
 	Update(ctx context.Context, e *Evidence) error
 	GetByID(ctx context.Context, tenantID, id uuid.UUID) (*Evidence, error)
 	List(ctx context.Context, tenantID uuid.UUID, f EvidenceFilter) ([]Evidence, int64, error)
+	// Delete soft-deletes an artifact. Its control links stay in place, so that
+	// Restore can bring the artifact back with every mapping it had (#1178);
+	// every coverage read joins on the artifact being live.
 	Delete(ctx context.Context, tenantID, id uuid.UUID) error
+	// Restore undoes Delete: the artifact is live again with the links it had.
+	// Restoring an artifact that is already live is a no-op; an id that is
+	// absent or another tenant's is ErrNotFound.
+	Restore(ctx context.Context, tenantID, id uuid.UUID) error
 
 	// Link attaches an artifact to a control. Idempotent: re-linking the same
 	// pair is a no-op rather than a duplicate row.

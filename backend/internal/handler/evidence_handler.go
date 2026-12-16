@@ -447,6 +447,21 @@ func (h *EvidenceHandler) Delete(c *fiber.Ctx) error {
 	return c.SendStatus(204)
 }
 
+// Restore takes a deleted artifact back out of the bin, with the control links
+// it had (#1178). It answers the restored record so the client can put the row
+// back exactly as the server holds it.
+func (h *EvidenceHandler) Restore(c *fiber.Ctx) error {
+	id, err := uuid.Parse(c.Params("evidenceId"))
+	if err != nil {
+		return c.Status(400).JSON(fiber.Map{"error": "invalid evidence id"})
+	}
+	ev, err := h.svc.Restore(c.UserContext(), tenantID(c), id)
+	if err != nil {
+		return writeAppError(c, err)
+	}
+	return c.JSON(ev)
+}
+
 // Link attaches an existing artifact to one or more controls — reuse without
 // re-upload.
 func (h *EvidenceHandler) Link(c *fiber.Ctx) error {

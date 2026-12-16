@@ -41,7 +41,7 @@ func legacyDB(t *testing.T) *gorm.DB {
 			control_id TEXT NOT NULL, note TEXT, created_at DATETIME)`,
 		`CREATE TABLE risk_control_mappings (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, risk_id TEXT NOT NULL,
 			control_id TEXT, note TEXT, created_at DATETIME, deleted_at DATETIME)`,
-		`CREATE TABLE evidences (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL)`,
+		`CREATE TABLE evidences (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, deleted_at DATETIME)`,
 		`CREATE TABLE risks (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL)`,
 	} {
 		require.NoError(t, db.Exec(ddl).Error)

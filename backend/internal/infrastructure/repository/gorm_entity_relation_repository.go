@@ -270,10 +270,14 @@ func (r *GormEntityRelationRepository) EvidenceForControl(ctx context.Context, t
 // Evidence-centred
 // =============================================================================
 
+// ControlsForEvidence lists the controls a live artifact backs. The join on the
+// artifact is not decoration: a soft-deleted artifact keeps its links so a
+// restore can bring them back (#1178), and it backs nothing meanwhile.
 func (r *GormEntityRelationRepository) ControlsForEvidence(ctx context.Context, tenantID, evidenceID uuid.UUID, limit int) ([]entity.RelationRow, int, error) {
 	q := r.db.WithContext(ctx).
 		Table("evidence_control_links AS l").
 		Select("CAST(c.id AS TEXT) AS id, c.name AS title, c.reference_code AS subtitle, c.status AS status, f.name AS label").
+		Joins("JOIN evidences AS e ON e.id = l.evidence_id AND e.tenant_id = ? AND e.deleted_at IS NULL", tenantID).
 		Joins("JOIN compliance_controls AS c ON c.id = l.control_id AND c.tenant_id = ? AND c.deleted_at IS NULL", tenantID).
 		Joins("LEFT JOIN compliance_frameworks AS f ON f.id = c.framework_id AND f.tenant_id = ?", tenantID).
 		Where("l.tenant_id = ?", tenantID).

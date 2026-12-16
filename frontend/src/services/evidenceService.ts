@@ -95,8 +95,18 @@ export const evidenceService = {
     return data;
   },
 
+  /**
+   * Moves an artifact to the bin. Its file and its control links are kept, so
+   * `restore` can bring it back whole (#1178).
+   */
   async remove(id: string): Promise<void> {
     await api.delete(`/evidence/${id}`);
+  },
+
+  /** Undoes `remove`: the artifact comes back with every control it backed. */
+  async restore(id: string): Promise<Evidence> {
+    const { data } = await api.post<Evidence>(`/evidence/${id}/restore`);
+    return data;
   },
 
   /** The worklist: what proof is missing, and whether it is absent or stale. */

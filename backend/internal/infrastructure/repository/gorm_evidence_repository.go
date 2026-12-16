@@ -142,11 +142,20 @@ func (r *GormEvidenceRepository) List(ctx context.Context, tenantID uuid.UUID, f
 	return out, total, nil
 }
 
-// Delete soft-deletes the artifact and hard-deletes its links.
+// Delete soft-deletes the artifact and keeps its links (#1178).
 //
-// The links go for real because a soft-deleted link is a link that still has to
-// be filtered out of every coverage query forever; the artifact is what carries
-// history, and it is still there.
+// The links used to be hard-deleted here, which made a delete impossible to
+// undo: the artifact came back, the mappings to the controls it proved did not.
+// They now stay until the artifact is purged. Nothing counts them while the
+// artifact is soft-deleted: every coverage read joins on e.deleted_at IS NULL
+// (CountCoveringByFramework, GetControlByID, CountEvidencesByFramework, the
+// posture read, the entity relations), List and ListByControl go through the
+// Evidence model's soft-delete scope, and controlchain.Reconcile does not carry
+// the link of a soft-deleted artifact as an edge.
+//
+// The control chain still loses the evidenced_by edges now, in the same
+// transaction: an edge to a deleted proof is a claim of coverage. Restore puts
+// them back from the links.
 func (r *GormEvidenceRepository) Delete(ctx context.Context, tenantID, id uuid.UUID) error {
 	if tenantID == uuid.Nil {
 		return domain.NewNotFoundError("evidence", id)
@@ -164,19 +173,71 @@ func (r *GormEvidenceRepository) Delete(ctx context.Context, tenantID, id uuid.U
 		if res.RowsAffected == 0 {
 			return domain.NewNotFoundError("evidence", id)
 		}
-		// The control chain mirror (#1413) needs the controls the links named,
-		// so they are read before the hard delete below.
+		// The control chain mirror (#1413) needs the controls the links name.
 		var controlIDs []uuid.UUID
 		if err := tx.Model(&domain.EvidenceControlLink{}).
 			Where("evidence_id = ? AND tenant_id = ?", id, tenantID).
 			Pluck("control_id", &controlIDs).Error; err != nil {
 			return err
 		}
+		return controlchain.MirrorEvidenceDeleted(ctx, tx, tenantID, id, controlIDs)
+	})
+}
+
+// Restore brings a soft-deleted artifact back with the links it had (#1178).
+//
+// One transaction: the row is live again, then every link it kept is mirrored
+// back onto the control chain as Link would have written it, then the controls
+// it backs are marked for a status recompute (#555). A link whose control was
+// deleted in the meantime keeps its row and gets no live edge, as Link would
+// refuse it: restoring the proof must not fail because one of its controls is
+// gone. The boot reconciler carries that edge, as it carries every link to a
+// soft-deleted requirement (D-108 Q8), so the chain ends where it was before
+// the delete.
+//
+// Idempotent: restoring a live artifact changes nothing and is not an error, so
+// a double press on Undo means the same thing as one. An absent id, or another
+// tenant's, is ErrNotFound.
+func (r *GormEvidenceRepository) Restore(ctx context.Context, tenantID, id uuid.UUID) error {
+	if tenantID == uuid.Nil {
+		return domain.NewNotFoundError("evidence", id)
+	}
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		res := tx.Unscoped().Model(&domain.Evidence{}).
+			Where("id = ? AND tenant_id = ? AND deleted_at IS NOT NULL", id, tenantID).
+			UpdateColumn("deleted_at", nil)
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			var live int64
+			if err := tx.Model(&domain.Evidence{}).
+				Where("id = ? AND tenant_id = ?", id, tenantID).
+				Count(&live).Error; err != nil {
+				return err
+			}
+			if live == 0 {
+				return domain.NewNotFoundError("evidence", id)
+			}
+			return nil
+		}
+		var links []domain.EvidenceControlLink
 		if err := tx.Where("evidence_id = ? AND tenant_id = ?", id, tenantID).
-			Delete(&domain.EvidenceControlLink{}).Error; err != nil {
+			Order("created_at, id").
+			Find(&links).Error; err != nil {
 			return err
 		}
-		return controlchain.MirrorEvidenceDeleted(ctx, tx, tenantID, id, controlIDs)
+		for _, l := range links {
+			at := l.CreatedAt
+			if at.IsZero() {
+				at = time.Now().UTC()
+			}
+			err := controlchain.MirrorEvidenceLinked(ctx, tx, tenantID, l.ID, id, l.ControlID, l.Note, at)
+			if err != nil && !errors.Is(err, domain.ErrNotFound) {
+				return err
+			}
+		}
+		return controlstatus.MarkEvidence(ctx, tx, tenantID, id)
 	})
 }
 

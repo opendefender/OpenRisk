@@ -3,7 +3,7 @@
 // This program is free software: you can redistribute it and/or modify it under
 // the terms of the GNU Affero General Public License v3.0 (see LICENSE).
 
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { evidenceService } from '../../services/evidenceService';
 import { OVERVIEW_QUERY_KEY } from '../compliance/useCompliance';
 import type {
@@ -47,16 +47,18 @@ export function useMissingEvidence(frameworkId?: string) {
  * Compliance grid. Leaving that stale is how a register shows a number the
  * evidence no longer supports.
  */
+export function invalidateEvidenceQueries(queryClient: QueryClient): void {
+  queryClient.invalidateQueries({ queryKey: EVIDENCE_QUERY_KEY });
+  queryClient.invalidateQueries({ queryKey: MISSING_QUERY_KEY });
+  queryClient.invalidateQueries({ queryKey: OVERVIEW_QUERY_KEY });
+  queryClient.invalidateQueries({ queryKey: ['compliance'] });
+}
+
 function useEvidenceMutation<TVars, TData>(fn: (vars: TVars) => Promise<TData>) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: fn,
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: EVIDENCE_QUERY_KEY });
-      queryClient.invalidateQueries({ queryKey: MISSING_QUERY_KEY });
-      queryClient.invalidateQueries({ queryKey: OVERVIEW_QUERY_KEY });
-      queryClient.invalidateQueries({ queryKey: ['compliance'] });
-    },
+    onSuccess: () => invalidateEvidenceQueries(queryClient),
   });
 }
 
@@ -99,4 +101,18 @@ export function useReviewEvidence() {
 
 export function useDeleteEvidence() {
   return useEvidenceMutation((id: string) => evidenceService.remove(id));
+}
+
+/**
+ * Undo for a deleted artifact (#1178), as a plain function rather than a
+ * mutation hook: the toast that offers it outlives the screen that deleted the
+ * artifact, and a mutation's callbacks stop firing once its component unmounts.
+ */
+export function useRestoreEvidence() {
+  const queryClient = useQueryClient();
+  return async (id: string) => {
+    const restored = await evidenceService.restore(id);
+    invalidateEvidenceQueries(queryClient);
+    return restored;
+  };
 }

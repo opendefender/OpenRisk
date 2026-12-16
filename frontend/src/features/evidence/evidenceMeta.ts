@@ -4,6 +4,7 @@
 // the terms of the GNU Affero General Public License v3.0 (see LICENSE).
 
 import type {
+  Evidence,
   EvidenceAssurance,
   EvidenceStatus,
   EvidenceType,
@@ -150,4 +151,12 @@ export function shortHash(hash: string): string {
 export function confidencePercent(value: number): number {
   if (!Number.isFinite(value)) return 0;
   return Math.round(Math.min(1, Math.max(0, value)) * 100);
+}
+
+/** Controls the delete dialog names one by one; the rest are counted (#1178). */
+export const MAX_LISTED_CONTROLS = 5;
+
+/** How many controls lose this artifact if it goes. */
+export function controlCount(evidence: Pick<Evidence, 'control_ids'>): number {
+  return evidence.control_ids?.length ?? 0;
 }
