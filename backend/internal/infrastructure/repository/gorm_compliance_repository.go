@@ -189,13 +189,14 @@ func (r *GormComplianceRepository) GetControlByID(ctx context.Context, id uuid.U
 	// Validity is judged at asOf, the caller's instant, not at time.Now(): the
 	// evidence service judges the same valid_until with its injected clock, and
 	// the two must not disagree about whether one artifact has expired (#419).
-	// The predicate is strict: proof whose valid_until IS asOf has lapsed.
+	// The predicate is strict: proof whose valid_until IS asOf has lapsed. A
+	// version replaced at or before asOf does not count (#1626).
 	var n int64
 	if err := r.db.WithContext(ctx).
 		Table("evidence_control_links l").
 		Joins("JOIN evidences e ON e.id = l.evidence_id AND e.tenant_id = l.tenant_id AND e.deleted_at IS NULL").
 		Where("l.tenant_id = ? AND l.control_id = ?", tenantID, id).
-		Where("e.review = ? AND (e.valid_until IS NULL OR e.valid_until > ?)", domain.EvidenceReviewAccepted, asOf).
+		Where("e.review = ? AND (e.valid_until IS NULL OR e.valid_until > ?) AND (e.superseded_at IS NULL OR e.superseded_at > ?)", domain.EvidenceReviewAccepted, asOf, asOf).
 		Count(&n).Error; err != nil {
 		return nil, fmt.Errorf("failed to count control evidence: %w", err)
 	}
@@ -504,7 +505,7 @@ func (r *GormComplianceRepository) CountEvidencesByFramework(ctx context.Context
 		Joins("JOIN evidences e ON e.id = l.evidence_id AND e.tenant_id = l.tenant_id AND e.deleted_at IS NULL").
 		Joins("JOIN compliance_controls c ON c.id = l.control_id AND c.tenant_id = l.tenant_id AND c.deleted_at IS NULL").
 		Where("l.tenant_id = ? AND c.framework_id = ?", tenantID, frameworkID).
-		Where("e.review = ? AND (e.valid_until IS NULL OR e.valid_until > ?)", domain.EvidenceReviewAccepted, asOf).
+		Where("e.review = ? AND (e.valid_until IS NULL OR e.valid_until > ?) AND (e.superseded_at IS NULL OR e.superseded_at > ?)", domain.EvidenceReviewAccepted, asOf, asOf).
 		Group("l.control_id").
 		Scan(&rows).Error
 	if err != nil {

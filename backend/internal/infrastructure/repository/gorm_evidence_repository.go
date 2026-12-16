@@ -8,6 +8,7 @@ package repository
 import (
 	"context"
 	"errors"
+	"sort"
 	"time"
 
 	"github.com/google/uuid"
@@ -258,7 +259,10 @@ func (r *GormEvidenceRepository) ListByControl(ctx context.Context, tenantID, co
 // this comment and pinned by a repository test that runs the same fixtures
 // through both. If the two ever disagree, the product reports coverage it cannot
 // substantiate.
-const coveringPredicate = `e.review = 'accepted' AND (e.valid_until IS NULL OR e.valid_until > ?)`
+//
+// A superseded version does not cover (#1626); both placeholders take the
+// same instant.
+const coveringPredicate = `e.review = 'accepted' AND (e.valid_until IS NULL OR e.valid_until > ?) AND (e.superseded_at IS NULL OR e.superseded_at > ?)`
 
 func (r *GormEvidenceRepository) CountCoveringByFramework(ctx context.Context, tenantID, frameworkID uuid.UUID, now time.Time) (map[uuid.UUID]int, error) {
 	type row struct {
@@ -272,7 +276,7 @@ func (r *GormEvidenceRepository) CountCoveringByFramework(ctx context.Context, t
 		Joins("JOIN evidences e ON e.id = l.evidence_id AND e.tenant_id = l.tenant_id AND e.deleted_at IS NULL").
 		Joins("JOIN compliance_controls c ON c.id = l.control_id AND c.tenant_id = l.tenant_id AND c.deleted_at IS NULL").
 		Where("l.tenant_id = ? AND c.framework_id = ?", tenantID, frameworkID).
-		Where(coveringPredicate, now).
+		Where(coveringPredicate, now, now).
 		Group("l.control_id").
 		Scan(&rows).Error
 	if err != nil {
@@ -313,6 +317,8 @@ func (r *GormEvidenceRepository) ListExpiring(ctx context.Context, now time.Time
 	err := tenantguard.CrossTenant(r.db.WithContext(ctx), "evidence expiry sweep across tenants; each row carries its tenant").
 		Where("valid_until IS NOT NULL AND valid_until <= ?", now.Add(window)).
 		Where("review = ?", domain.EvidenceReviewAccepted).
+		// A replaced version is not the proof anyone has to refresh (#1626).
+		Where("superseded_at IS NULL").
 		// "Not reminded since the artifact last changed" rather than "never
 		// reminded": re-dating an expiry (the whole point of renewing a proof)
 		// bumps updated_at and legitimately re-arms the reminder.
@@ -328,4 +334,163 @@ func (r *GormEvidenceRepository) MarkReminded(ctx context.Context, tenantID, id 
 		Model(&domain.Evidence{}).
 		Where("id = ? AND tenant_id = ?", id, tenantID).
 		UpdateColumn("reminder_sent_at", at).Error
+}
+
+// CreateVersion records next as the version that replaces prev (#1626).
+//
+// One transaction, in this order: prev is marked superseded only while it is
+// still current (a conditional UPDATE, so of two concurrent replacements one
+// wins and the other gets ErrConflict with nothing written; on Postgres the
+// loser waits on the row lock and then re-reads superseded_at), next is
+// created pointing back at prev, prev's control links are copied onto next
+// with their control-chain edges, and the controls prev backs are marked for
+// re-evaluation. prev keeps its file, hash, links and timestamps: only
+// superseded_at is written, through UpdateColumn so updated_at stays the
+// record's own.
+func (r *GormEvidenceRepository) CreateVersion(ctx context.Context, prev, next *domain.Evidence, linkedBy *uuid.UUID, at time.Time) error {
+	if prev == nil || next == nil || prev.TenantID == uuid.Nil || next.TenantID != prev.TenantID {
+		return domain.NewValidationError("tenant_id is required and must match across versions")
+	}
+	if next.ID == uuid.Nil {
+		next.ID = uuid.New()
+	}
+	prevID := prev.ID
+	next.SupersedesID = &prevID
+	next.SupersededAt = nil
+	tenantID := prev.TenantID
+
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		res := tx.Model(&domain.Evidence{}).
+			Where("id = ? AND tenant_id = ? AND superseded_at IS NULL", prevID, tenantID).
+			UpdateColumn("superseded_at", at)
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			// Either already replaced (possibly a moment ago by a concurrent
+			// request) or gone: the caller read it live in the tenant first.
+			return domain.NewEvidenceSupersededError(prevID)
+		}
+		if err := tx.Create(next).Error; err != nil {
+			return err
+		}
+
+		var links []domain.EvidenceControlLink
+		if err := tx.Where("tenant_id = ? AND evidence_id = ?", tenantID, prevID).
+			Order("created_at ASC, id ASC").Find(&links).Error; err != nil {
+			return err
+		}
+		for _, old := range links {
+			link := domain.EvidenceControlLink{
+				ID: uuid.New(), TenantID: tenantID, EvidenceID: next.ID, ControlID: old.ControlID,
+				Note: old.Note, LinkedBy: linkedBy,
+			}
+			if err := tx.Create(&link).Error; err != nil {
+				return err
+			}
+			linkedAt := link.CreatedAt
+			if linkedAt.IsZero() {
+				linkedAt = at
+			}
+			if err := controlchain.MirrorEvidenceLinked(ctx, tx, tenantID, link.ID, next.ID, link.ControlID, link.Note, linkedAt); err != nil {
+				return err
+			}
+		}
+		// prev stopped covering: every control it backs is re-evaluated (#555).
+		return controlstatus.MarkEvidence(ctx, tx, tenantID, prevID)
+	})
+}
+
+// maxVersionDepth bounds the chain walk. A chain is linear by the unique index
+// on supersedes_id, so the bound only guards against a cycle written by hand.
+const maxVersionDepth = 1000
+
+// ListVersions returns the live versions of the chain id belongs to, oldest
+// first. The walk follows supersedes_id both ways inside the tenant (every
+// step filters tenant_id), through soft-deleted versions so a deleted middle
+// version does not cut the chain, and returns only the live rows. The anchor
+// must be live: a deleted or foreign id yields an empty chain.
+func (r *GormEvidenceRepository) ListVersions(ctx context.Context, tenantID, id uuid.UUID) ([]domain.Evidence, error) {
+	if tenantID == uuid.Nil {
+		return nil, nil
+	}
+	var ids []uuid.UUID
+	err := r.db.WithContext(ctx).Raw(`
+		WITH RECURSIVE back(id, supersedes_id, depth) AS (
+			SELECT id, supersedes_id, 0 FROM evidences
+			 WHERE id = ? AND tenant_id = ? AND deleted_at IS NULL
+			UNION ALL
+			SELECT e.id, e.supersedes_id, b.depth + 1 FROM evidences e
+			  JOIN back b ON e.id = b.supersedes_id
+			 WHERE e.tenant_id = ? AND b.depth < ?
+		), fwd(id, depth) AS (
+			SELECT id, 0 FROM evidences
+			 WHERE id = ? AND tenant_id = ? AND deleted_at IS NULL
+			UNION ALL
+			SELECT e.id, f.depth + 1 FROM evidences e
+			  JOIN fwd f ON e.supersedes_id = f.id
+			 WHERE e.tenant_id = ? AND f.depth < ?
+		)
+		SELECT id FROM back UNION SELECT id FROM fwd`,
+		id, tenantID, tenantID, maxVersionDepth,
+		id, tenantID, tenantID, maxVersionDepth).Scan(&ids).Error
+	if err != nil {
+		return nil, err
+	}
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	var rows []domain.Evidence
+	if err := r.db.WithContext(ctx).Unscoped().
+		Where("tenant_id = ? AND id IN ?", tenantID, ids).
+		Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	return orderVersionChain(rows), nil
+}
+
+// orderVersionChain puts a chain oldest first by following supersedes_id from
+// the row that replaces nothing in the set, then drops the soft-deleted rows.
+// Rows the walk cannot place (a broken pointer) go last, by created_at.
+func orderVersionChain(rows []domain.Evidence) []domain.Evidence {
+	byPrev := make(map[uuid.UUID]int, len(rows))
+	inSet := make(map[uuid.UUID]bool, len(rows))
+	for i := range rows {
+		inSet[rows[i].ID] = true
+	}
+	head := -1
+	for i := range rows {
+		if rows[i].SupersedesID != nil && inSet[*rows[i].SupersedesID] {
+			byPrev[*rows[i].SupersedesID] = i
+		} else if head < 0 || rows[i].CreatedAt.Before(rows[head].CreatedAt) {
+			head = i
+		}
+	}
+	ordered := make([]domain.Evidence, 0, len(rows))
+	placed := make(map[int]bool, len(rows))
+	for i := head; i >= 0 && !placed[i] && len(ordered) < len(rows); {
+		placed[i] = true
+		ordered = append(ordered, rows[i])
+		nxt, ok := byPrev[rows[i].ID]
+		if !ok {
+			break
+		}
+		i = nxt
+	}
+	var rest []domain.Evidence
+	for i := range rows {
+		if !placed[i] {
+			rest = append(rest, rows[i])
+		}
+	}
+	sort.SliceStable(rest, func(a, b int) bool { return rest[a].CreatedAt.Before(rest[b].CreatedAt) })
+	ordered = append(ordered, rest...)
+
+	live := ordered[:0]
+	for _, ev := range ordered {
+		if !ev.DeletedAt.Valid {
+			live = append(live, ev)
+		}
+	}
+	return live
 }
