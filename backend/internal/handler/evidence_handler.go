@@ -247,6 +247,50 @@ func (h *EvidenceHandler) CreateForControl(c *fiber.Ctx) error {
 	return c.Status(201).JSON(ev)
 }
 
+// ReplaceFile files a corrected file as the new version of an evidence
+// (POST /evidence/:evidenceId/versions, multipart field "file", #1626). The old
+// version stays on record, superseded; only the current version can be
+// replaced (409 evidence_superseded otherwise).
+func (h *EvidenceHandler) ReplaceFile(c *fiber.Ctx) error {
+	id, err := uuid.Parse(c.Params("evidenceId"))
+	if err != nil {
+		return c.Status(400).JSON(fiber.Map{"error": "invalid evidence id"})
+	}
+	fh, err := c.FormFile("file")
+	if err != nil {
+		return c.Status(400).JSON(fiber.Map{"error": "file is required"})
+	}
+	f, err := fh.Open()
+	if err != nil {
+		return c.Status(400).JSON(fiber.Map{"error": "failed to read uploaded file"})
+	}
+	defer f.Close()
+
+	ev, err := h.svc.ReplaceFile(c.UserContext(), tenantID(c), id, evidence.ReplaceFileInput{
+		Filename: fh.Filename,
+		Content:  f,
+		Actor:    userID(c),
+	})
+	if err != nil {
+		return writeAppError(c, err)
+	}
+	return c.Status(201).JSON(ev)
+}
+
+// Versions lists the version chain an evidence belongs to, oldest first
+// (GET /evidence/:evidenceId/versions, #1626).
+func (h *EvidenceHandler) Versions(c *fiber.Ctx) error {
+	id, err := uuid.Parse(c.Params("evidenceId"))
+	if err != nil {
+		return c.Status(400).JSON(fiber.Map{"error": "invalid evidence id"})
+	}
+	items, err := h.svc.Versions(c.UserContext(), tenantID(c), id)
+	if err != nil {
+		return writeAppError(c, err)
+	}
+	return c.JSON(fiber.Map{"items": items})
+}
+
 // List returns a filtered page of the library.
 func (h *EvidenceHandler) List(c *fiber.Ctx) error {
 	f := domain.EvidenceFilter{

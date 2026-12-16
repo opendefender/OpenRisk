@@ -189,18 +189,60 @@ func (r *fakeRepo) ListExpiring(context.Context, time.Time, time.Duration, int) 
 }
 func (r *fakeRepo) MarkReminded(context.Context, uuid.UUID, uuid.UUID, time.Time) error { return nil }
 
-func (r *fakeRepo) ListSeals(_ context.Context, tenantID uuid.UUID, ids []uuid.UUID) ([]domain.EvidenceSeal, error) {
-	want := map[uuid.UUID]bool{}
-	for _, id := range ids {
-		if e, ok := r.items[id]; ok && e.TenantID == tenantID {
-			want[id] = true
+// CreateVersion mirrors the repository's contract (#1626): conditional on prev
+// being current, all or nothing.
+func (r *fakeRepo) CreateVersion(_ context.Context, prev, next *domain.Evidence, linkedBy *uuid.UUID, at time.Time) error {
+	if r.failNext != nil {
+		err := r.failNext
+		r.failNext = nil
+		return err
+	}
+	cur, ok := r.items[prev.ID]
+	if !ok || cur.TenantID != prev.TenantID || cur.SupersededAt != nil {
+		return domain.NewEvidenceSupersededError(prev.ID)
+	}
+	if next.ID == uuid.Nil {
+		next.ID = uuid.New()
+	}
+	pid := prev.ID
+	next.SupersedesID = &pid
+	stamp := at
+	cur.SupersededAt = &stamp
+	cp := *next
+	r.items[next.ID] = &cp
+	for _, l := range append([]domain.EvidenceControlLink(nil), r.links...) {
+		if l.TenantID == prev.TenantID && l.EvidenceID == prev.ID {
+			r.links = append(r.links, domain.EvidenceControlLink{
+				ID: uuid.New(), TenantID: l.TenantID, EvidenceID: next.ID, ControlID: l.ControlID, Note: l.Note, LinkedBy: linkedBy,
+			})
 		}
 	}
-	var out []domain.EvidenceSeal
-	for _, seal := range r.seals {
-		if want[seal.EvidenceID] {
-			out = append(out, seal)
+	return nil
+}
+
+func (r *fakeRepo) ListVersions(_ context.Context, tenantID, id uuid.UUID) ([]domain.Evidence, error) {
+	start, ok := r.items[id]
+	if !ok || start.TenantID != tenantID {
+		return nil, nil
+	}
+	head := start
+	for head.SupersedesID != nil {
+		p, ok := r.items[*head.SupersedesID]
+		if !ok || p.TenantID != tenantID {
+			break
 		}
+		head = p
+	}
+	var out []domain.Evidence
+	for cur := head; cur != nil; {
+		out = append(out, *cur)
+		var nxt *domain.Evidence
+		for _, e := range r.items {
+			if e.TenantID == tenantID && e.SupersedesID != nil && *e.SupersedesID == cur.ID {
+				nxt = e
+			}
+		}
+		cur = nxt
 	}
 	return out, nil
 }
