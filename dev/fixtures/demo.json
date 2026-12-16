@@ -298,7 +298,7 @@
       "downtime_hours": 36,
       "hourly_downtime_cost_xaf": 650000,
       "remediation_cost_xaf": 9000000,
-      "mitigation_effectiveness": 0.85
+      "mitigation_effectiveness": 0.2
     },
     {
       "title": "Service account holds superuser rights on the ledger",
@@ -323,7 +323,7 @@
       "aro": 0.3,
       "fines_xaf": 40000000,
       "remediation_cost_xaf": 1800000,
-      "mitigation_effectiveness": 0.9
+      "mitigation_effectiveness": 0.1
     },
     {
       "title": "No enforced MFA on the identity provider",
@@ -345,7 +345,7 @@
       "sle_xaf": 64000000,
       "aro": 0.45,
       "remediation_cost_xaf": 900000,
-      "mitigation_effectiveness": 0.92
+      "mitigation_effectiveness": 0.5
     },
     {
       "title": "Backup restoration has never been tested",
@@ -369,7 +369,7 @@
       "downtime_hours": 72,
       "hourly_downtime_cost_xaf": 350000,
       "remediation_cost_xaf": 2500000,
-      "mitigation_effectiveness": 0.8
+      "mitigation_effectiveness": 0.5
     },
     {
       "title": "Customer portal accepts legacy TLS ciphers",
@@ -413,7 +413,7 @@
       "aro": 0.25,
       "fines_xaf": 35000000,
       "remediation_cost_xaf": 1200000,
-      "mitigation_effectiveness": 0.9
+      "mitigation_effectiveness": 0.2
     },
     {
       "title": "Kubernetes API server exposed to the office network",
@@ -434,7 +434,7 @@
       "sle_xaf": 38000000,
       "aro": 0.3,
       "remediation_cost_xaf": 600000,
-      "mitigation_effectiveness": 0.88
+      "mitigation_effectiveness": 0.1
     },
     {
       "title": "CI runners hold long-lived cloud credentials",
@@ -454,8 +454,8 @@
       "asset": "ci-runner-fleet",
       "sle_xaf": 34000000,
       "aro": 0.35,
-      "remediation_cost_xaf": 750000,
-      "mitigation_effectiveness": 0.85
+      "remediation_cost_xaf": null,
+      "mitigation_effectiveness": 0.0
     },
     {
       "title": "Phishing exposure across the finance workstations",
@@ -475,8 +475,8 @@
       "asset": "finance-workstations",
       "sle_xaf": 22000000,
       "aro": 0.8,
-      "remediation_cost_xaf": 1100000,
-      "mitigation_effectiveness": 0.6
+      "remediation_cost_xaf": null,
+      "mitigation_effectiveness": 0.0
     },
     {
       "title": "VPN gateway firmware two majors behind",
@@ -500,7 +500,7 @@
       "downtime_hours": 24,
       "hourly_downtime_cost_xaf": 300000,
       "remediation_cost_xaf": 500000,
-      "mitigation_effectiveness": 0.9
+      "mitigation_effectiveness": 0.5
     },
     {
       "title": "Replica database reachable without network policy",
@@ -521,7 +521,7 @@
       "sle_xaf": 28000000,
       "aro": 0.3,
       "remediation_cost_xaf": 350000,
-      "mitigation_effectiveness": 0.9
+      "mitigation_effectiveness": 0.1
     },
     {
       "title": "Access review evidence expired for three controls",
@@ -543,8 +543,8 @@
       "sle_xaf": 14000000,
       "aro": 0.5,
       "fines_xaf": 8000000,
-      "remediation_cost_xaf": 300000,
-      "mitigation_effectiveness": 0.95
+      "remediation_cost_xaf": null,
+      "mitigation_effectiveness": 0.0
     },
     {
       "title": "Mail relay permits unauthenticated internal relay",
@@ -564,8 +564,8 @@
       "asset": "mail-relay",
       "sle_xaf": 9000000,
       "aro": 0.4,
-      "remediation_cost_xaf": 250000,
-      "mitigation_effectiveness": 0.9
+      "remediation_cost_xaf": null,
+      "mitigation_effectiveness": 0.0
     },
     {
       "title": "Second web node missing from the patch baseline",
@@ -586,7 +586,7 @@
       "sle_xaf": 26000000,
       "aro": 0.5,
       "remediation_cost_xaf": 400000,
-      "mitigation_effectiveness": 0.9
+      "mitigation_effectiveness": 0.5
     },
     {
       "title": "Legacy reporting app has no owner",
@@ -606,8 +606,8 @@
       "asset": "legacy-reporting",
       "sle_xaf": 7000000,
       "aro": 0.3,
-      "remediation_cost_xaf": 200000,
-      "mitigation_effectiveness": 0.7
+      "remediation_cost_xaf": null,
+      "mitigation_effectiveness": 0.0
     },
     {
       "title": "Branch Wi-Fi shares a flat network with finance",
@@ -629,7 +629,7 @@
       "sle_xaf": 16000000,
       "aro": 0.3,
       "remediation_cost_xaf": 900000,
-      "mitigation_effectiveness": 0.85
+      "mitigation_effectiveness": 0.1
     },
     {
       "title": "Staging cluster restored from a production snapshot",
@@ -651,7 +651,7 @@
       "aro": 0.4,
       "fines_xaf": 18000000,
       "remediation_cost_xaf": 300000,
-      "mitigation_effectiveness": 0.95
+      "mitigation_effectiveness": 0.2
     },
     {
       "title": "No rate limiting on the portal authentication endpoint",
@@ -673,7 +673,7 @@
       "sle_xaf": 24000000,
       "aro": 0.5,
       "remediation_cost_xaf": 350000,
-      "mitigation_effectiveness": 0.9
+      "mitigation_effectiveness": 0.1
     },
     {
       "title": "Single administrator for the core database",
@@ -694,8 +694,8 @@
       "asset": "db-core-01",
       "sle_xaf": 36000000,
       "aro": 0.2,
-      "remediation_cost_xaf": 150000,
-      "mitigation_effectiveness": 0.9
+      "remediation_cost_xaf": null,
+      "mitigation_effectiveness": 0.0
     },
     {
       "title": "HR fleet disk encryption not verified",
@@ -717,7 +717,7 @@
       "sle_xaf": 11000000,
       "aro": 0.25,
       "remediation_cost_xaf": 450000,
-      "mitigation_effectiveness": 0.85
+      "mitigation_effectiveness": 0.5
     },
     {
       "title": "Edge load balancer logs retained for seven days",
@@ -737,8 +737,8 @@
       "asset": "edge-lb",
       "sle_xaf": 5000000,
       "aro": 0.35,
-      "remediation_cost_xaf": 180000,
-      "mitigation_effectiveness": 0.9
+      "remediation_cost_xaf": null,
+      "mitigation_effectiveness": 0.0
     },
     {
       "title": "Third-party analytics script on the payment page",
@@ -761,7 +761,7 @@
       "aro": 0.25,
       "fines_xaf": 15000000,
       "remediation_cost_xaf": 120000,
-      "mitigation_effectiveness": 0.98
+      "mitigation_effectiveness": 0.2
     },
     {
       "title": "Object store lifecycle policy deletes audit evidence",
@@ -804,8 +804,8 @@
       "asset": "ledger-db",
       "sle_xaf": 33000000,
       "aro": 0.25,
-      "remediation_cost_xaf": 200000,
-      "mitigation_effectiveness": 0.8
+      "remediation_cost_xaf": null,
+      "mitigation_effectiveness": 0.0
     }
   ],
   "incidents": [

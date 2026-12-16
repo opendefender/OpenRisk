@@ -10,11 +10,13 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/opendefender/openrisk/internal/domain"
+	domainscoring "github.com/opendefender/openrisk/internal/domain/scoring"
 )
 
 // loadFixture reads the real dev/fixtures/demo.json through the same lookup
@@ -84,5 +86,57 @@ func TestFixture_RisksCarryNoCriticality(t *testing.T) {
 	for _, r := range doc.Risks {
 		_, has := r["criticality"]
 		assert.False(t, has, "risk %s still sets criticality in demo.json", r["title"])
+	}
+}
+
+// #1203 criterion 3: the organisation's exposure score is shown as the residual
+// after declared mitigation. The fixture once declared 87 % effectiveness on a
+// register that is mostly untreated, so a demo with 11 critical risks read
+// "Faible". Declared mitigation must follow the treatment actually under way,
+// so the residual stays in the inherent band.
+func TestFixture_TenantResidualStaysInInherentBand(t *testing.T) {
+	fx, _ := loadFixture(t)
+	in := domainscoring.TenantInput{
+		TotalRisks:  len(fx.Risks),
+		HasRiskData: true,
+		// A fresh demo tenant has no vulnerability or incident feed: the live
+		// /score marks vulnerabilities measured at zero, so do the same here.
+		HasVulnData: true,
+	}
+	var effSum float64
+	for _, fr := range fx.Risks {
+		switch _, crit := scoreRisk(fr, fx.Assets); crit {
+		case domain.CriticalityCriticalNew:
+			in.CriticalRisks++
+		case domain.CriticalityHighNew:
+			in.HighRisks++
+		}
+		if fr.MitigationEffectiveness != nil {
+			effSum += *fr.MitigationEffectiveness
+		}
+	}
+	in.MitigationEffectiveness = effSum / float64(len(fx.Risks))
+
+	res := domainscoring.ComputeTenant(in, time.Date(2026, 12, 16, 0, 0, 0, 0, time.UTC))
+	require.Positive(t, in.CriticalRisks)
+	assert.Equal(t, res.InherentBand, res.ResidualBand,
+		"inherent %.1f, residual %.1f with average effectiveness %.2f", res.Inherent, res.Residual, in.MitigationEffectiveness)
+}
+
+// Declared mitigation follows the lifecycle: a risk nobody has started to treat
+// carries no more credit than one under treatment. A risk that is only
+// identified has no plan yet, so no plan cost either: a cost with zero
+// effectiveness would show a -100 % ROSI on the financial screen.
+func TestFixture_EffectivenessFollowsLifecycle(t *testing.T) {
+	fx, _ := loadFixture(t)
+	ceiling := map[string]float64{"identified": 0, "analyzed": 0.1, "evaluated": 0.2, "treated": 0.5, "monitored": 1}
+	for _, fr := range fx.Risks {
+		limit, ok := ceiling[fr.LifecyclePhase]
+		require.True(t, ok, "%s: unknown phase %q", fr.Title, fr.LifecyclePhase)
+		require.NotNil(t, fr.MitigationEffectiveness, fr.Title)
+		assert.LessOrEqual(t, *fr.MitigationEffectiveness, limit, "%s (%s)", fr.Title, fr.LifecyclePhase)
+		if fr.LifecyclePhase == "identified" {
+			assert.Nil(t, fr.RemediationCostXAF, "%s: identified risk with a plan cost", fr.Title)
+		}
 	}
 }
