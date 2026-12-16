@@ -7,6 +7,7 @@ package compliance
 
 import (
 	"context"
+	"net/http"
 
 	"github.com/google/uuid"
 	"github.com/opendefender/openrisk/internal/domain"
@@ -26,6 +27,11 @@ type ImportCatalogResult struct {
 	Imported int `json:"imported"`
 	Skipped  int `json:"skipped"` // already existed for this (tenant, framework) by reference_code
 	Total    int `json:"total"`
+	// SkippedCodes names every catalogue control the import left alone because
+	// the framework already holds it (live, or a tombstone of this catalogue).
+	// Always present, empty when nothing was skipped, so a re-import says
+	// exactly what it did not touch instead of only how many (#1181).
+	SkippedCodes []string `json:"skipped_codes"`
 
 	// Crosswalks reports the curated correspondences materialised against the
 	// frameworks the tenant already held.
@@ -110,6 +116,14 @@ func (uc *ImportCatalogUseCase) Execute(ctx context.Context, tenantID uuid.UUID,
 		return nil, domain.NewValidationError("catalog " + input.CatalogKey + " is not yet available — no reviewed control content")
 	}
 
+	// One framework, one catalogue (#1181). A framework already stamped with
+	// another catalogue is refused before any read of its controls: importing
+	// BCEAO into an "ISO 27001" framework would report a posture against a text
+	// that is not the one named.
+	if fw.CatalogKey != "" && fw.CatalogKey != catalog.Key {
+		return nil, catalogMismatchError(fw.Name, fw.CatalogKey, catalog)
+	}
+
 	// Live AND soft-deleted rows, tenant and framework scoped. A row with this
 	// catalogue's provenance that the tenant deleted is a tombstone: it is
 	// counted as already imported and never re-created (#1483 criterion 5).
@@ -122,6 +136,13 @@ func (uc *ImportCatalogUseCase) Execute(ctx context.Context, tenantID uuid.UUID,
 	existingCodes := make(map[string]bool, len(all))
 	packItems := make(map[string]bool, len(all))
 	for _, c := range all {
+		// An unstamped framework can still hold live controls imported from
+		// another catalogue (provenance says which). Mixing them is the same
+		// defect as the stamp check above. Hand-made rows carry no provenance
+		// and never block.
+		if c.PackKey != "" && c.PackKey != catalog.Key && !c.DeletedAt.Valid {
+			return nil, catalogMismatchError(fw.Name, c.PackKey, catalog)
+		}
 		if c.PackKey == catalog.Key && c.PackItemKey != "" {
 			packItems[c.PackItemKey] = true
 		}
@@ -130,11 +151,12 @@ func (uc *ImportCatalogUseCase) Execute(ctx context.Context, tenantID uuid.UUID,
 		}
 	}
 
-	result := &ImportCatalogResult{Total: len(catalog.Controls)}
+	result := &ImportCatalogResult{Total: len(catalog.Controls), SkippedCodes: []string{}}
 	var created []*domain.ComplianceControl
 	for _, cc := range catalog.Controls {
 		if existingCodes[cc.ReferenceCode] || packItems[cc.ReferenceCode] {
 			result.Skipped++
+			result.SkippedCodes = append(result.SkippedCodes, cc.ReferenceCode)
 			continue
 		}
 		pb := pkgcompliance.RequirementPackBase(cc)
@@ -225,4 +247,26 @@ func (uc *ImportCatalogUseCase) Execute(ctx context.Context, tenantID uuid.UUID,
 	}
 
 	return result, nil
+}
+
+// ReasonCatalogMismatch is the stable code of an import refused because the
+// framework already holds another catalogue (#1181).
+const ReasonCatalogMismatch = "catalog_mismatch"
+
+// catalogMismatchError refuses an import that would mix two catalogues in one
+// framework. The message names both, so the user knows to import into a
+// framework of its own rather than retry.
+func catalogMismatchError(frameworkName, heldKey string, catalog pkgcompliance.Catalog) error {
+	held := heldKey
+	if other, ok := pkgcompliance.Get(heldKey); ok && other.Name != "" {
+		held = other.Name
+	}
+	return &domain.AppError{
+		Err: domain.ErrConflict,
+		Message: "le référentiel « " + frameworkName + " » contient déjà le catalogue « " + held +
+			" » : importez « " + catalog.Name + " » dans un référentiel distinct",
+		Detail: "framework catalog " + heldKey + ", import " + catalog.Key,
+		Code:   http.StatusConflict,
+		Reason: ReasonCatalogMismatch,
+	}
 }
