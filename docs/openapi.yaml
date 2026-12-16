@@ -4998,6 +4998,39 @@ paths:
         '413':
           description: The file is larger than the upload limit
 
+  /evidence/{evidenceId}/restore:
+    post:
+      tags: [Compliance]
+      summary: Restore a deleted evidence record with its control links
+      description: |
+        Undo of `DELETE /evidence/{evidenceId}` (#1178). A delete soft-deletes the
+        record and keeps its control links and its stored file; this call makes
+        the record live again with every link it had, and the controls it backs
+        count it again. Restoring a record that is already live is a no-op and
+        answers 200. Requires `compliance:evidences:delete`, the permission of the
+        delete it reverses.
+      operationId: restoreEvidence
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: evidenceId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: The restored record, with its control links
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EvidenceRecord' }
+        '400':
+          description: The id is not a UUID
+        '401':
+          description: No tenant or user in the session
+        '403':
+          description: Missing `compliance:evidences:delete`
+        '404':
+          description: Not found in the caller's organization (also for another tenant's id)
+
   /compliance/evidences/{evidenceId}:
     delete:
       tags: [Compliance]

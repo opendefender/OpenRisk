@@ -2005,6 +2005,8 @@ func main() {
 	protected.Get("/evidence/:evidenceId", complianceEvidenceRead, evidenceHandler.Get)
 	protected.Patch("/evidence/:evidenceId", complianceEvidenceCreate, evidenceHandler.Update)
 	protected.Delete("/evidence/:evidenceId", complianceEvidenceDelete, evidenceHandler.Delete)
+	// Undo of a delete (#1178): same permission as the delete it reverses.
+	protected.Post("/evidence/:evidenceId/restore", complianceEvidenceDelete, evidenceHandler.Restore)
 	protected.Get("/evidence/:evidenceId/download", complianceEvidenceRead, evidenceHandler.Download)
 	// Versions (#1626): replace the file with a corrected one, the old version
 	// kept on record and superseded; and read the chain, oldest first.

@@ -80,11 +80,16 @@ type Result struct {
 	StatusDefaulted         []uuid.UUID // rows whose status the model does not know
 	AddressedByCreated      int
 
-	// evidence_control_links: carried, or listed as unplaceable.
-	Links            int64
-	LinksCarried     int
-	LinksCreated     int
-	LinksUnplaceable []uuid.UUID
+	// evidence_control_links: carried, kept for a soft-deleted artifact, or
+	// listed as unplaceable.
+	Links        int64
+	LinksCarried int
+	LinksCreated int
+	// LinksEvidenceDeleted: the artifact is soft-deleted and its links are kept
+	// so a restore brings them back (#1178). No edge: a deleted proof backs
+	// nothing, and the live mirror removed its edges when it was deleted.
+	LinksEvidenceDeleted int
+	LinksUnplaceable     []uuid.UUID
 
 	// risk_control_mappings: every row is in exactly one of these classes.
 	Mappings              int64
@@ -269,6 +274,7 @@ func logResult(r Result) {
 		Int64("evidence_links", r.Links).
 		Int("evidence_links_carried", r.LinksCarried).
 		Int("evidence_links_created", r.LinksCreated).
+		Int("evidence_links_evidence_deleted", r.LinksEvidenceDeleted).
 		Int("evidence_links_unplaceable", len(r.LinksUnplaceable)).
 		Int64("risk_mappings", r.Mappings).
 		Int("risk_mappings_carried", r.MappingsCarried).
@@ -348,6 +354,10 @@ func reconcileTx(tx *gorm.DB) (Result, error) {
 		reqTenant[r.ID] = r.TenantID
 	}
 	evidenceTenant, err := tenantsOf(tx, "evidences")
+	if err != nil {
+		return res, err
+	}
+	evidenceDeleted, err := softDeletedOf(tx, "evidences")
 	if err != nil {
 		return res, err
 	}
@@ -439,6 +449,10 @@ func reconcileTx(tx *gorm.DB) (Result, error) {
 	for _, l := range links {
 		if evidenceTenant[l.EvidenceID] != l.TenantID || reqTenant[l.ControlID] != l.TenantID || l.TenantID == uuid.Nil {
 			res.LinksUnplaceable = append(res.LinksUnplaceable, l.ID)
+			continue
+		}
+		if evidenceDeleted[l.EvidenceID] {
+			res.LinksEvidenceDeleted++
 			continue
 		}
 		attrs := canonical.EdgeAttributes{}
@@ -535,7 +549,7 @@ func reconcileTx(tx *gorm.DB) (Result, error) {
 	if got := int64(res.ControlsCreated + res.ControlsAlreadyThere + len(res.RequirementsUnplaceable)); got != res.Requirements {
 		return res, fmt.Errorf("%w: %d controls accounted for, compliance_controls has %d rows; nothing was written", ErrNotReconciled, got, res.Requirements)
 	}
-	if got := int64(res.LinksCarried + len(res.LinksUnplaceable)); got != res.Links {
+	if got := int64(res.LinksCarried + res.LinksEvidenceDeleted + len(res.LinksUnplaceable)); got != res.Links {
 		return res, fmt.Errorf("%w: %d evidence links accounted for, evidence_control_links has %d rows; nothing was written", ErrNotReconciled, got, res.Links)
 	}
 	if got := int64(res.MappingsCarried + len(res.MappingsCollapsed) + len(res.MappingsUnplaceable) +
@@ -562,6 +576,20 @@ func tenantsOf(tx *gorm.DB, table string) (map[uuid.UUID]uuid.UUID, error) {
 	out := make(map[uuid.UUID]uuid.UUID, len(rows))
 	for _, r := range rows {
 		out[r.ID] = r.TenantID
+	}
+	return out, nil
+}
+
+// softDeletedOf returns the ids of a table's soft-deleted rows. The table must
+// have a deleted_at column; the name is a constant of this file, never input.
+func softDeletedOf(tx *gorm.DB, table string) (map[uuid.UUID]bool, error) {
+	var ids []uuid.UUID
+	if err := tx.Table(table).Where("deleted_at IS NOT NULL").Pluck("id", &ids).Error; err != nil {
+		return nil, fmt.Errorf("controlchain.Reconcile: read soft-deleted %s: %w", table, err)
+	}
+	out := make(map[uuid.UUID]bool, len(ids))
+	for _, id := range ids {
+		out[id] = true
 	}
 	return out, nil
 }

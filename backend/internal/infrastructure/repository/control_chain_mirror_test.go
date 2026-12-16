@@ -439,6 +439,69 @@ func (s mirrorSuite) TestEvidenceDelete_Success_RemovesEveryEdgeOfThatEvidenceOn
 	edges := e.edges(t, tenant, canonical.VerbEvidencedBy)
 	require.Len(t, edges, 1)
 	assert.Equal(t, kept, edges[0].ToID)
+	// #1178: the delete is soft, so the link rows stay for Restore; they no
+	// longer feed the chain, which the reconciler must agree with.
+	var links int64
+	require.NoError(t, e.db.Model(&domain.EvidenceControlLink{}).Where("tenant_id = ? AND evidence_id = ?", tenant, gone).Count(&links).Error)
+	assert.Equal(t, int64(2), links, "a soft-deleted artifact keeps its control links")
+	e.converged(t)
+}
+
+func (s mirrorSuite) TestEvidenceRestore_Success_BringsBackEveryEdge(t *testing.T) {
+	e := s.env(t)
+	tenant := uuid.New()
+	req, req2 := e.requirement(t, tenant, "A.5.1"), e.requirement(t, tenant, "A.5.2")
+	ev := e.evidence(t, tenant)
+	require.NoError(t, e.link(t, tenant, ev, req, "pentest 2026"))
+	require.NoError(t, e.link(t, tenant, ev, req2, ""))
+	before := e.edges(t, tenant, canonical.VerbEvidencedBy)
+	require.Len(t, before, 2)
+
+	require.NoError(t, e.ev.Delete(context.Background(), tenant, ev))
+	require.Zero(t, e.edgeCount(t, tenant, canonical.VerbEvidencedBy))
+	require.NoError(t, e.ev.Restore(context.Background(), tenant, ev))
+
+	after := e.edges(t, tenant, canonical.VerbEvidencedBy)
+	require.Len(t, after, 2)
+	notes := ""
+	for _, edge := range after {
+		assert.Equal(t, ev, edge.ToID)
+		notes += edge.Attributes
+	}
+	assert.Contains(t, notes, "pentest 2026", "the restored edge carries the link's note again")
+	require.NoError(t, e.ev.Restore(context.Background(), tenant, ev), "restoring a live artifact is a no-op")
+	assert.Equal(t, 2, e.edgeCount(t, tenant, canonical.VerbEvidencedBy))
+	e.converged(t)
+}
+
+func (s mirrorSuite) TestEvidenceRestore_NotFound_AndCrossTenantRestoreNothing(t *testing.T) {
+	e := s.env(t)
+	tenantA, tenantB := uuid.New(), uuid.New()
+	req := e.requirement(t, tenantA, "A.5.1")
+	ev := e.evidence(t, tenantA)
+	require.NoError(t, e.link(t, tenantA, ev, req, ""))
+	require.NoError(t, e.ev.Delete(context.Background(), tenantA, ev))
+
+	require.ErrorIs(t, e.ev.Restore(context.Background(), tenantA, uuid.New()), domain.ErrNotFound)
+	require.ErrorIs(t, e.ev.Restore(context.Background(), tenantB, ev), domain.ErrNotFound)
+	require.ErrorIs(t, e.ev.Restore(context.Background(), uuid.Nil, ev), domain.ErrNotFound)
+	assert.Zero(t, e.edgeCount(t, tenantA, canonical.VerbEvidencedBy))
+	e.converged(t)
+}
+
+func (s mirrorSuite) TestEvidenceRestore_RequirementDeletedMeanwhileStillConverges(t *testing.T) {
+	e := s.env(t)
+	tenant := uuid.New()
+	req, req2 := e.requirement(t, tenant, "A.5.1"), e.requirement(t, tenant, "A.5.2")
+	ev := e.evidence(t, tenant)
+	require.NoError(t, e.link(t, tenant, ev, req, ""))
+	require.NoError(t, e.link(t, tenant, ev, req2, ""))
+	require.NoError(t, e.ev.Delete(context.Background(), tenant, ev))
+	require.NoError(t, e.comp.DeleteControl(context.Background(), req2, tenant))
+
+	require.NoError(t, e.ev.Restore(context.Background(), tenant, ev), "a requirement deleted meanwhile does not block the undo")
+	// Restore writes whatever the chain still resolves; the boot reconciler
+	// must find nothing left to add, whichever ends survived.
 	e.converged(t)
 }
 
@@ -813,6 +876,9 @@ func runMirrorSuite(t *testing.T, s mirrorSuite) {
 		"TestEvidenceDelete_Success":                                   s.TestEvidenceDelete_Success_RemovesEveryEdgeOfThatEvidenceOnly,
 		"TestEvidenceDelete_NotFound":                                  s.TestEvidenceDelete_NotFound_AndCrossTenantKeepEdges,
 		"TestEvidenceDelete_Unauthorized":                              s.TestEvidenceDelete_Unauthorized_NilTenantKeepsEdges,
+		"TestEvidenceRestore_Success":                                  s.TestEvidenceRestore_Success_BringsBackEveryEdge,
+		"TestEvidenceRestore_NotFound":                                 s.TestEvidenceRestore_NotFound_AndCrossTenantRestoreNothing,
+		"TestEvidenceRestore_RequirementDeletedMeanwhile":              s.TestEvidenceRestore_RequirementDeletedMeanwhileStillConverges,
 		"TestMappingCreate_Success":                                    s.TestMappingCreate_Success,
 		"TestMappingCreate_FrameworkOnlyWritesNoEdge":                  s.TestMappingCreate_FrameworkOnlyWritesNoEdge,
 		"TestMappingCreate_NotFound":                                   s.TestMappingCreate_NotFound_UnknownRiskOrRequirement,

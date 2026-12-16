@@ -319,3 +319,92 @@ func TestEvidenceRepo_UpdateNeverWritesTheIntegrityColumns(t *testing.T) {
 	assert.True(t, row.ObservedFrom.Equal(from))
 	assert.True(t, row.ObservedTo.Equal(to))
 }
+
+// #1178: deleting an artifact parks it with its control links, so coverage drops
+// at once but Restore brings back every mapping it had.
+func TestEvidenceRepo_DeleteThenRestore_KeepsControlLinks(t *testing.T) {
+	repo, db := setupEvidenceRepo(t)
+	ctx := context.Background()
+	tenant, fw := uuid.New(), uuid.New()
+	now := time.Now()
+	c1 := seedEvControl(t, db, tenant, fw, "A.5.1")
+	c2 := seedEvControl(t, db, tenant, fw, "A.8.2")
+
+	ev := &domain.Evidence{TenantID: tenant, Title: "Pentest report", CollectedAt: now, Review: domain.EvidenceReviewAccepted}
+	require.NoError(t, repo.Create(ctx, ev))
+	require.NoError(t, repo.Link(ctx, &domain.EvidenceControlLink{TenantID: tenant, EvidenceID: ev.ID, ControlID: c1, Note: "scope: prod"}))
+	require.NoError(t, repo.Link(ctx, &domain.EvidenceControlLink{TenantID: tenant, EvidenceID: ev.ID, ControlID: c2}))
+
+	require.NoError(t, repo.Delete(ctx, tenant, ev.ID))
+
+	got, err := repo.GetByID(ctx, tenant, ev.ID)
+	require.NoError(t, err)
+	assert.Nil(t, got, "a deleted artifact is gone from every read")
+	var parked int64
+	require.NoError(t, db.Model(&domain.EvidenceControlLink{}).Where("tenant_id = ? AND evidence_id = ?", tenant, ev.ID).Count(&parked).Error)
+	assert.Equal(t, int64(2), parked, "the links wait for Restore")
+	counts, err := repo.CountCoveringByFramework(ctx, tenant, fw, now)
+	require.NoError(t, err)
+	assert.Zero(t, counts[c1], "a parked link never counts as coverage")
+	covered, err := repo.ControlsWithCoverage(ctx, tenant, fw, now)
+	require.NoError(t, err)
+	assert.False(t, covered[c1])
+	byControl, err := repo.ListByControl(ctx, tenant, c1)
+	require.NoError(t, err)
+	assert.Empty(t, byControl)
+
+	require.NoError(t, repo.Restore(ctx, tenant, ev.ID))
+
+	got, err = repo.GetByID(ctx, tenant, ev.ID)
+	require.NoError(t, err)
+	require.NotNil(t, got)
+	links, err := repo.ListLinks(ctx, tenant, []uuid.UUID{ev.ID})
+	require.NoError(t, err)
+	require.Len(t, links, 2, "every control link comes back")
+	notes := map[uuid.UUID]string{}
+	for _, l := range links {
+		notes[l.ControlID] = l.Note
+	}
+	assert.Equal(t, "scope: prod", notes[c1], "a link comes back with its note")
+	assert.Contains(t, notes, c2)
+	counts, err = repo.CountCoveringByFramework(ctx, tenant, fw, now)
+	require.NoError(t, err)
+	assert.Equal(t, 1, counts[c1])
+	assert.Equal(t, 1, counts[c2])
+}
+
+func TestEvidenceRepo_Restore_LiveArtifactIsANoOp(t *testing.T) {
+	repo, _ := setupEvidenceRepo(t)
+	ctx := context.Background()
+	tenant := uuid.New()
+	ev := &domain.Evidence{TenantID: tenant, Title: "Policy", CollectedAt: time.Now()}
+	require.NoError(t, repo.Create(ctx, ev))
+
+	require.NoError(t, repo.Restore(ctx, tenant, ev.ID), "a double-pressed Undo must not fail")
+	require.NoError(t, repo.Delete(ctx, tenant, ev.ID))
+	require.NoError(t, repo.Restore(ctx, tenant, ev.ID))
+	require.NoError(t, repo.Restore(ctx, tenant, ev.ID))
+	got, err := repo.GetByID(ctx, tenant, ev.ID)
+	require.NoError(t, err)
+	assert.NotNil(t, got)
+}
+
+func TestEvidenceRepo_Restore_NotFound(t *testing.T) {
+	repo, _ := setupEvidenceRepo(t)
+	require.ErrorIs(t, repo.Restore(context.Background(), uuid.New(), uuid.New()), domain.ErrNotFound)
+}
+
+func TestEvidenceRepo_Restore_Unauthorized_OtherTenantOrNilTenant(t *testing.T) {
+	repo, _ := setupEvidenceRepo(t)
+	ctx := context.Background()
+	tenantA, tenantB := uuid.New(), uuid.New()
+	ev := &domain.Evidence{TenantID: tenantA, Title: "ISO certificate", CollectedAt: time.Now()}
+	require.NoError(t, repo.Create(ctx, ev))
+	require.NoError(t, repo.Delete(ctx, tenantA, ev.ID))
+
+	require.ErrorIs(t, repo.Restore(ctx, tenantB, ev.ID), domain.ErrNotFound, "another tenant cannot undo A's delete")
+	require.ErrorIs(t, repo.Restore(ctx, uuid.Nil, ev.ID), domain.ErrNotFound)
+	got, err := repo.GetByID(ctx, tenantA, ev.ID)
+	require.NoError(t, err)
+	assert.Nil(t, got, "a refused restore leaves the artifact in the bin")
+}
