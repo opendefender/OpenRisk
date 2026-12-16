@@ -33,6 +33,33 @@ let a tenant paste text from its own licensed copy into its own controls.
 
 ## Resolved
 
+### D-151 — Organisation score: severity-graded incident pressure and a critical-incident floor at medium (#1665) · decided 2026-12-16
+**Decided (agent, 2026-12-16)** — #1665, ADR 0016. Score model change under D-089, so the
+owner can overturn it. `pkg/scoring` (Risk.Score) and SmartScore are untouched.
+
+**Question** — One open incident barely moves the tenant score (a `high` one adds 1.2/100,
+and the factor can never lift a tenant out of `low`). How should open incidents weigh?
+
+**Options**
+- Q1: keep critical-vs-rest · grade the four severities · add an age dimension.
+- Q2: points only · one floor on the band · floor plus escalation.
+- Q3: raise the 0.15 weight · keep it with the floor · move incidents out of the score.
+
+**Choice**
+- `incident_pressure = clamp(2·low + 8·medium + 20·high + 50·critical)` over incidents
+  that are `open`, `in_progress` or `investigating`; weight stays 0.15. `in_progress` is
+  what the incident API writes for work under way, and 2.2 did not count it (the Action
+  Center already does, #902).
+- Any open critical incident holds the displayed tenant score at 25.0 or above (band
+  `medium`), shown as its own breakdown line `critical_incident_floor`. Never applied
+  without incident data or to a tenant that is not measured.
+- `FormulaVersion` 2.2 → 2.3; stored snapshots keep their version.
+
+**Reason** — With weight 0.15 points alone can never move a band, so a floor is the only
+fix that answers the complaint, and it is one sentence to explain. Moving weight changes
+every tenant's number for a problem the floor solves; removing incidents blinds the score.
+Age and escalating floors are deferred until pilot feedback. No regulatory claim: #1672.
+
 ### D-145 — ISO 27001, SOC 2 and PCI DSS catalogues ship identifier, title and our own one-line wording, never the standard's sentence (#1479) · decided 2026-12-12
 **Decided (legal-counsel / agent, 2026-12-12)** — #1479. Licensing, recorded under D-089 so
 the owner can overturn it. Advisory risk assessment by an agent, not legal advice.

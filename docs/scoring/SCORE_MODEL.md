@@ -1,6 +1,6 @@
 # The OpenRisk score model
 
-**Formula version: `2.2`** · Canonical scale: **0–100** · Source of truth: `backend/internal/domain/scoring/`
+**Formula version: `2.3`** · Canonical scale: **0–100** · Source of truth: `backend/internal/domain/scoring/`
 
 This document is the human-readable half of the model. The machine-readable half
 is `GET /api/v1/score/model`, and the enforcement half is
@@ -192,7 +192,7 @@ and asset scores are always `"measured": true` — they describe a record that e
 | `risk_exposure` | 0.40 | Severity-weighted share of the register (`2·critical + high`), floored by an absolute term so 3 critical risks out of 3 is not scored like 3 out of 300 |
 | `control_gaps` | 0.25 | `100 − compliance coverage` |
 | `vulnerability_pressure` | 0.20 | `20·KEV + 5·critical`, clamped — a known-exploited vulnerability weighs far more than a merely critical one, because one is being used against people today |
-| `incident_pressure` | 0.15 | `8·open + 20·critical_open`, clamped |
+| `incident_pressure` | 0.15 | Open incidents (status `open`, `in_progress` or `investigating`) graded by severity: `2·low + 8·medium + 20·high + 50·critical`, clamped (since `2.3`, #1665). Two open critical incidents saturate it |
 
 **Risk** — one entry in the register:
 
@@ -213,6 +213,28 @@ and asset scores are always `"measured": true` — they describe a record that e
 
 `TestWeightsSumToOne` asserts each set sums to 1 and that no weight is zero or
 negative (a zero-weight factor is dead code; a negative one breaks monotonicity).
+
+### Critical-incident floor (tenant, since `2.3`)
+
+While at least one **critical** incident is open, the displayed tenant score is
+**never below 25.0**, the bottom of the `medium` band (`CriticalIncidentFloor`,
+ADR 0016, #1665). With its weight of 0.15 the incident factor adds at most 15
+points, so on its own it can never lift a tenant out of `low`; an organisation
+handling a critical incident is not at low exposure, whatever the rest says.
+
+- It holds for both readings: the inherent score is lifted to 25.0 when below
+  it, and the mitigation credit cannot take the residual (the displayed value)
+  back below 25.0.
+- It is **shown, never hidden**: the breakdown gains one line after the factors,
+  `"factor": "critical_incident_floor"`, with `weight` 0, `raw` 25 (the floor)
+  and `contribution` = the points it added to the inherent score, so the lines
+  still sum to the inherent value (`TestBreakdown_ReproducesTheValue`). `inputs`
+  carries `"critical_incident_floor": 25`.
+- A value already at or above 25.0 is left alone and gets no line.
+- It never applies when incident data is unavailable or the tenant is
+  **not measured**. An open `high` incident gets its points and no floor.
+
+`TestIncidentPressure_*` pins each case.
 
 ---
 
@@ -268,7 +290,7 @@ Response:
   "residual_band": "high",
   "mitigation_effectiveness": 0.1,
   "computed_at": "2026-08-10T12:00:00Z",
-  "formula_version": "2.2",
+  "formula_version": "2.3",
   "inputs": { "critical_risks": 4, "applicable_controls": 100, "…": "…" },
   "breakdown": [
     { "factor": "risk_exposure", "weight": 0.4, "raw": 71, "contribution": 28.4,
