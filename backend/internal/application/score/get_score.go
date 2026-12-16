@@ -65,9 +65,10 @@ type (
 	VulnListReader interface {
 		List(ctx context.Context, tenantID uuid.UUID, q domain.VulnerabilityQuery) (*domain.PaginatedResult[domain.Vulnerability], error)
 	}
-	// IncidentPressureReader reports open/critical incident counts.
+	// IncidentPressureReader reports the tenant's open incidents (status open,
+	// in_progress or investigating) by severity (#1665).
 	IncidentPressureReader interface {
-		OpenIncidentCounts(ctx context.Context, tenantID uuid.UUID) (open, criticalOpen int, err error)
+		OpenIncidentCounts(ctx context.Context, tenantID uuid.UUID) (OpenIncidents, error)
 	}
 	// MitigationReader lists the mitigation plans of one risk, for the residual
 	// score. Signature mirrors GormMitigationRepository exactly (string tenant,
@@ -76,6 +77,12 @@ type (
 		ListByRiskID(tenantID string, riskID uuid.UUID) ([]domain.Mitigation, error)
 	}
 )
+
+// OpenIncidents counts a tenant's open incidents by severity. A severity the
+// source does not know is not counted.
+type OpenIncidents struct {
+	Low, Medium, High, Critical int
+}
 
 // UseCase computes the canonical score for any scope.
 type UseCase struct {
@@ -166,9 +173,11 @@ func (uc *UseCase) tenantScore(ctx context.Context, tenantID uuid.UUID) (*scorin
 	}
 
 	if uc.incidents != nil {
-		if open, criticalOpen, err := uc.incidents.OpenIncidentCounts(ctx, tenantID); err == nil {
-			in.OpenIncidents = open
-			in.CriticalOpenIncidents = criticalOpen
+		if open, err := uc.incidents.OpenIncidentCounts(ctx, tenantID); err == nil {
+			in.OpenLowIncidents = open.Low
+			in.OpenMediumIncidents = open.Medium
+			in.OpenHighIncidents = open.High
+			in.OpenCriticalIncidents = open.Critical
 			in.HasIncidentData = true
 		}
 	}

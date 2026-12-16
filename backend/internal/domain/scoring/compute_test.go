@@ -52,7 +52,7 @@ func TestBounds_TenantAndAssetAlwaysInRange(t *testing.T) {
 					CriticalRisks: a, HighRisks: b, TotalRisks: c, HasRiskData: true,
 					ImplementedControls: b, ApplicableControls: a, HasComplianceData: true,
 					KEVVulnerabilities: c, CriticalVulnerabilities: a, HasVulnData: true,
-					OpenIncidents: b, CriticalOpenIncidents: c, HasIncidentData: true,
+					OpenMediumIncidents: b, OpenCriticalIncidents: c, HasIncidentData: true,
 				}, at))
 
 				assertResultSane(t, ComputeAsset(AssetInput{
@@ -177,7 +177,7 @@ func TestMonotonic_TenantFactors(t *testing.T) {
 		CriticalRisks: 1, HighRisks: 1, TotalRisks: 10, HasRiskData: true,
 		ImplementedControls: 50, ApplicableControls: 100, HasComplianceData: true,
 		KEVVulnerabilities: 0, CriticalVulnerabilities: 1, HasVulnData: true,
-		OpenIncidents: 1, CriticalOpenIncidents: 0, HasIncidentData: true,
+		OpenMediumIncidents: 1, OpenCriticalIncidents: 0, HasIncidentData: true,
 	}
 	start := ComputeTenant(base, at).Inherent
 
@@ -200,9 +200,47 @@ func TestMonotonic_TenantFactors(t *testing.T) {
 	}
 
 	worse = base
-	worse.CriticalOpenIncidents = 2
+	worse.OpenCriticalIncidents = 2
 	if ComputeTenant(worse, at).Inherent < start {
 		t.Error("more open critical incidents must not lower the tenant score")
+	}
+}
+
+// #1665: each severity count is a "more is worse" input on its own, for the
+// inherent and the displayed value alike, floor included.
+func TestMonotonic_IncidentSeverityCounts(t *testing.T) {
+	bump := map[string]func(*TenantInput){
+		"low":      func(in *TenantInput) { in.OpenLowIncidents++ },
+		"medium":   func(in *TenantInput) { in.OpenMediumIncidents++ },
+		"high":     func(in *TenantInput) { in.OpenHighIncidents++ },
+		"critical": func(in *TenantInput) { in.OpenCriticalIncidents++ },
+	}
+	starts := []TenantInput{
+		floorBase(TenantInput{}),
+		floorBase(TenantInput{MitigationEffectiveness: 0.6}),
+		{
+			CriticalRisks: 3, HighRisks: 4, TotalRisks: 12, HasRiskData: true,
+			ImplementedControls: 20, ApplicableControls: 100, HasComplianceData: true,
+			HasIncidentData: true, MitigationEffectiveness: 0.3,
+		},
+	}
+	for name, step := range bump {
+		for i, start := range starts {
+			in := start
+			prev := ComputeTenant(in, at)
+			for n := 0; n < 8; n++ {
+				step(&in)
+				got := ComputeTenant(in, at)
+				if got.Inherent < prev.Inherent-1e-9 || got.Value < prev.Value-1e-9 {
+					t.Fatalf("start %d: one more %s incident lowered the score: inherent %v → %v, value %v → %v",
+						i, name, prev.Inherent, got.Inherent, prev.Value, got.Value)
+				}
+				if got.Band.Rank() < prev.Band.Rank() {
+					t.Fatalf("start %d: one more %s incident lowered the band %q → %q", i, name, prev.Band, got.Band)
+				}
+				prev = got
+			}
+		}
 	}
 }
 
@@ -226,13 +264,26 @@ func TestBreakdown_ReproducesTheValue(t *testing.T) {
 			CriticalRisks: 2, HighRisks: 4, TotalRisks: 20, HasRiskData: true,
 			ImplementedControls: 40, ApplicableControls: 100, HasComplianceData: true,
 			KEVVulnerabilities: 1, CriticalVulnerabilities: 3, HasVulnData: true,
-			OpenIncidents: 2, CriticalOpenIncidents: 1, HasIncidentData: true,
+			OpenMediumIncidents: 2, OpenCriticalIncidents: 1, HasIncidentData: true,
 		}, at),
+		// The floor lifts this one from 7.5 to 25.0: the floor line must close
+		// the gap, or the explainer would show 7.5 of bars under a 25.0 total.
+		ComputeTenant(floorBase(TenantInput{OpenCriticalIncidents: 1}), at),
+		ComputeTenant(floorBase(TenantInput{OpenCriticalIncidents: 1, OpenHighIncidents: 2, MitigationEffectiveness: 0.5}), at),
 	}
 
 	for _, r := range results {
 		var sumContrib, sumWeight float64
 		for _, f := range r.Breakdown {
+			if f.Key == FactorCriticalIncidentFloor {
+				// The floor is an adjustment, not a weighted factor: weight 0, and
+				// its contribution is the points it added (checked below by the sum).
+				if f.Weight != 0 {
+					t.Errorf("%s: the floor line must carry no weight, got %v", r.Scope, f.Weight)
+				}
+				sumContrib += f.Contribution
+				continue
+			}
 			if !f.Available {
 				if f.Weight != 0 || f.Contribution != 0 {
 					t.Errorf("%s: unavailable factor %q must carry no weight", r.Scope, f.Key)
@@ -265,7 +316,7 @@ func TestBreakdown_StableOrdering(t *testing.T) {
 		CriticalRisks: 3, HighRisks: 2, TotalRisks: 30, HasRiskData: true,
 		ImplementedControls: 10, ApplicableControls: 100, HasComplianceData: true,
 		KEVVulnerabilities: 2, CriticalVulnerabilities: 1, HasVulnData: true,
-		OpenIncidents: 1, HasIncidentData: true,
+		OpenMediumIncidents: 1, HasIncidentData: true,
 	}
 	first := ComputeTenant(in, at).Breakdown
 	second := ComputeTenant(in, at).Breakdown
@@ -447,7 +498,7 @@ func TestBreakdown_ArithmeticIsCheckableByEye(t *testing.T) {
 		CriticalRisks: 4, HighRisks: 3, TotalRisks: 10, HasRiskData: true,
 		ImplementedControls: 30, ApplicableControls: 100, HasComplianceData: true,
 		KEVVulnerabilities: 1, CriticalVulnerabilities: 2, HasVulnData: true,
-		OpenIncidents: 2, CriticalOpenIncidents: 1, HasIncidentData: true,
+		OpenMediumIncidents: 2, OpenCriticalIncidents: 1, HasIncidentData: true,
 	}, at)
 
 	for _, f := range r.Breakdown {

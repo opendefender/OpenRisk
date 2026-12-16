@@ -546,6 +546,35 @@ func (s *IncidentService) GetIncidentStats(tenantID string) map[string]interface
 	return stats
 }
 
+// OpenIncidentCountsBySeverity counts the tenant's open incidents by severity,
+// for the organisation score (#1665). Open means open, in_progress (the status
+// the incident API writes for an incident under way) or investigating (older
+// rows), as the Action Center reads it (#902). A resolved or closed incident
+// counts for nothing. One tenant-scoped query; an empty or nil tenant is refused
+// rather than counted across every tenant.
+func (s *IncidentService) OpenIncidentCountsBySeverity(tenantID string) (map[string]int, error) {
+	if tenantID == "" || tenantID == uuid.Nil.String() {
+		return nil, domain.ErrForbidden
+	}
+	var rows []struct {
+		Severity string
+		Count    int
+	}
+	err := s.db.Model(&domain.Incident{}).
+		Where("tenant_id = ? AND status IN ?", tenantID, []string{"open", "in_progress", "investigating"}).
+		Select("severity, COUNT(*) AS count").
+		Group("severity").
+		Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]int, len(rows))
+	for _, r := range rows {
+		out[r.Severity] = r.Count
+	}
+	return out, nil
+}
+
 // IncidentTrendData is one month of the incident histogram.
 type IncidentTrendData struct {
 	Month    string
