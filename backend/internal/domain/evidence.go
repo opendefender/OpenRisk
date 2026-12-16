@@ -427,4 +427,7 @@ type EvidenceRepository interface {
 	// ListVersions returns the live versions of the chain the given evidence
 	// belongs to, oldest first. Empty when the evidence is not the tenant's.
 	ListVersions(ctx context.Context, tenantID, id uuid.UUID) ([]Evidence, error)
+	// ListSeals returns every seal on a set of artifacts (D-148), at most one
+	// row per (evidence, control, audit). Empty when none is sealed.
+	ListSeals(ctx context.Context, tenantID uuid.UUID, evidenceIDs []uuid.UUID) ([]EvidenceSeal, error)
 }

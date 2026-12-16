@@ -7313,6 +7313,15 @@ components:
           format: date-time
           readOnly: true
           description: When a newer version replaced this one; null on the current version, which alone counts as coverage
+        sealed:
+          type: boolean
+          readOnly: true
+          description: |
+            True while an audit relies on the record (D-148): linked to a control
+            of a framework whose audit is in progress, or was completed after the
+            link was made. Derived on read. A sealed record refuses delete, edit
+            and unlink from the sealing control with 409 `evidence_sealed`.
+        sealed_by_audit_id: { type: string, format: uuid, readOnly: true, description: One sealing audit; absent when not sealed }
     # ========== ACTION CENTER (#429) ==========
     ActionItem:
       type: object

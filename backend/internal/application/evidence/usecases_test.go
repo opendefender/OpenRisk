@@ -247,6 +247,22 @@ func (r *fakeRepo) ListVersions(_ context.Context, tenantID, id uuid.UUID) ([]do
 	return out, nil
 }
 
+func (r *fakeRepo) ListSeals(_ context.Context, tenantID uuid.UUID, ids []uuid.UUID) ([]domain.EvidenceSeal, error) {
+	want := map[uuid.UUID]bool{}
+	for _, id := range ids {
+		if e, ok := r.items[id]; ok && e.TenantID == tenantID {
+			want[id] = true
+		}
+	}
+	var out []domain.EvidenceSeal
+	for _, seal := range r.seals {
+		if want[seal.EvidenceID] {
+			out = append(out, seal)
+		}
+	}
+	return out, nil
+}
+
 type fakeControls struct {
 	controls   map[uuid.UUID]domain.ComplianceControl
 	frameworks map[uuid.UUID]domain.ComplianceFramework
