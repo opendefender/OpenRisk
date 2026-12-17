@@ -265,7 +265,11 @@ async function ensureFrameworks() {
     }
   }
   frameworks = asArray((await api('GET', '/compliance/frameworks')).body);
-  const frameworkId = frameworks[0]?.id;
+  // The framework the routes open is the first one the fixture gives a
+  // catalogue, so the detail page has controls. The list is ordered by name,
+  // and the empty baseline sorts first.
+  const primary = dataset.frameworks.find((spec) => spec.catalog_key)?.name;
+  const frameworkId = frameworks.find((f) => f?.name === primary)?.id ?? frameworks[0]?.id;
   console.log(`[seed] frameworks: ${frameworks.length} present (+${created} created)`);
   return { frameworkId, count: frameworks.length };
 }
