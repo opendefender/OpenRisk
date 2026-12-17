@@ -1364,19 +1364,19 @@
     {
       "name": "COBAC",
       "catalog_key": "cobac",
-      "version": "R-2008/01",
+      "version": "R-2016/04",
       "description": "Contrôle interne des établissements de crédit de la CEMAC."
     },
     {
       "name": "BCEAO",
       "catalog_key": "bceao",
-      "version": "2021",
+      "version": "2002",
       "description": "Systèmes et moyens de paiement UEMOA."
     },
     {
       "name": "RGPD",
       "catalog_key": "gdpr-2016-679",
-      "version": "2016/679",
+      "version": "2016",
       "description": "Protection des données personnelles des clients européens."
     },
     {
