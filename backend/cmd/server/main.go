@@ -2006,6 +2006,10 @@ func main() {
 	protected.Patch("/evidence/:evidenceId", complianceEvidenceCreate, evidenceHandler.Update)
 	protected.Delete("/evidence/:evidenceId", complianceEvidenceDelete, evidenceHandler.Delete)
 	protected.Get("/evidence/:evidenceId/download", complianceEvidenceRead, evidenceHandler.Download)
+	// Versions (#1626): replace the file with a corrected one, the old version
+	// kept on record and superseded; and read the chain, oldest first.
+	protected.Get("/evidence/:evidenceId/versions", complianceEvidenceRead, evidenceHandler.Versions)
+	protected.Post("/evidence/:evidenceId/versions", complianceEvidenceCreate, evidenceHandler.ReplaceFile)
 	// Reuse: attach an artifact the tenant already holds to further controls.
 	protected.Post("/evidence/:evidenceId/links", complianceEvidenceCreate, evidenceHandler.Link)
 	protected.Delete("/evidence/:evidenceId/links/:controlId", complianceEvidenceCreate, evidenceHandler.Unlink)
@@ -3254,6 +3258,21 @@ func main() {
 			}
 		}, zeroLogger)
 	go evidenceExpiryWorker.Start(context.Background())
+
+	// Evidence integrity sweep (#1628, D-144): re-hash every stored evidence
+	// file on a schedule and write an integrity_alert to the owning tenant's
+	// audit chain for each one altered or gone. Tenants come from the
+	// organizations table (the score snapshot repository already lists them);
+	// every evidence query is then scoped to one tenant. The Redis lease keeps
+	// it to one replica per interval.
+	evidenceIntegrityInterval, intervalErr := workers.ParseEvidenceIntegritySweepInterval(os.Getenv("EVIDENCE_INTEGRITY_SWEEP_INTERVAL"))
+	if intervalErr != nil {
+		zeroLogger.Warn().Err(intervalErr).Dur("interval", evidenceIntegrityInterval).Msg("evidence integrity: invalid interval, using the default")
+	}
+	go workers.NewEvidenceIntegrityWorker(
+		evidence.NewSweepIntegrityUseCase(evidenceRepo, repository.NewGormScoreSnapshotRepository(database.DB), fileStorage, auditChainRepo),
+		redisClientInstance, evidenceIntegrityInterval, zeroLogger).
+		Start(context.Background())
 
 	// Control status engine (#555, ADR 0012): recompute the controls a write marked stale,
 	// those whose clock-driven change is due and those never computed, in batches of 200,

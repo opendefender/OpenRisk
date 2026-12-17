@@ -84,6 +84,12 @@ func (f *fakeEvidenceCounts) CountCoveringByFramework(_ context.Context, _, fram
 }
 
 func (f *fakeEvidenceCounts) Create(context.Context, *domain.Evidence) error { return nil }
+func (f *fakeEvidenceCounts) CreateVersion(context.Context, *domain.Evidence, *domain.Evidence, *uuid.UUID, time.Time) error {
+	return nil
+}
+func (f *fakeEvidenceCounts) ListVersions(context.Context, uuid.UUID, uuid.UUID) ([]domain.Evidence, error) {
+	return nil, nil
+}
 func (f *fakeEvidenceCounts) Update(context.Context, *domain.Evidence) error { return nil }
 func (f *fakeEvidenceCounts) GetByID(context.Context, uuid.UUID, uuid.UUID) (*domain.Evidence, error) {
 	return nil, nil
@@ -110,6 +116,9 @@ func (f *fakeEvidenceCounts) ListExpiring(context.Context, time.Time, time.Durat
 }
 func (f *fakeEvidenceCounts) MarkReminded(context.Context, uuid.UUID, uuid.UUID, time.Time) error {
 	return nil
+}
+func (f *fakeEvidenceCounts) ListSeals(context.Context, uuid.UUID, []uuid.UUID) ([]domain.EvidenceSeal, error) {
+	return nil, nil
 }
 
 // --- fixture ---------------------------------------------------------------
