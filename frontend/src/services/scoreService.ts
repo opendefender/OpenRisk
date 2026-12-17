@@ -219,6 +219,13 @@ export function unmeasuredReason(key: string | undefined, lang: LocaleCode): str
   );
 }
 
+/**
+ * The tenant breakdown's adjustment line (#1665): while a critical incident is
+ * open the server holds the score at the medium floor. It has weight 0, raw =
+ * the floor and contribution = the points it added, so it is not a weighted factor.
+ */
+export const CRITICAL_INCIDENT_FLOOR = 'critical_incident_floor';
+
 /** FR/EN label for a factor, keyed by the server's factor key. */
 export function factorLabel(factor: string, lang: LocaleCode): string {
   const labels: Record<string, { fr: string; en: string }> = {
@@ -232,6 +239,10 @@ export function factorLabel(factor: string, lang: LocaleCode): string {
     criticality: { fr: 'Criticité', en: 'Criticality' },
     linked_risk_exposure: { fr: 'Risques liés', en: 'Linked risks' },
     internet_exposure: { fr: 'Exposition Internet', en: 'Internet exposure' },
+    critical_incident_floor: {
+      fr: 'Plancher : incident critique ouvert',
+      en: 'Floor: open critical incident',
+    },
   };
   return pickLocalized(lang, labels[factor]) ?? factor;
 }

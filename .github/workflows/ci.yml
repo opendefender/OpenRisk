@@ -90,6 +90,13 @@ jobs:
           node --test scripts/release/check-gates-manifest.test.mjs
           node scripts/release/check-gates-manifest.mjs
 
+      # #1615: production profiles never turn DEMO_MODE on, and no image or
+      # binary carries dev/fixtures (docs/release/DEMO_DATA_POLICY.md).
+      - name: Demo data stays out of production profiles and images
+        run: |
+          node --test scripts/release/check-demo-profiles.test.mjs
+          node scripts/release/check-demo-profiles.mjs
+
       # #1613: the release candidate verifier, run by hand by the owner on the
       # staging SHA (docs/release/CHECKLIST.md). Only its tests run here, on
       # recorded API payloads; it never queries GitHub from CI.

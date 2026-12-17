@@ -54,6 +54,12 @@ const (
 	FactorLinkedRiskExposure FactorKey = "linked_risk_exposure"
 	FactorInternetExposure   FactorKey = "internet_exposure"
 	FactorCriticality        FactorKey = "criticality"
+
+	// FactorCriticalIncidentFloor is not a factor: it is the adjustment line the
+	// tenant breakdown carries when an open critical incident lifts the score to
+	// the medium band (#1665). Weight 0, Raw = the floor, Contribution = the
+	// points the floor added, so the lines still sum to the inherent value.
+	FactorCriticalIncidentFloor FactorKey = "critical_incident_floor"
 )
 
 // I18nKey is the translation key for a factor's label.
