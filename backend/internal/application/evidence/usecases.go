@@ -25,6 +25,7 @@ import (
 	"github.com/opendefender/openrisk/internal/domain"
 	"github.com/opendefender/openrisk/pkg/fileupload"
 	"github.com/opendefender/openrisk/pkg/storage"
+	"github.com/rs/zerolog/log"
 )
 
 // ControlLookup is the narrow slice of the compliance repository this package
