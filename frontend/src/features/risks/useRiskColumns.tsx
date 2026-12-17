@@ -23,7 +23,7 @@ import type { Assignee } from '../../services/ownershipService';
 import { millions } from '../financial/money';
 import { memberName } from './riskMembers';
 import { PhasePill } from './RiskDrawerSections';
-import { formatPI, formatScore } from './riskFormat';
+import { formatPI, formatScoreOf30 } from './riskFormat';
 import type { UiRisk } from './riskMap';
 import { reviewState } from './riskViews';
 import type { RegisterMoney } from './useRiskRegisterData';
@@ -80,7 +80,8 @@ export function useRiskColumns({
         header: t('riskRegister.col.score'),
         sortKey: 'score',
         align: 'right',
-        width: 88,
+        // Wide enough for the scale: "12,0/30" beside the header "Score P×I×C".
+        width: 112,
         // The number is neutral ink: the band's colour lives in the mark beside
         // it, so a score is never coloured by a threshold applied here. P and I
         // are in the tooltip and in the drawer.
@@ -88,7 +89,7 @@ export function useRiskColumns({
           const pi = formatPI(locale, r.prob, r.impact);
           return (
             <span className="mono text-[14px] text-ink whitespace-nowrap" title={pi}>
-              {formatScore(locale, r.score)}
+              {formatScoreOf30(locale, r.score)}
               <span className="sr-only"> ({pi})</span>
             </span>
           );

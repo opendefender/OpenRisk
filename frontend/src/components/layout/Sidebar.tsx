@@ -27,6 +27,8 @@ import { useOrganizationBranding } from '../../features/organization/useOrganiza
 import { useNavCounts } from './useNavCounts';
 import { bandColor, bandLabel, bandTextColor } from '../../services/scoreService';
 import { UserAvatar } from '../../shared/UserAvatar';
+import { IncidentContributionLine } from '../../shared/IncidentContributionLine';
+import { useI18n } from '../../hooks/useI18n';
 import { useMyProfile } from '../../features/profile/useProfile';
 import { OrgLogo } from '../../features/organization/OrgLogo';
 import { useNavGlide } from './useNavGlide';
@@ -56,6 +58,7 @@ export const Sidebar = ({ mobileOpen = false, onMobileClose }: SidebarProps) => 
   const collapsed = useUIStore((s) => s.sidebarCollapsed);
   const toggleCollapse = useUIStore((s) => s.toggleSidebar);
   const L = useUIStrings();
+  const { t } = useI18n();
   const lang = useUIStore((s) => s.lang);
   const tr = (fr: string, en: string) => (lang === 'fr' ? fr : en);
   const navigate = useNavigate();
@@ -341,17 +344,23 @@ export const Sidebar = ({ mobileOpen = false, onMobileClose }: SidebarProps) => 
             })}
           </nav>
 
-          {/* Security score footer — the canonical tenant score; hidden until
-              it has loaded, "not measured" when the tenant has nothing to score. */}
+          {/* Organisation exposure footer — the canonical tenant score; hidden
+              until it has loaded, "not measured" when the tenant has nothing to
+              score. Named as on every other surface (#1664). */}
           {!collapsed && tenantScore !== undefined && (
             <Link
               to="/?view=executive"
               className="block w-full text-left px-4 py-3 border-t border-border-subtle hover:bg-surface-2 transition-colors"
               title={L.openExecutive}
             >
-              <div className="flex items-baseline justify-between mb-[7px]">
-                <span className="text-[11px] text-ink-soft font-medium whitespace-nowrap">
-                  {L.globalScore} · {bandLabel(measuredScore?.band, lang)}
+              {/* The name has its own line: on one line with the band it was cut
+                  at the sidebar's width, and the band went with it. */}
+              <div className="text-[11px] text-ink-soft font-medium mb-0.5">
+                {t('common.orgExposure.name')}
+              </div>
+              <div className="flex items-baseline justify-between gap-2 mb-[7px]">
+                <span className="text-[11px] text-ink-soft" data-testid="sidebar-score-band">
+                  {bandLabel(measuredScore?.band, lang)}
                 </span>
                 <span
                   className={`mono text-[12px] font-semibold${score === undefined ? ' text-ink-muted' : ''}`}
@@ -371,6 +380,11 @@ export const Sidebar = ({ mobileOpen = false, onMobileClose }: SidebarProps) => 
                   }}
                 />
               </div>
+              <IncidentContributionLine
+                score={tenantScore}
+                className="mt-1.5 text-[11px] text-ink-muted"
+                testId="sidebar-score-incidents"
+              />
             </Link>
           )}
 
