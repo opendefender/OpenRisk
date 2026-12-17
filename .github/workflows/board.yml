@@ -9,7 +9,10 @@ name: Board sync
 #
 # Security:
 # - The job runs the sync script from the default branch, never from the PR head.
-# - A fork PR gets no secret and is skipped; the schedule picks up its effect.
+#   That is what makes pull_request_target safe here: no PR code runs, and no
+#   PR-controlled string reaches a shell or is executed.
+# - A fork PR is skipped by the job's `if`, so no fork run ever holds a secret;
+#   the schedule picks up its effect.
 # - GITHUB_TOKEN cannot write an organisation project, so the job needs BOARD_TOKEN:
 #   a fine-grained token, resource owner opendefender, "Projects: read and write",
 #   and on this repository "Contents", "Issues", "Pull requests" and "Metadata" read.
@@ -21,8 +24,14 @@ name: Board sync
 on:
   issues:
     types: [opened, reopened, closed, edited, labeled, unlabeled, transferred, deleted]
-  pull_request:
+  # The sync runs on pull_request_target: its check run is attached to the base
+  # branch, so a sync superseded by a later event is not shown on the PR as a
+  # failure (#1662). It checks out the default branch only, never the PR head.
+  pull_request_target:
     types: [opened, synchronize, reopened, closed, edited, ready_for_review, converted_to_draft]
+  # The test job runs on pull_request: it needs the PR's own scripts.
+  pull_request:
+    types: [opened, synchronize, reopened]
   create:
   push:
     # Not develop: the merge's pull_request closed event already syncs, and the push
@@ -42,20 +51,20 @@ permissions:
   contents: read
   pull-requests: read
 
-# One sync at a time; a queued run replaces an older queued one, which is fine
-# because each run recomputes everything.
-concurrency:
-  group: board-sync
-  # A newer run supersedes an older one: each run recomputes everything (#1289).
-  cancel-in-progress: true
-
 jobs:
   sync:
     name: Board sync
+    # A fork PR gets no sync: the schedule picks up its effect.
     if: >-
       github.repository == 'opendefender/OpenRisk' &&
-      (github.event_name != 'pull_request' ||
+      github.event_name != 'pull_request' &&
+      (github.event_name != 'pull_request_target' ||
        github.event.pull_request.head.repo.full_name == github.repository)
+    # One sync at a time; a queued run replaces an older queued one, which is fine
+    # because each run recomputes everything (#1289).
+    concurrency:
+      group: board-sync
+      cancel-in-progress: true
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -132,11 +141,16 @@ jobs:
             echo "::notice::scripts/board/sync.mjs is not on the default branch yet; skipped."
             exit 0
           fi
-          node scripts/board/sync.mjs $DRY_RUN
+          node scripts/board/sync.mjs ${DRY_RUN:+"$DRY_RUN"}
 
   test:
     name: Board scripts tests
     if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+    # Its own group per PR: an issue event or the schedule never cancels it, a new
+    # push to the same PR does (#1662).
+    concurrency:
+      group: board-test-${{ github.ref }}
+      cancel-in-progress: true
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

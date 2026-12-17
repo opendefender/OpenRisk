@@ -7,12 +7,15 @@ package storage
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"syscall"
 
 	"github.com/google/uuid"
 )
@@ -118,14 +121,45 @@ func (s *LocalStorage) Open(_ context.Context, key string) (io.ReadCloser, error
 	if err != nil {
 		return nil, ErrNotFound
 	}
-	f, err := os.Open(fullPath)
+	// Decide by what is on disk, not by which errno open returns: a symlink
+	// (a loop answers ELOOP), a socket (ENXIO), a pipe or a directory in place
+	// of a blob is unreadable, never transient. Save only writes regular files.
+	if fi, lerr := os.Lstat(fullPath); lerr == nil && !fi.Mode().IsRegular() {
+		return nil, ErrUnreadable
+	}
+	// O_NONBLOCK: opening a named pipe planted in place of a blob must not
+	// block the caller forever. It has no effect on reads of a regular file.
+	f, err := os.OpenFile(fullPath, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
-		if os.IsNotExist(err) {
+		switch {
+		case os.IsNotExist(err):
 			return nil, ErrNotFound
+		case errors.Is(err, fs.ErrPermission):
+			return nil, ErrUnreadable
 		}
-		return nil, fmt.Errorf("failed to open file: %w", err)
+		// The cause only: the absolute path names the tenant and the key.
+		return nil, fmt.Errorf("failed to open file: %w", pathErrCause(err))
+	}
+	fi, err := f.Stat()
+	if err != nil {
+		_ = f.Close()
+		return nil, fmt.Errorf("failed to stat file: %w", pathErrCause(err))
+	}
+	if !fi.Mode().IsRegular() {
+		_ = f.Close()
+		return nil, ErrUnreadable
 	}
 	return f, nil
+}
+
+// pathErrCause drops the path from an *fs.PathError so it never reaches a log
+// line or an error message.
+func pathErrCause(err error) error {
+	var pe *fs.PathError
+	if errors.As(err, &pe) {
+		return pe.Err
+	}
+	return err
 }
 
 func (s *LocalStorage) Delete(_ context.Context, key string) error {
