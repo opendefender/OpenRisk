@@ -27,6 +27,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/opendefender/openrisk/internal/domain"
+	pkgscoring "github.com/opendefender/openrisk/pkg/scoring"
 	"gorm.io/gorm"
 )
 
@@ -59,7 +60,6 @@ type fixtureRisk struct {
 	Description             string   `json:"description"`
 	Probability             float64  `json:"probability"`
 	Impact                  float64  `json:"impact"`
-	Criticality             string   `json:"criticality"`
 	Status                  string   `json:"status"`
 	LifecyclePhase          string   `json:"lifecycle_phase"`
 	TreatmentPlan           string   `json:"treatment_plan"`
@@ -202,7 +202,6 @@ func Seed(db *gorm.DB, tenantID, createdBy uuid.UUID) (Result, error) {
 				Description:             fr.Description,
 				Probability:             fr.Probability,
 				Impact:                  fr.Impact,
-				Criticality:             domain.CriticalityLevel(fr.Criticality),
 				Status:                  domain.RiskStatus(fr.Status),
 				LifecyclePhase:          domain.RiskPhase(fr.LifecyclePhase),
 				TreatmentPlan:           domain.RiskTreatment(fr.TreatmentPlan),
@@ -218,15 +217,12 @@ func Seed(db *gorm.DB, tenantID, createdBy uuid.UUID) (Result, error) {
 				RemediationCostXAF:      fr.RemediationCostXAF,
 				MitigationEffectiveness: fr.MitigationEffectiveness,
 			}
-			// Score Engine formula: probability x impact x asset criticality.
 			// Seeded directly so a demo tenant is coherent before the Redis
 			// score worker has run.
-			critFactor := 1.0
 			if id, ok := assetIDs[fr.Asset]; ok {
 				r.AssetID = &id
-				critFactor = criticalityFactor(fx.Assets, fr.Asset)
 			}
-			r.Score = fr.Probability * fr.Impact * critFactor
+			r.Score, r.Criticality = scoreRisk(fr, fx.Assets)
 
 			if err := tx.Create(&r).Error; err != nil {
 				return fmt.Errorf("demoseed: create risk %q: %w", fr.Title, err)
@@ -267,6 +263,20 @@ func Seed(db *gorm.DB, tenantID, createdBy uuid.UUID) (Result, error) {
 	})
 
 	return res, err
+}
+
+// scoreEngine is the frozen Score Engine; stateless, so one instance serves
+// every seed.
+var scoreEngine = pkgscoring.NewEngine()
+
+// scoreRisk returns a fixture risk's score (probability x impact x asset
+// criticality) and the band the Score Engine gives that score. The band is
+// never read from the fixture: a hand-written one drifted from the score and
+// showed an 8.1 as "Moyen" on the first screen a prospect sees (#1203).
+// An asset missing from the fixture scores with the neutral factor 1.0.
+func scoreRisk(fr fixtureRisk, assets []fixtureAsset) (float64, domain.CriticalityLevel) {
+	score := fr.Probability * fr.Impact * criticalityFactor(assets, fr.Asset)
+	return score, domain.CriticalityLevel(scoreEngine.ToCriticality(score))
 }
 
 // criticalityFactor maps an asset's criticality onto the Score Engine's

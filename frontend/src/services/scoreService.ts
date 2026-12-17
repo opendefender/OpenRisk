@@ -246,3 +246,29 @@ export function factorLabel(factor: string, lang: LocaleCode): string {
   };
   return pickLocalized(lang, labels[factor]) ?? factor;
 }
+
+/** The incident factor's share of the tenant score, as the server sent it (#1664). */
+export interface IncidentContribution {
+  /** `inputs.open_incidents`: the count the calculation used. */
+  openIncidents: number;
+  /** `breakdown[incident_pressure].contribution`: points of the 0–100 score. */
+  contribution: number;
+}
+
+/**
+ * Picks the incident factor out of a tenant score, so a surface can say what a
+ * running incident adds ("incl. 1 open incident: +1.2 pt"). It reads, it does
+ * not compute: the contribution is the server's, untouched.
+ *
+ * Undefined, and the line is not drawn, when the score is not measured, the
+ * incident source could not be consulted, or no incident is open.
+ */
+export function incidentContribution(
+  score: ScoreResult | undefined,
+): IncidentContribution | undefined {
+  if (!score?.measured) return undefined;
+  const factor = score.breakdown.find((f) => f.factor === 'incident_pressure');
+  const open = score.inputs.open_incidents;
+  if (!factor?.available || typeof open !== 'number' || open <= 0) return undefined;
+  return { openIncidents: open, contribution: factor.contribution };
+}

@@ -143,7 +143,7 @@ export function RiskWeightsSettings() {
         title={tr('Pondération des risques', 'Risk weighting')}
         badge={
           <span className="text-[12px] text-ink-soft">
-            {tr('Calcul de risque intelligent', 'Smart risk calculation')}
+            {tr('Priorité (SmartScore)', 'Priority (SmartScore)')}
           </span>
         }
         actions={
@@ -185,8 +185,8 @@ export function RiskWeightsSettings() {
           </div>
           <p className="text-[12.5px] text-ink-soft leading-snug">
             {tr(
-              'Ajustez l’importance relative de chaque facteur du score intelligent. Les valeurs sont relatives : le moteur les normalise, la « part effective » ci-dessous montre le poids réel appliqué. Le score classique (Probabilité × Impact × Criticité) reste inchangé.',
-              'Adjust the relative importance of each smart-score factor. Values are relative: the engine normalises them, the “effective share” below shows the real applied weight. The classic score (Probability × Impact × Criticality) is unchanged.',
+              'Ajustez l’importance relative de chaque facteur de la priorité (SmartScore, sur 100). Les valeurs sont relatives : le moteur les normalise, la « part effective » ci-dessous montre le poids réel appliqué. Le score P×I×C (Probabilité × Impact × Criticité, sur 30) reste inchangé.',
+              'Adjust the relative importance of each priority (SmartScore, out of 100) factor. Values are relative: the engine normalises them, the “effective share” below shows the real applied weight. The P×I×C score (Probability × Impact × Criticality, out of 30) is unchanged.',
             )}
           </p>
         </div>

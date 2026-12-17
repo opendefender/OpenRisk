@@ -38,11 +38,12 @@ export function riskCsvColumns({ locale, money, label }: RiskCsvContext): Column
       formatProbability(locale, r.prob),
     ),
     csvColumn('impact', label('riskRegister.drawer.impact'), (r) => formatImpact(locale, r.impact)),
-    // The inherent score, said so in the header: the residual has its own column.
-    csvColumn('score', label('riskRegister.drawer.inherentScore'), (r) =>
+    // The inherent score, said so in the header with its scale (#1664): the
+    // cells stay plain numbers a spreadsheet can sum. The residual has its own column.
+    csvColumn('score', label('riskRegister.export.inherentScore'), (r) =>
       formatScore(locale, r.score),
     ),
-    csvColumn('residual', label('riskRegister.drawer.residualScore'), (r) =>
+    csvColumn('residual', label('riskRegister.export.residualScore'), (r) =>
       formatScore(locale, r.residual),
     ),
     csvColumn('band', label('riskRegister.col.band'), (r) =>

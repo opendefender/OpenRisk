@@ -39,6 +39,13 @@
       "loading": "Chargement…",
       "empty": "Aucune option",
       "noMatch": "Aucun résultat"
+    },
+    "orgExposure": {
+      "name": "Exposition de l'organisation",
+      "incidentLine": {
+        "one": "dont {count} incident ouvert : +{points} pt",
+        "other": "dont {count} incidents ouverts : +{points} pt"
+      }
     }
   },
   "risks": {
@@ -174,7 +181,8 @@
         "descriptionLong": "La description ne peut pas dépasser 5 000 caractères."
       },
       "assetsLabel": "Actifs concernés"
-    }
+    },
+    "scoreName": "Score P×I×C"
   },
   "statuses": {
     "open": "Ouvert",
@@ -1299,7 +1307,6 @@
       "elapsedMin": "{m} min"
     },
     "score": {
-      "label": "Score d'exposition",
       "detail": "Détail",
       "of100": "/100",
       "delta": "{delta} pts en 30 j",
@@ -1386,10 +1393,10 @@
       "unavailable": "—"
     },
     "trend": {
-      "title": "Score d'exposition sur {count} mois",
+      "title": "Exposition de l'organisation sur {count} mois",
       "range": "de {from} à {to}",
       "building": "L'historique se construit jour après jour. Premier relevé : {date}.",
-      "aria": "Score d'exposition mensuel, de {from} en {fromMonth} à {to} en {toMonth}"
+      "aria": "Évolution mensuelle de l'exposition de l'organisation, de {from} en {fromMonth} à {to} en {toMonth}"
     },
     "matrix": {
       "title": "Matrice des risques",
@@ -1440,7 +1447,6 @@
     "exported": "Rapport au conseil généré",
     "exportFailed": "Le rapport n'a pas pu être généré",
     "kpi": {
-      "score": "Score d'exposition",
       "ale": "Exposition annualisée",
       "critical": "Risques critiques",
       "criticalUnit": "ouverts",
@@ -2401,7 +2407,9 @@
         "other": "{count} risques exportés en CSV"
       },
       "empty": "Aucun risque à exporter.",
-      "failed": "L’export a échoué : le registre n’a pas pu être lu en entier. Réessayez."
+      "failed": "L’export a échoué : le registre n’a pas pu être lu en entier. Réessayez.",
+      "inherentScore": "Score P×I×C inhérent (sur 30)",
+      "residualScore": "Score P×I×C résiduel (sur 30)"
     },
     "view": {
       "label": "Vues du registre",
@@ -2463,7 +2471,7 @@
     "col": {
       "id": "ID",
       "risk": "Risque",
-      "score": "Score",
+      "score": "Score P×I×C",
       "band": "Criticité",
       "status": "Statut",
       "owner": "Responsable",
@@ -2577,8 +2585,9 @@
         "one": "Probabilité {p}, {pName} ; impact {i}, {iName} ; {count} risque",
         "other": "Probabilité {p}, {pName} ; impact {i}, {iName} ; {count} risques"
       },
-      "markerAria": "{title} — score {score}, niveau {band}",
-      "truncated": "Matrice limitée aux {limit} premiers risques sur {total}. Affinez les filtres pour voir les autres."
+      "markerAria": "{title} — score P×I×C {score}, niveau {band}",
+      "truncated": "Matrice limitée aux {limit} premiers risques sur {total}. Affinez les filtres pour voir les autres.",
+      "markerTitle": "{title} — score P×I×C {score}"
     },
     "drawer": {
       "sections": "Sections du risque",
@@ -2595,8 +2604,8 @@
         "history": "Historique",
         "ownership": "Responsabilités et contrôles",
         "lifecycle": "Cycle de vie",
-        "score": "Détail du score",
-        "smart": "Score intelligent",
+        "score": "Détail du score P×I×C",
+        "smart": "Priorité (SmartScore)",
         "financial": "Financier",
         "cti": "Threat Intel (CTI)",
         "ai": "Plan de traitement IA"
@@ -2604,9 +2613,9 @@
       "probability": "Probabilité",
       "impact": "Impact",
       "levelSet": "{field} : niveau {level}",
-      "inherentScore": "Score inhérent",
+      "inherentScore": "Score P×I×C inhérent",
       "inherentAle": "ALE inhérente",
-      "residualScore": "Score résiduel",
+      "residualScore": "Score P×I×C résiduel",
       "status": "Statut",
       "owner": "Propriétaire",
       "unassigned": "Non assigné",

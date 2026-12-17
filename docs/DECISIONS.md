@@ -60,6 +60,41 @@ fix that answers the complaint, and it is one sentence to explain. Moving weight
 every tenant's number for a problem the floor solves; removing incidents blinds the score.
 Age and escalating floors are deferred until pilot feedback. No regulatory claim: #1672.
 
+### D-150 — Scheduled self-hosted backups: nightly 02:00 UTC, age encryption, a push command, no Helm backup in V1 (#1629) · decided 2026-12-12
+**Decided (agent, 2026-12-12)** — #1629 cites "D-142", the #320 decision now numbered D-144
+(D-142 is the pull deployer's token, #1246). These are its backup choices in detail, recorded
+here under D-150 (D-143 is ADR 0014, #1544).
+`scripts/backup.sh` made a good archive that nothing ran, pruned or sent anywhere.
+
+**Options**
+1. Schedule: a systemd timer, a cron file, or a container with its own cron in the compose stack.
+2. Encryption: none, GPG, or age.
+3. Off-site: one provider wired in (S3, B2...), or a command the operator supplies.
+4. Kubernetes: a Helm CronJob now, or nothing scheduled in V1 and a documented manual dump.
+
+**Choice** — a systemd timer at 02:00 UTC with `Persistent=true`, falling back to
+`/etc/cron.d/openrisk-backup`, installed by `scripts/backup-schedule.sh` (one schedule at a
+time), running as the clone's owner, never as root. Local retention 30 days, the 3 newest always kept, pruned only after a success. age
+(BSD-3-Clause, no cost, one static binary) encrypts when `BACKUP_AGE_RECIPIENT` is set; the
+archive is piped into age, so no clear archive file is written (the dump and keys are staged
+in clear in an owner-only work directory during the run, removed after it). The off-site copy is
+`BACKUP_PUSH_CMD`, any command, refused unless the archive is encrypted. `backups/.last-success`
+is written after verification and push, and `scripts/backup-status.sh` fails past 26 hours.
+No Helm backup in V1: the dead `backup:` values are removed and `docs/KUBERNETES_DEPLOYMENT.md`
+says what to dump by hand.
+**Reason** — a timer needs no new image and survives a reboot; age has no keyring to manage
+and a public key is all the server holds, so a stolen server cannot decrypt its own backups;
+a command keeps the provider choice (#1591, the owner's) free of code; a Helm CronJob would
+ship an unrehearsed restore path for an install base that does not yet exist.
+**Residual** — whoever can write the clone (its scripts, `deploy/selfhost/backup.env`, the
+compose file) decides what the job runs, as the clone's owner. That owner is in the `docker`
+group, which is root-equivalent on the host: the job adds no privilege that user lacked, and
+it is never run as root on a clone someone else can edit (devsecops, #1629). `backup.env` is
+refused when group or others can write it. Whoever is root on the server can still read the
+clear data from the live database: encryption protects the copies, not the host. Losing the
+private key loses every encrypted backup.
+**Overturn** — unset `BACKUP_AGE_RECIPIENT` and `BACKUP_PUSH_CMD`, or
+`sudo scripts/backup-schedule.sh uninstall`.
 ### D-146 — A completed audit is a record: reopening stays, but never lifts the evidence seal (#1644) · decided 2026-12-12
 **Decided (agent, 2026-12-12)** — #1644. Tenant-scoped data rule on the audit and compliance
 modules, recorded under D-089 so the owner can overturn it. It closes the known gap named in

@@ -54,7 +54,7 @@ import { useInvalidateActivation, useOnboardingSuggestions } from '../onboarding
 import type { RiskSuggestion } from '../../services/activationService';
 import type { LocaleCode } from '../../i18n/locales';
 import { LevelPicker } from './LevelPicker';
-import { formatImpact, formatProbability, formatScore } from './riskFormat';
+import { formatImpact, formatProbability, formatScoreOf30 } from './riskFormat';
 import {
   LEVELS,
   impactForLevel,
@@ -355,7 +355,7 @@ export const CreateRiskModal = ({
               className="mono text-[26px] font-semibold leading-none"
               style={{ color: bandTextColor(band) }}
             >
-              {formatScore(locale, preview?.risk_score)}
+              {formatScoreOf30(locale, preview?.risk_score)}
             </span>
             <span className="flex-1 min-w-0 text-[12.5px] text-ink-soft">
               <span className="block">{t('risks.new.liveScore')}</span>
