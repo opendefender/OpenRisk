@@ -224,6 +224,7 @@
     "failedToDownloadEvidence": "Failed to download evidence",
     "failedToDeleteEvidence": "Failed to delete evidence",
     "evidence_integrity_mismatch": "Integrity check failed: the stored file no longer matches its recorded fingerprint. The download was refused and an integrity alert was raised.",
+    "evidence_superseded": "This version has already been replaced by a newer one. Replace the current version instead.",
     "failedToCreateAsset": "Failed to create asset",
     "failedToUpdateAsset": "Failed to update asset",
     "failedToDeleteAsset": "Failed to delete asset"

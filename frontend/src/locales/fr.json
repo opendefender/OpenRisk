@@ -224,6 +224,7 @@
     "failedToDownloadEvidence": "Échec du téléchargement de la preuve",
     "failedToDeleteEvidence": "Échec de la suppression de la preuve",
     "evidence_integrity_mismatch": "Vérification d'intégrité échouée : le fichier stocké ne correspond plus à son empreinte enregistrée. Le téléchargement a été refusé et une alerte d'intégrité a été émise.",
+    "evidence_superseded": "Cette version a déjà été remplacée par une version plus récente. Remplacez plutôt la version en vigueur.",
     "failedToCreateAsset": "Échec de la création de l'actif",
     "failedToUpdateAsset": "Échec de la mise à jour de l'actif",
     "failedToDeleteAsset": "Échec de la suppression de l'actif"
