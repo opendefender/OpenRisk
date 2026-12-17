@@ -5,6 +5,8 @@
 #
 #   ./scripts/restore.sh path/to/openrisk-backup-YYYY...tar.gz
 #
+# An encrypted archive (.tar.gz.age, #1629) is decrypted first with age -d.
+#
 # uploads.tgz is extracted into the `openrisk_uploads` volume and every file is
 # checked against uploads.sha256. A backup made before #1502 has no uploads.tgz
 # but an exports.tgz: its exports are restored under /app/uploads/exports. Any
@@ -15,6 +17,12 @@ umask 077
 [ $# -ge 1 ] || { echo "usage: $0 <backup.tar.gz>"; exit 1; }
 BACKUP="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
 [ -f "$BACKUP" ] || { echo "no such file: $1"; exit 1; }
+case "$BACKUP" in
+  *.age) echo "$1 is encrypted (#1629). Decrypt it first, with the private key kept off this machine:"
+         echo "  age -d -i openrisk-backup.key -o openrisk-backup.tar.gz $1"
+         echo "  $0 openrisk-backup.tar.gz"
+         exit 1 ;;
+esac
 
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 COMPOSE_DIR="$HERE/deploy/selfhost"

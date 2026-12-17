@@ -301,16 +301,38 @@ global:
 # CNAME for SSL certificate
 ```
 
-### Database Backup Strategy
+### Backups
 
-```yaml
-backup:
-  enabled: true
-  schedule: "0 2 * * *"      # Daily at 2 AM UTC
-  retention: 30              # Keep 30 days
-  storageClass: standard
-  size: 10Gi
+**The chart schedules no backup in V1** (#1629): it has no CronJob and no
+`backup:` value. The scheduled, encrypted, retained backup is the Docker Compose
+one, `scripts/backup-schedule.sh` (see [SELF_HOSTING.md](SELF_HOSTING.md#backup--restore)).
+On Kubernetes, back up yourself, on a schedule of your own, the three things a
+restore needs:
+
+```bash
+umask 077   # the files below hold your data and keys: owner-only
+STAMP=$(date -u +%Y%m%dT%H%M%SZ)
+# 1. The database. The chart runs no PostgreSQL: dump the one DATABASE_URL names,
+#    from a machine that reaches it, with pg_dump of the server's major version.
+#    The password goes in ~/.pgpass (chmod 600), not on the command line, where
+#    the process list and the shell history would show it.
+pg_dump "postgres://openrisk@postgres.example.internal:5432/openrisk?sslmode=require" \
+  --clean --if-exists -f "openrisk-db-$STAMP.sql"
+
+# 2. The uploaded files (evidence and exports), on the backend-uploads PVC.
+kubectl exec -n openrisk deploy/backend -- tar -C /app/uploads -czf - . > "openrisk-uploads-$STAMP.tgz"
+
+# 3. The keys: without them the encrypted columns of the dump are unreadable.
+#    (Use your own names if you set secrets.existingSecret or secrets.rsa.existingSecret.)
+kubectl get secret -n openrisk openrisk-secrets openrisk-rsa -o yaml > "openrisk-secrets-$STAMP.yaml"
 ```
+
+The three files hold your data and your keys: encrypt them (for example
+`age -r <public-key>`) before they leave the machine. To restore, load the dump
+with `psql "postgres://openrisk@postgres.example.internal:5432/openrisk?sslmode=require" -f openrisk-db-<stamp>.sql`, re-apply the Secrets, and
+extract the uploads into the PVC with
+`kubectl exec -i -n openrisk deploy/backend -- tar -C /app/uploads -xzf - < openrisk-uploads-<stamp>.tgz`.
+This procedure has not been rehearsed on a cluster; the restore drill is #488.
 
 ## Updating & Upgrading
 
@@ -570,31 +592,18 @@ kubectl top pods -n openrisk
 # Monthly: Review and update
 helm fetch opendefender/openrisk --untar
 helm upgrade openrisk ./openrisk -n openrisk -f values.yaml --set backend.deployment=self_hosted
-
-# Quarterly: Full backup
-kubectl exec -i -n openrisk postgres-0 -- pg_dump -U openrisk openrisk > backup.sql
 ```
+
+Backups: see [Backups](#backups). The chart schedules none.
 
 ### Backup & Restore
 
-```bash
-# Backup PostgreSQL
-kubectl exec -it -n openrisk postgres-0 -- pg_dump -U openrisk openrisk > backup.sql
-
-# Restore PostgreSQL
-kubectl exec -i -n openrisk postgres-0 -- psql -U openrisk openrisk < backup.sql
-
-# Backup entire namespace
-kubectl get all -n openrisk -o yaml > openrisk-backup.yaml
-
-# Restore entire namespace
-kubectl apply -f openrisk-backup.yaml
-```
+See [Backups](#backups): the database, the uploaded files and the Secrets.
 
 ## Next Steps
 
 1. **Set up CI/CD**: Deploy automatically from GitHub
 2. **Add monitoring**: Prometheus + Grafana dashboards
 3. **Enable auto-scaling**: Based on metrics
-4. **Configure backups**: Automated database backups
+4. **Schedule backups**: the chart provides none; run the commands of [Backups](#backups) on a schedule of your own
 5. **Implement GitOps**: Using Flux or ArgoCD
