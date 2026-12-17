@@ -303,6 +303,33 @@ func (r *GormEvidenceRepository) ListLinks(ctx context.Context, tenantID uuid.UU
 	return out, err
 }
 
+// ListSeals derives the seals on a set of artifacts (D-148) in one query.
+//
+// Every join is pinned to the link's tenant: the audit, the control and the link
+// must all belong to tenantID, so another tenant's audit of the same framework
+// can never seal this tenant's proof. A soft-deleted control or audit seals
+// nothing. A completed audit seals only the links that existed when it closed
+// (a NULL completed_at, from before the stamp, counts as always): proof filed
+// after the auditor left was never part of the audit.
+func (r *GormEvidenceRepository) ListSeals(ctx context.Context, tenantID uuid.UUID, evidenceIDs []uuid.UUID) ([]domain.EvidenceSeal, error) {
+	if tenantID == uuid.Nil || len(evidenceIDs) == 0 {
+		return nil, nil
+	}
+	var out []domain.EvidenceSeal
+	err := r.db.WithContext(ctx).
+		Table("evidence_control_links l").
+		Select("DISTINCT l.evidence_id AS evidence_id, l.control_id AS control_id, a.id AS audit_id, a.created_at").
+		Joins("JOIN compliance_controls c ON c.id = l.control_id AND c.tenant_id = l.tenant_id AND c.deleted_at IS NULL").
+		Joins(`JOIN compliance_audits a ON a.tenant_id = l.tenant_id AND a.deleted_at IS NULL
+			AND (a.framework_id = c.framework_id OR a.framework_id IS NULL)
+			AND (a.status = ? OR (a.status = ? AND (a.completed_at IS NULL OR l.created_at <= a.completed_at)))`,
+			domain.AuditStatusInProgress, domain.AuditStatusCompleted).
+		Where("l.tenant_id = ? AND l.evidence_id IN ?", tenantID, evidenceIDs).
+		Order("a.created_at, a.id").
+		Scan(&out).Error
+	return out, err
+}
+
 func (r *GormEvidenceRepository) ListByControl(ctx context.Context, tenantID, controlID uuid.UUID) ([]domain.Evidence, error) {
 	var out []domain.Evidence
 	err := r.db.WithContext(ctx).
@@ -395,6 +422,33 @@ func (r *GormEvidenceRepository) MarkReminded(ctx context.Context, tenantID, id 
 		Model(&domain.Evidence{}).
 		Where("id = ? AND tenant_id = ?", id, tenantID).
 		UpdateColumn("reminder_sent_at", at).Error
+}
+
+// ListFilesForIntegrity returns one page of a tenant's evidence that holds a
+// file, for the daily integrity sweep (#1628). Keyset-paginated on id so a row
+// created or deleted mid-sweep never shifts a page; soft-deleted rows are
+// excluded by GORM. Only the columns the check needs are read. Superseded
+// versions are included: they keep their file and hash, and their history is
+// evidence too.
+//
+// Tenant-scoped like every other read here: the sweep visits tenants one at a
+// time rather than reading the whole table across them.
+func (r *GormEvidenceRepository) ListFilesForIntegrity(ctx context.Context, tenantID, after uuid.UUID, limit int) ([]domain.Evidence, error) {
+	if tenantID == uuid.Nil {
+		return nil, domain.NewValidationError("tenant_id is required")
+	}
+	if limit <= 0 || limit > 1000 {
+		limit = 200
+	}
+	q := r.db.WithContext(ctx).
+		Select("id", "tenant_id", "file_ref", "content_hash", "hash_algorithm").
+		Where("tenant_id = ? AND file_ref <> ''", tenantID)
+	if after != uuid.Nil {
+		q = q.Where("id > ?", after)
+	}
+	var out []domain.Evidence
+	err := q.Order("id ASC").Limit(limit).Find(&out).Error
+	return out, err
 }
 
 // CreateVersion records next as the version that replaces prev (#1626).

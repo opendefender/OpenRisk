@@ -11,6 +11,7 @@
 import { useNavigate } from 'react-router';
 import { ShieldAlert, ArrowRight } from 'lucide-react';
 
+import { useI18n } from '../../hooks/useI18n';
 import { useUIStore } from '../../store/uiStore';
 import { useScore, useScoreModel } from '../../hooks/useScore';
 import { ScoreGauge } from '../../shared/ScoreGauge';
@@ -24,6 +25,7 @@ export function ScorePage() {
   const navigate = useNavigate();
   const lang = useUIStore((s) => s.lang);
   const tr = (fr: string, en: string) => (lang === 'fr' ? fr : en);
+  const { t } = useI18n();
 
   const {
     data: score,
@@ -43,7 +45,7 @@ export function ScorePage() {
         <header className="mb-5">
           <h1 className="disp text-[22px] font-bold text-ink flex items-center gap-2">
             <ShieldAlert size={20} style={{ color: 'var(--accent-500)' }} />
-            {tr('Score de risque', 'Risk score')}
+            {t('common.orgExposure.name')}
           </h1>
           <p className="text-[13.5px] text-ink-soft mt-1">
             {tr(
@@ -70,11 +72,7 @@ export function ScorePage() {
         {/* #287 — nothing to score yet: say so, and say what would change it. */}
         {score && !score.measured && (
           <div className="grid grid-cols-1 lg:grid-cols-[300px_1fr] gap-4">
-            <ScoreGauge
-              score={score}
-              fresh={scoreFresh}
-              title={tr('Score global', 'Overall score')}
-            />
+            <ScoreGauge score={score} fresh={scoreFresh} title={t('common.orgExposure.name')} />
             <Empty
               variant="first-use"
               title={tr('Score non mesuré', 'Score not measured')}
@@ -96,11 +94,7 @@ export function ScorePage() {
         {score?.measured && (
           <>
             <div className="grid grid-cols-1 lg:grid-cols-[300px_1fr] gap-4 mb-4">
-              <ScoreGauge
-                score={score}
-                fresh={scoreFresh}
-                title={tr('Score global', 'Overall score')}
-              />
+              <ScoreGauge score={score} fresh={scoreFresh} title={t('common.orgExposure.name')} />
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <Metric
