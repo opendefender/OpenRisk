@@ -236,6 +236,12 @@ handling a critical incident is not at low exposure, whatever the rest says.
 
 `TestIncidentPressure_*` pins each case.
 
+`inputs` carries the open counts per severity (`open_low_incidents`,
+`open_medium_incidents`, `open_high_incidents`, `critical_open_incidents`) and
+`open_incidents`, their total. Since `2.3` "open" means status `open`,
+`in_progress` or `investigating`; under `2.2` `open_incidents` did not count
+`in_progress`, the status the incident API writes for work under way.
+
 ---
 
 ## 5. Inherent vs residual
