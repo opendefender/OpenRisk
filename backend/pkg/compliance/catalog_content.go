@@ -38,6 +38,44 @@ func initialContent() contentRevision {
 	}
 }
 
+// ownWordingRewrite is the 1.0.1 revision of the three catalogues D-145 (#1479)
+// moved to posture B: every listed row's description was rewritten in our own
+// words, because the 1.0.0 text did not meet D-145.
+func ownWordingRewrite(summary string, changed []string) contentRevision {
+	rev := initialContent()
+	rev.Version = "1.0.1"
+	rev.Changelog = append(rev.Changelog, ChangelogEntry{
+		Version: "1.0.1", Date: "2026-12-12", Summary: summary, Changed: changed,
+	})
+	return rev
+}
+
+var (
+	iso27001OwnWordingRows = []string{
+		"A.5.1", "A.5.2", "A.5.3", "A.5.4", "A.5.5", "A.5.6", "A.5.7", "A.5.8", "A.5.9", "A.5.10",
+		"A.5.11", "A.5.12", "A.5.13", "A.5.14", "A.5.15", "A.5.16", "A.5.17", "A.5.18", "A.5.19",
+		"A.5.20", "A.5.21", "A.5.22", "A.5.23", "A.5.24", "A.5.25", "A.5.26", "A.5.27", "A.5.28",
+		"A.5.29", "A.5.30", "A.5.31", "A.5.32", "A.5.33", "A.5.34", "A.5.35", "A.5.36", "A.5.37",
+		"A.6.1", "A.6.2", "A.6.3", "A.6.4", "A.6.5", "A.6.6", "A.6.7", "A.6.8", "A.7.1", "A.7.2",
+		"A.7.3", "A.7.4", "A.7.5", "A.7.6", "A.7.7", "A.7.8", "A.7.9", "A.7.10", "A.7.11", "A.7.12",
+		"A.7.13", "A.7.14", "A.8.1", "A.8.2", "A.8.3", "A.8.4", "A.8.5", "A.8.6", "A.8.7", "A.8.8",
+		"A.8.9", "A.8.10", "A.8.11", "A.8.12", "A.8.13", "A.8.14", "A.8.15", "A.8.16", "A.8.17",
+		"A.8.18", "A.8.19", "A.8.20", "A.8.21", "A.8.22", "A.8.23", "A.8.24", "A.8.25", "A.8.26",
+		"A.8.27", "A.8.28", "A.8.29", "A.8.30", "A.8.31", "A.8.32", "A.8.33", "A.8.34",
+	}
+	soc2OwnWordingRows = []string{
+		"CC1.1", "CC1.2", "CC1.3", "CC1.4", "CC1.5", "CC2.1", "CC2.2", "CC2.3", "CC3.1", "CC3.2",
+		"CC3.3", "CC3.4", "CC4.1", "CC4.2", "CC5.1", "CC5.2", "CC5.3", "CC6.1", "CC6.2", "CC6.3",
+		"CC6.4", "CC6.5", "CC6.6", "CC6.7", "CC6.8", "CC7.1", "CC7.2", "CC7.3", "CC7.4", "CC7.5",
+		"CC8.1", "CC9.1", "CC9.2", "A1.1", "A1.2", "A1.3", "C1.1", "C1.2", "PI1.1", "PI1.2", "PI1.3",
+		"PI1.4", "PI1.5", "P1.1", "P2.1", "P3.1", "P4.1", "P5.1", "P6.1", "P7.1", "P8.1",
+	}
+	pciDSSOwnWordingRows = []string{
+		"PCI-1", "PCI-2", "PCI-3", "PCI-4", "PCI-5", "PCI-6", "PCI-7", "PCI-8", "PCI-9", "PCI-10",
+		"PCI-11", "PCI-12",
+	}
+)
+
 // contentRevisions holds the content version of every registered catalogue.
 //
 // It lives in this hand-written file, not in the catalog_*.go files, because
@@ -56,14 +94,14 @@ var contentRevisions = map[string]contentRevision{
 	"gdpr-2016-679":   initialContent(),
 	"hipaa-security":  initialContent(),
 	"iso22301-2019":   initialContent(),
-	"iso27001-2022":   initialContent(),
+	"iso27001-2022":   ownWordingRewrite("Descriptions rewritten in our own words (D-145); seven rows now describe the 2022 control, not the 2013 one", iso27001OwnWordingRows),
 	"iso27005-2022":   initialContent(),
 	"iso31000-2018":   initialContent(),
 	"nis2-2022-2555":  initialContent(),
 	"nist-800-53-r5":  initialContent(),
 	"nist-csf-2.0":    initialContent(),
-	"pci-dss-4.0":     initialContent(),
-	"soc2-tsc":        initialContent(),
+	"pci-dss-4.0":     ownWordingRewrite("Descriptions rewritten in our own words at requirement-family level (D-145, D-057)", pciDSSOwnWordingRows),
+	"soc2-tsc":        ownWordingRewrite("Descriptions rewritten in our own words (D-145); P4.1 retitled to match its criterion", soc2OwnWordingRows),
 	"sox-2002":        initialContent(),
 }
 

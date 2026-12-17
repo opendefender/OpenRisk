@@ -2006,6 +2006,10 @@ func main() {
 	protected.Patch("/evidence/:evidenceId", complianceEvidenceCreate, evidenceHandler.Update)
 	protected.Delete("/evidence/:evidenceId", complianceEvidenceDelete, evidenceHandler.Delete)
 	protected.Get("/evidence/:evidenceId/download", complianceEvidenceRead, evidenceHandler.Download)
+	// Versions (#1626): replace the file with a corrected one, the old version
+	// kept on record and superseded; and read the chain, oldest first.
+	protected.Get("/evidence/:evidenceId/versions", complianceEvidenceRead, evidenceHandler.Versions)
+	protected.Post("/evidence/:evidenceId/versions", complianceEvidenceCreate, evidenceHandler.ReplaceFile)
 	// Reuse: attach an artifact the tenant already holds to further controls.
 	protected.Post("/evidence/:evidenceId/links", complianceEvidenceCreate, evidenceHandler.Link)
 	protected.Delete("/evidence/:evidenceId/links/:controlId", complianceEvidenceCreate, evidenceHandler.Unlink)

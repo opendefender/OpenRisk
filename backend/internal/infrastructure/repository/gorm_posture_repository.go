@@ -200,8 +200,9 @@ func (r *GormPostureRepository) ControlCreditsByRisk(ctx context.Context, tenant
 		            AND l.control_id = c.id
 		            AND e.review = ?
 		            AND (e.valid_until IS NULL OR e.valid_until > ?)
+		            AND (e.superseded_at IS NULL OR e.superseded_at > ?)
 		        ) AS evidence_count`,
-			domain.EvidenceReviewAccepted, asOf).
+			domain.EvidenceReviewAccepted, asOf, asOf).
 		Joins("JOIN compliance_controls c ON c.id = m.control_id AND c.tenant_id = m.tenant_id AND c.deleted_at IS NULL").
 		Where("m.tenant_id = ? AND m.risk_id IN ? AND m.deleted_at IS NULL", tenantID, riskIDs).
 		Scan(&rows).Error; err != nil {
