@@ -365,6 +365,11 @@ func (s *Service) List(ctx context.Context, tenantID uuid.UUID, f domain.Evidenc
 	now := s.now()
 	var sum StatusSummary
 	for i := range all {
+		// A replaced version is on record, not in play (#1626): it would
+		// otherwise inflate the expired and expiring tabs once its file was corrected.
+		if all[i].IsSupersededAt(now) {
+			continue
+		}
 		switch all[i].EffectiveStatus(now) {
 		case domain.EvidenceStatusValid:
 			sum.Valid++
@@ -444,56 +449,12 @@ func (s *Service) Download(ctx context.Context, tenantID, actorID, id uuid.UUID)
 	}
 	observed := domain.ContentHashOf(data)
 	if subtle.ConstantTimeCompare([]byte(observed), []byte(ev.ContentHash)) != 1 {
-		s.recordIntegrityAlert(ctx, tenantID, actorID, ev, observed)
+		_ = appendIntegrityAlert(ctx, s.audit, s.now(), tenantID, ev, integrityFinding{
+			State: IntegrityStateMismatch, Observed: observed, DetectedBy: detectedByDownload, ActorID: actorID,
+		})
 		return nil, nil, false, domain.NewEvidenceIntegrityError(id)
 	}
 	return ev, io.NopCloser(bytes.NewReader(data)), true, nil
-}
-
-// recordIntegrityAlert appends the alert to the tenant's audit chain. Hashes are
-// not secrets; no content, path or credential is written.
-func (s *Service) recordIntegrityAlert(ctx context.Context, tenantID, actorID uuid.UUID, ev *domain.Evidence, observed string) {
-	if s.audit == nil {
-		log.Error().Str("tenant_id", tenantID.String()).Str("evidence_id", ev.ID.String()).
-			Msg("evidence integrity mismatch: no audit sink wired")
-		return
-	}
-	prefix := func(h string) string {
-		if len(h) > 12 {
-			return h[:12]
-		}
-		return h
-	}
-	event := &domain.AuditEvent{
-		ID:         uuid.New(),
-		TenantID:   tenantID,
-		Action:     domain.AuditActionIntegrityAlert,
-		EntityType: "evidence",
-		EntityID:   ev.ID.String(),
-		Summary:    "evidence.integrity_alert: stored file does not match its content hash",
-		After: domain.JSONMap{
-			"expected_hash_prefix": prefix(ev.ContentHash),
-			"observed_hash_prefix": prefix(observed),
-			"hash_algorithm":       ev.HashAlgorithm,
-		},
-		Source:    domain.AuditSourceExplicit,
-		CreatedAt: s.now().UTC(),
-	}
-	if actorID != uuid.Nil {
-		a := actorID
-		event.ActorID = &a
-		event.ActorType = domain.AuditActorUser
-	} else {
-		event.ActorType = domain.AuditActorUnattributed
-	}
-	// Detached from the request: a client that hangs up must not drop the alert.
-	actx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-	defer cancel()
-	if err := s.audit.Append(actx, event); err != nil {
-		// The refusal stands; only the record of it is missing, and that is loud.
-		log.Error().Err(err).Str("tenant_id", tenantID.String()).Str("evidence_id", ev.ID.String()).
-			Msg("evidence integrity alert could not be appended to the audit chain")
-	}
 }
 
 // =============================================================================
@@ -526,6 +487,7 @@ func (s *Service) Update(ctx context.Context, tenantID, id uuid.UUID, in UpdateI
 	if ev == nil {
 		return nil, domain.NewNotFoundError("evidence", id)
 	}
+	before := *ev
 
 	if in.Title != nil {
 		t := strings.TrimSpace(*in.Title)
@@ -564,6 +526,12 @@ func (s *Service) Update(ctx context.Context, tenantID, id uuid.UUID, in UpdateI
 	}
 	if in.ObservedTo != nil {
 		ev.ObservedTo = in.ObservedTo
+	}
+	// Compared before the legacy default below, which is not the caller's edit.
+	if sealedFieldsChanged(&before, ev) {
+		if err := s.refuseIfSealed(ctx, tenantID, id, nil); err != nil {
+			return nil, err
+		}
 	}
 	// A legacy row read back before the backfill has no period: the point-in-time
 	// default applies, then the ordering is checked against the (possibly moved)
@@ -622,6 +590,9 @@ func (s *Service) Delete(ctx context.Context, tenantID, id uuid.UUID) error {
 	if ev == nil {
 		return domain.NewNotFoundError("evidence", id)
 	}
+	if err := s.refuseIfSealed(ctx, tenantID, id, nil); err != nil {
+		return err
+	}
 	if err := s.repo.Delete(ctx, tenantID, id); err != nil {
 		return err
 	}
@@ -632,6 +603,146 @@ func (s *Service) Delete(ctx context.Context, tenantID, id uuid.UUID) error {
 		_ = s.storage.Delete(ctx, ev.FileRef)
 	}
 	return nil
+}
+
+// =============================================================================
+// Versions (#1626)
+// =============================================================================
+
+// ReplaceFileInput is a corrected file for an existing evidence.
+type ReplaceFileInput struct {
+	Filename string
+	Content  io.Reader
+	Actor    uuid.UUID
+}
+
+// ReplaceFile files a new version of an evidence: a new row that copies the
+// title, type, description, external link, expiry (when still in the future)
+// and ownership of the current version and its control links, with the new
+// file's own SHA-256 and the replacement instant as its collection date. The
+// review verdict and source are those of a fresh human upload (accepted,
+// manual): a verdict on the old file says nothing about the new one. The one
+// exception is a rejected old version: its replacement starts pending (D-149).
+//
+// The old version keeps its row, file, hash and links; it is only marked
+// superseded, in the same transaction that creates the new row, and from then
+// on it no longer covers a control. Only the current version can be replaced:
+// replacing a superseded one is ErrConflict. A rejected file or a failed
+// storage write leaves the old version untouched; a failed row write deletes
+// the blob it had just stored, so no orphan remains.
+func (s *Service) ReplaceFile(ctx context.Context, tenantID, id uuid.UUID, in ReplaceFileInput) (*domain.Evidence, error) {
+	if tenantID == uuid.Nil {
+		return nil, domain.NewUnauthorizedError("tenant context is required")
+	}
+	if in.Content == nil {
+		return nil, domain.NewValidationError("a file is required")
+	}
+	prev, err := s.repo.GetByID(ctx, tenantID, id)
+	if err != nil {
+		return nil, err
+	}
+	if prev == nil {
+		return nil, domain.NewNotFoundError("evidence", id)
+	}
+	if prev.SupersededAt != nil {
+		return nil, domain.NewEvidenceSupersededError(id)
+	}
+
+	// The bytes are validated and hashed before anything is written (#1316, #554).
+	file, err := fileupload.Evidence.Read(in.Content)
+	if err != nil {
+		return nil, fileValidationError(err)
+	}
+
+	now := s.now()
+	next := &domain.Evidence{
+		ID:          uuid.New(),
+		TenantID:    tenantID,
+		Title:       prev.Title,
+		Type:        prev.Type,
+		Description: prev.Description,
+		ExternalURL: prev.ExternalURL,
+		Filename:    strings.TrimSpace(in.Filename),
+		CollectedAt: now,
+		ValidUntil:  prev.ValidUntil,
+		// The verdict on the old file is not a verdict on this one: the new file
+		// takes the default of any human upload (POST /evidence), and a person
+		// uploading is a manual source whatever produced the old version.
+		Review:    domain.EvidenceReviewAccepted,
+		Source:    domain.EvidenceSourceManual,
+		Ownership: prev.Ownership,
+
+		ContentHash:   domain.ContentHashOf(file.Data),
+		HashAlgorithm: domain.HashAlgorithmSHA256,
+		// A file a person uploads is a manual upload, whatever the old version was.
+		CollectionMethod: domain.CollectionManualUpload,
+	}
+	if next.Filename == "" {
+		next.Filename = prev.Filename
+	}
+	if prev.Review == domain.EvidenceReviewRejected {
+		// D-149: a reviewer's rejection is not undone by an upload. The new file
+		// waits for a review, so it covers nothing until someone accepts it.
+		next.Review = domain.EvidenceReviewPending
+	}
+	if next.ValidUntil != nil && !next.ValidUntil.After(now) {
+		// The old expiry has passed: the new file starts with none rather than
+		// being filed already expired. The owner sets one with PATCH.
+		next.ValidUntil = nil
+	}
+	if in.Actor != uuid.Nil {
+		actor := in.Actor
+		next.CollectedBy = &actor
+		next.CollectorKind = domain.CollectorUser
+		next.CollectorRef = actor.String()
+	}
+	next.ApplyRecordDefaults()
+	if err := next.ValidateRecord(); err != nil {
+		return nil, err
+	}
+
+	key, err := s.storage.Save(ctx, tenantID, "evidence"+file.Extension, file.Reader())
+	if err != nil {
+		return nil, domain.NewInternalError("failed to store evidence file: " + err.Error())
+	}
+	next.FileRef = key
+
+	var linkedBy *uuid.UUID
+	if in.Actor != uuid.Nil {
+		actor := in.Actor
+		linkedBy = &actor
+	}
+	if err := s.repo.CreateVersion(ctx, prev, next, linkedBy, now); err != nil {
+		// Never leave an orphaned blob behind a version that was not recorded.
+		// The cleanup outlives a cancelled request: a client that hung up is the
+		// likeliest reason the write failed.
+		if delErr := s.storage.Delete(context.WithoutCancel(ctx), key); delErr != nil {
+			log.Error().Err(delErr).Str("tenant_id", tenantID.String()).Str("evidence_id", next.ID.String()).
+				Msg("evidence version: failed to delete the blob of an unrecorded version")
+		}
+		return nil, err
+	}
+	return s.decorateOne(ctx, tenantID, next)
+}
+
+// Versions returns every live version of the chain the evidence belongs to,
+// oldest first, decorated like any other read (hash, collection date,
+// uploader, superseded_at). Another tenant's id is ErrNotFound.
+func (s *Service) Versions(ctx context.Context, tenantID, id uuid.UUID) ([]domain.Evidence, error) {
+	if tenantID == uuid.Nil {
+		return nil, domain.NewUnauthorizedError("tenant context is required")
+	}
+	items, err := s.repo.ListVersions(ctx, tenantID, id)
+	if err != nil {
+		return nil, err
+	}
+	if len(items) == 0 {
+		return nil, domain.NewNotFoundError("evidence", id)
+	}
+	if err := s.decorateMany(ctx, tenantID, items); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 // =============================================================================
@@ -677,7 +788,56 @@ func (s *Service) Unlink(ctx context.Context, tenantID, evidenceID, controlID uu
 	if ev == nil {
 		return domain.NewNotFoundError("evidence", evidenceID)
 	}
+	// Only the sealing link is held: unlinking a control no audit covers is
+	// ordinary clean-up.
+	if err := s.refuseIfSealed(ctx, tenantID, evidenceID, &controlID); err != nil {
+		return err
+	}
 	return s.repo.Unlink(ctx, tenantID, evidenceID, controlID)
+}
+
+// =============================================================================
+// Seal (D-148)
+// =============================================================================
+
+// refuseIfSealed returns the evidence_sealed conflict when an audit relies on
+// the artifact, or, with controlID set, on its link to that control.
+//
+// Review, Link and Download never call it: the verdict is the auditor's own
+// act, and adding a control or reading the file changes nothing the audit saw.
+func (s *Service) refuseIfSealed(ctx context.Context, tenantID, evidenceID uuid.UUID, controlID *uuid.UUID) error {
+	seals, err := s.repo.ListSeals(ctx, tenantID, []uuid.UUID{evidenceID})
+	if err != nil {
+		return err
+	}
+	for _, seal := range seals {
+		if controlID == nil || seal.ControlID == *controlID {
+			return domain.NewEvidenceSealedError(evidenceID, seal.AuditID)
+		}
+	}
+	return nil
+}
+
+// sealedFieldsChanged reports whether an update moves any field the seal
+// freezes. Re-sending the stored value is not a change, so a form that posts
+// every field back unchanged still saves on sealed proof.
+func sealedFieldsChanged(a, b *domain.Evidence) bool {
+	return a.Title != b.Title ||
+		a.Type != b.Type ||
+		a.Description != b.Description ||
+		a.ExternalURL != b.ExternalURL ||
+		a.SourceDetail != b.SourceDetail ||
+		!a.CollectedAt.Equal(b.CollectedAt) ||
+		!sameInstant(a.ValidUntil, b.ValidUntil) ||
+		!sameInstant(a.ObservedFrom, b.ObservedFrom) ||
+		!sameInstant(a.ObservedTo, b.ObservedTo)
+}
+
+func sameInstant(a, b *time.Time) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.Equal(*b)
 }
 
 // assertControlsOwned refuses the whole operation if any control is not the
@@ -728,6 +888,16 @@ func (s *Service) decorateMany(ctx context.Context, tenantID uuid.UUID, items []
 	links, err := s.repo.ListLinks(ctx, tenantID, ids)
 	if err != nil {
 		return err
+	}
+	seals, err := s.repo.ListSeals(ctx, tenantID, ids)
+	if err != nil {
+		return err
+	}
+	sealedBy := make(map[uuid.UUID]uuid.UUID, len(seals))
+	for _, seal := range seals {
+		if _, ok := sealedBy[seal.EvidenceID]; !ok {
+			sealedBy[seal.EvidenceID] = seal.AuditID
+		}
 	}
 
 	byEvidence := make(map[uuid.UUID][]uuid.UUID, len(items))
@@ -792,6 +962,9 @@ func (s *Service) decorateMany(ctx context.Context, tenantID uuid.UUID, items []
 		}
 		if ev.CollectedBy != nil {
 			ev.CollectedByEmail = emails[*ev.CollectedBy]
+		}
+		if auditID, ok := sealedBy[ev.ID]; ok {
+			ev.Sealed, ev.SealedByAuditID = true, &auditID
 		}
 		ev.Decorate(now)
 	}

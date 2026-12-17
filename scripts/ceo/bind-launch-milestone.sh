@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Apply D-146 (docs/DECISIONS.md): bind milestone "v1.0 — Launch" to its critical path.
+# Apply D-152 (docs/DECISIONS.md): bind milestone "v1.0 — Launch" to its critical path.
 # Dry run by default: prints what would change. Pass --apply to edit issues.
 # Nothing is closed. Every change is reversible by setting the milestone back.
 set -euo pipefail

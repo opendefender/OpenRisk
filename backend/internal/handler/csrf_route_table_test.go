@@ -192,6 +192,7 @@ var mutatingRouteDefences = map[string]csrfDefence{
 	"POST /evidence/:evidenceId/links":                                            viaProtected,
 	"DELETE /evidence/:evidenceId/links/:controlId":                               viaProtected,
 	"POST /evidence/:evidenceId/review":                                           viaProtected,
+	"POST /evidence/:evidenceId/versions":                                         viaProtected,
 	"POST /governance/approvals":                                                  viaProtected,
 	"POST /governance/approvals/:id/cancel":                                       viaProtected,
 	"POST /governance/approvals/:id/decide":                                       viaProtected,

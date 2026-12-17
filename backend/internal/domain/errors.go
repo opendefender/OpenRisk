@@ -115,6 +115,40 @@ func NewEvidenceIntegrityError(id any) *AppError {
 	}
 }
 
+// ReasonEvidenceSuperseded is the stable code of an attempt to replace a version
+// of an evidence that a newer version already replaced (#1626).
+const ReasonEvidenceSuperseded = "evidence_superseded"
+
+// NewEvidenceSupersededError reports that the evidence is no longer the current
+// version of its chain: only the current version can be replaced. ErrConflict,
+// answered with 409.
+func NewEvidenceSupersededError(id any) *AppError {
+	return &AppError{
+		Err:     ErrConflict,
+		Message: "this version of the evidence has already been replaced; replace the current version instead",
+		Detail:  fmt.Sprintf("id=%v", id),
+		Code:    http.StatusConflict,
+		Reason:  ReasonEvidenceSuperseded,
+	}
+}
+
+// ReasonEvidenceSealed is the stable code of a change refused because an audit
+// relies on the artifact (D-148).
+const ReasonEvidenceSealed = "evidence_sealed"
+
+// NewEvidenceSealedError refuses a delete, an edit or an unlink of evidence an
+// audit in progress or completed relies on. It is an ErrConflict (409) whose
+// message tells the user the way out: post a new version instead.
+func NewEvidenceSealedError(id, auditID any) *AppError {
+	return &AppError{
+		Err:     ErrConflict,
+		Message: "this evidence is sealed by an audit in progress or completed: replace it with a new version",
+		Detail:  fmt.Sprintf("id=%v audit=%v", id, auditID),
+		Code:    http.StatusConflict,
+		Reason:  ReasonEvidenceSealed,
+	}
+}
+
 func NewValidationError(message string) *AppError {
 	return &AppError{
 		Err:     ErrValidation,
