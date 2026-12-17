@@ -280,7 +280,6 @@
       "description": "payments-api runs a release with a remote-code-execution CVE now listed in the CISA KEV catalogue. A working exploit is public and the service is internet-facing.",
       "probability": 0.85,
       "impact": 9.5,
-      "criticality": "critical",
       "status": "open",
       "lifecycle_phase": "evaluated",
       "treatment_plan": "mitigate",
@@ -299,14 +298,13 @@
       "downtime_hours": 36,
       "hourly_downtime_cost_xaf": 650000,
       "remediation_cost_xaf": 9000000,
-      "mitigation_effectiveness": 0.85
+      "mitigation_effectiveness": 0.2
     },
     {
       "title": "Service account holds superuser rights on the ledger",
       "description": "The payments service account is granted superuser on ledger-db. A compromise of the API becomes a full financial data breach in one step.",
       "probability": 0.4,
       "impact": 9.5,
-      "criticality": "critical",
       "status": "open",
       "lifecycle_phase": "analyzed",
       "treatment_plan": "mitigate",
@@ -325,14 +323,13 @@
       "aro": 0.3,
       "fines_xaf": 40000000,
       "remediation_cost_xaf": 1800000,
-      "mitigation_effectiveness": 0.9
+      "mitigation_effectiveness": 0.1
     },
     {
       "title": "No enforced MFA on the identity provider",
       "description": "Administrative accounts on the identity provider can still authenticate with a password alone; the enrolment deadline has passed for four accounts.",
       "probability": 0.5,
       "impact": 9.0,
-      "criticality": "critical",
       "status": "in_progress",
       "lifecycle_phase": "treated",
       "treatment_plan": "mitigate",
@@ -348,14 +345,13 @@
       "sle_xaf": 64000000,
       "aro": 0.45,
       "remediation_cost_xaf": 900000,
-      "mitigation_effectiveness": 0.92
+      "mitigation_effectiveness": 0.5
     },
     {
       "title": "Backup restoration has never been tested",
       "description": "Nightly snapshots complete and are monitored, but no restoration drill has ever been run. Recovery time is an assumption, not a measurement.",
       "probability": 0.35,
       "impact": 8.5,
-      "criticality": "high",
       "status": "in_progress",
       "lifecycle_phase": "treated",
       "treatment_plan": "mitigate",
@@ -373,14 +369,13 @@
       "downtime_hours": 72,
       "hourly_downtime_cost_xaf": 350000,
       "remediation_cost_xaf": 2500000,
-      "mitigation_effectiveness": 0.8
+      "mitigation_effectiveness": 0.5
     },
     {
       "title": "Customer portal accepts legacy TLS ciphers",
       "description": "The edge load balancer still negotiates TLS 1.0 and 1.1 for a small set of legacy branch clients.",
       "probability": 0.2,
       "impact": 4.0,
-      "criticality": "medium",
       "status": "mitigated",
       "lifecycle_phase": "monitored",
       "treatment_plan": "mitigate",
@@ -402,7 +397,6 @@
       "description": "Customer identity documents are written to the object store without server-side encryption; the bucket policy allows read from the whole VPC.",
       "probability": 0.3,
       "impact": 9.0,
-      "criticality": "critical",
       "status": "open",
       "lifecycle_phase": "evaluated",
       "treatment_plan": "mitigate",
@@ -419,14 +413,13 @@
       "aro": 0.25,
       "fines_xaf": 35000000,
       "remediation_cost_xaf": 1200000,
-      "mitigation_effectiveness": 0.9
+      "mitigation_effectiveness": 0.2
     },
     {
       "title": "Kubernetes API server exposed to the office network",
       "description": "The production cluster's API endpoint answers from the corporate range rather than only from the bastion.",
       "probability": 0.4,
       "impact": 8.0,
-      "criticality": "high",
       "status": "open",
       "lifecycle_phase": "analyzed",
       "treatment_plan": "mitigate",
@@ -441,14 +434,13 @@
       "sle_xaf": 38000000,
       "aro": 0.3,
       "remediation_cost_xaf": 600000,
-      "mitigation_effectiveness": 0.88
+      "mitigation_effectiveness": 0.1
     },
     {
       "title": "CI runners hold long-lived cloud credentials",
       "description": "Build runners authenticate with static access keys that have not been rotated in fourteen months.",
       "probability": 0.45,
       "impact": 8.0,
-      "criticality": "high",
       "status": "open",
       "lifecycle_phase": "identified",
       "treatment_plan": "mitigate",
@@ -462,15 +454,14 @@
       "asset": "ci-runner-fleet",
       "sle_xaf": 34000000,
       "aro": 0.35,
-      "remediation_cost_xaf": 750000,
-      "mitigation_effectiveness": 0.85
+      "remediation_cost_xaf": null,
+      "mitigation_effectiveness": 0.0
     },
     {
       "title": "Phishing exposure across the finance workstations",
       "description": "Finance endpoints process supplier invoices daily and no simulated phishing campaign has run this year.",
       "probability": 0.6,
       "impact": 7.0,
-      "criticality": "high",
       "status": "open",
       "lifecycle_phase": "identified",
       "treatment_plan": "mitigate",
@@ -484,15 +475,14 @@
       "asset": "finance-workstations",
       "sle_xaf": 22000000,
       "aro": 0.8,
-      "remediation_cost_xaf": 1100000,
-      "mitigation_effectiveness": 0.6
+      "remediation_cost_xaf": null,
+      "mitigation_effectiveness": 0.0
     },
     {
       "title": "VPN gateway firmware two majors behind",
       "description": "The remote-access gateway runs firmware with three advisories fixed upstream, one rated critical.",
       "probability": 0.5,
       "impact": 8.5,
-      "criticality": "high",
       "status": "in_progress",
       "lifecycle_phase": "treated",
       "treatment_plan": "mitigate",
@@ -510,14 +500,13 @@
       "downtime_hours": 24,
       "hourly_downtime_cost_xaf": 300000,
       "remediation_cost_xaf": 500000,
-      "mitigation_effectiveness": 0.9
+      "mitigation_effectiveness": 0.5
     },
     {
       "title": "Replica database reachable without network policy",
       "description": "db-replica-01 accepts connections from any pod in the cluster; no NetworkPolicy scopes it to the reporting service.",
       "probability": 0.35,
       "impact": 7.5,
-      "criticality": "high",
       "status": "open",
       "lifecycle_phase": "analyzed",
       "treatment_plan": "mitigate",
@@ -532,14 +521,13 @@
       "sle_xaf": 28000000,
       "aro": 0.3,
       "remediation_cost_xaf": 350000,
-      "mitigation_effectiveness": 0.9
+      "mitigation_effectiveness": 0.1
     },
     {
       "title": "Access review evidence expired for three controls",
       "description": "The quarterly access-review artefact answering A.5.15, A.5.18 and A.8.2 passed its expiry date eleven days ago.",
       "probability": 0.45,
       "impact": 6.0,
-      "criticality": "medium",
       "status": "open",
       "lifecycle_phase": "identified",
       "treatment_plan": "mitigate",
@@ -555,15 +543,14 @@
       "sle_xaf": 14000000,
       "aro": 0.5,
       "fines_xaf": 8000000,
-      "remediation_cost_xaf": 300000,
-      "mitigation_effectiveness": 0.95
+      "remediation_cost_xaf": null,
+      "mitigation_effectiveness": 0.0
     },
     {
       "title": "Mail relay permits unauthenticated internal relay",
       "description": "Hosts inside the corporate range can relay through the mail server without authenticating, enabling internal spoofing.",
       "probability": 0.4,
       "impact": 5.5,
-      "criticality": "medium",
       "status": "open",
       "lifecycle_phase": "identified",
       "treatment_plan": "mitigate",
@@ -577,15 +564,14 @@
       "asset": "mail-relay",
       "sle_xaf": 9000000,
       "aro": 0.4,
-      "remediation_cost_xaf": 250000,
-      "mitigation_effectiveness": 0.9
+      "remediation_cost_xaf": null,
+      "mitigation_effectiveness": 0.0
     },
     {
       "title": "Second web node missing from the patch baseline",
       "description": "web-prod-02 was built from an older image and is absent from the configuration baseline, so patch runs skip it silently.",
       "probability": 0.55,
       "impact": 7.0,
-      "criticality": "high",
       "status": "in_progress",
       "lifecycle_phase": "treated",
       "treatment_plan": "mitigate",
@@ -600,14 +586,13 @@
       "sle_xaf": 26000000,
       "aro": 0.5,
       "remediation_cost_xaf": 400000,
-      "mitigation_effectiveness": 0.9
+      "mitigation_effectiveness": 0.5
     },
     {
       "title": "Legacy reporting app has no owner",
       "description": "legacy-reporting still queries production data nightly. Its last named owner left the organisation in March.",
       "probability": 0.3,
       "impact": 5.0,
-      "criticality": "medium",
       "status": "open",
       "lifecycle_phase": "identified",
       "treatment_plan": "mitigate",
@@ -621,15 +606,14 @@
       "asset": "legacy-reporting",
       "sle_xaf": 7000000,
       "aro": 0.3,
-      "remediation_cost_xaf": 200000,
-      "mitigation_effectiveness": 0.7
+      "remediation_cost_xaf": null,
+      "mitigation_effectiveness": 0.0
     },
     {
       "title": "Branch Wi-Fi shares a flat network with finance",
       "description": "Guest and branch Wi-Fi terminate in the same VLAN as the finance workstations.",
       "probability": 0.35,
       "impact": 6.5,
-      "criticality": "medium",
       "status": "open",
       "lifecycle_phase": "analyzed",
       "treatment_plan": "mitigate",
@@ -645,14 +629,13 @@
       "sle_xaf": 16000000,
       "aro": 0.3,
       "remediation_cost_xaf": 900000,
-      "mitigation_effectiveness": 0.85
+      "mitigation_effectiveness": 0.1
     },
     {
       "title": "Staging cluster restored from a production snapshot",
       "description": "k8s-staging was seeded with a production database copy that still contains live customer records.",
       "probability": 0.5,
       "impact": 8.0,
-      "criticality": "high",
       "status": "open",
       "lifecycle_phase": "evaluated",
       "treatment_plan": "mitigate",
@@ -668,14 +651,13 @@
       "aro": 0.4,
       "fines_xaf": 18000000,
       "remediation_cost_xaf": 300000,
-      "mitigation_effectiveness": 0.95
+      "mitigation_effectiveness": 0.2
     },
     {
       "title": "No rate limiting on the portal authentication endpoint",
       "description": "The customer portal's login route accepts unlimited attempts per source address; credential stuffing would be undetected.",
       "probability": 0.55,
       "impact": 7.0,
-      "criticality": "high",
       "status": "open",
       "lifecycle_phase": "analyzed",
       "treatment_plan": "mitigate",
@@ -691,14 +673,13 @@
       "sle_xaf": 24000000,
       "aro": 0.5,
       "remediation_cost_xaf": 350000,
-      "mitigation_effectiveness": 0.9
+      "mitigation_effectiveness": 0.1
     },
     {
       "title": "Single administrator for the core database",
       "description": "One engineer holds the only administrative credential for db-core-01. Absence or departure stops recovery.",
       "probability": 0.25,
       "impact": 8.5,
-      "criticality": "high",
       "status": "open",
       "lifecycle_phase": "identified",
       "treatment_plan": "mitigate",
@@ -713,15 +694,14 @@
       "asset": "db-core-01",
       "sle_xaf": 36000000,
       "aro": 0.2,
-      "remediation_cost_xaf": 150000,
-      "mitigation_effectiveness": 0.9
+      "remediation_cost_xaf": null,
+      "mitigation_effectiveness": 0.0
     },
     {
       "title": "HR fleet disk encryption not verified",
       "description": "Full-disk encryption is configured by policy but compliance has never been reported from the endpoints themselves.",
       "probability": 0.3,
       "impact": 5.5,
-      "criticality": "medium",
       "status": "in_progress",
       "lifecycle_phase": "treated",
       "treatment_plan": "mitigate",
@@ -737,14 +717,13 @@
       "sle_xaf": 11000000,
       "aro": 0.25,
       "remediation_cost_xaf": 450000,
-      "mitigation_effectiveness": 0.85
+      "mitigation_effectiveness": 0.5
     },
     {
       "title": "Edge load balancer logs retained for seven days",
       "description": "Access logs roll after a week, below the ninety days the incident-response procedure assumes.",
       "probability": 0.4,
       "impact": 4.5,
-      "criticality": "low",
       "status": "open",
       "lifecycle_phase": "identified",
       "treatment_plan": "mitigate",
@@ -758,15 +737,14 @@
       "asset": "edge-lb",
       "sle_xaf": 5000000,
       "aro": 0.35,
-      "remediation_cost_xaf": 180000,
-      "mitigation_effectiveness": 0.9
+      "remediation_cost_xaf": null,
+      "mitigation_effectiveness": 0.0
     },
     {
       "title": "Third-party analytics script on the payment page",
       "description": "A vendor tag loads on the checkout page, placing an uncontrolled third party inside the cardholder data flow.",
       "probability": 0.3,
       "impact": 7.5,
-      "criticality": "high",
       "status": "open",
       "lifecycle_phase": "evaluated",
       "treatment_plan": "mitigate",
@@ -783,14 +761,13 @@
       "aro": 0.25,
       "fines_xaf": 15000000,
       "remediation_cost_xaf": 120000,
-      "mitigation_effectiveness": 0.98
+      "mitigation_effectiveness": 0.2
     },
     {
       "title": "Object store lifecycle policy deletes audit evidence",
       "description": "A cost-saving lifecycle rule expires objects after 180 days, including the evidence bucket referenced by the audit trail.",
       "probability": 0.35,
       "impact": 6.5,
-      "criticality": "medium",
       "status": "mitigated",
       "lifecycle_phase": "monitored",
       "treatment_plan": "mitigate",
@@ -813,7 +790,6 @@
       "description": "ledger-db has no agreed RTO or RPO, so restoration priority during an incident is decided in the moment.",
       "probability": 0.3,
       "impact": 8.0,
-      "criticality": "high",
       "status": "open",
       "lifecycle_phase": "identified",
       "treatment_plan": "mitigate",
@@ -828,8 +804,8 @@
       "asset": "ledger-db",
       "sle_xaf": 33000000,
       "aro": 0.25,
-      "remediation_cost_xaf": 200000,
-      "mitigation_effectiveness": 0.8
+      "remediation_cost_xaf": null,
+      "mitigation_effectiveness": 0.0
     }
   ],
   "incidents": [

@@ -39,6 +39,13 @@
       "loading": "Chargement…",
       "empty": "Aucune option",
       "noMatch": "Aucun résultat"
+    },
+    "orgExposure": {
+      "name": "Exposition de l'organisation",
+      "incidentLine": {
+        "one": "dont {count} incident ouvert : +{points} pt",
+        "other": "dont {count} incidents ouverts : +{points} pt"
+      }
     }
   },
   "risks": {
@@ -174,7 +181,8 @@
         "descriptionLong": "La description ne peut pas dépasser 5 000 caractères."
       },
       "assetsLabel": "Actifs concernés"
-    }
+    },
+    "scoreName": "Score P×I×C"
   },
   "statuses": {
     "open": "Ouvert",
@@ -224,6 +232,7 @@
     "failedToDownloadEvidence": "Échec du téléchargement de la preuve",
     "failedToDeleteEvidence": "Échec de la suppression de la preuve",
     "evidence_integrity_mismatch": "Vérification d'intégrité échouée : le fichier stocké ne correspond plus à son empreinte enregistrée. Le téléchargement a été refusé et une alerte d'intégrité a été émise.",
+    "evidence_superseded": "Cette version a déjà été remplacée par une version plus récente. Remplacez plutôt la version en vigueur.",
     "failedToCreateAsset": "Échec de la création de l'actif",
     "failedToUpdateAsset": "Échec de la mise à jour de l'actif",
     "failedToDeleteAsset": "Échec de la suppression de l'actif"
@@ -1298,7 +1307,6 @@
       "elapsedMin": "{m} min"
     },
     "score": {
-      "label": "Score d'exposition",
       "detail": "Détail",
       "of100": "/100",
       "delta": "{delta} pts en 30 j",
@@ -1385,10 +1393,10 @@
       "unavailable": "—"
     },
     "trend": {
-      "title": "Score d'exposition sur {count} mois",
+      "title": "Exposition de l'organisation sur {count} mois",
       "range": "de {from} à {to}",
       "building": "L'historique se construit jour après jour. Premier relevé : {date}.",
-      "aria": "Score d'exposition mensuel, de {from} en {fromMonth} à {to} en {toMonth}"
+      "aria": "Évolution mensuelle de l'exposition de l'organisation, de {from} en {fromMonth} à {to} en {toMonth}"
     },
     "matrix": {
       "title": "Matrice des risques",
@@ -1439,7 +1447,6 @@
     "exported": "Rapport au conseil généré",
     "exportFailed": "Le rapport n'a pas pu être généré",
     "kpi": {
-      "score": "Score d'exposition",
       "ale": "Exposition annualisée",
       "critical": "Risques critiques",
       "criticalUnit": "ouverts",
@@ -2400,7 +2407,9 @@
         "other": "{count} risques exportés en CSV"
       },
       "empty": "Aucun risque à exporter.",
-      "failed": "L’export a échoué : le registre n’a pas pu être lu en entier. Réessayez."
+      "failed": "L’export a échoué : le registre n’a pas pu être lu en entier. Réessayez.",
+      "inherentScore": "Score P×I×C inhérent (sur 30)",
+      "residualScore": "Score P×I×C résiduel (sur 30)"
     },
     "view": {
       "label": "Vues du registre",
@@ -2462,7 +2471,7 @@
     "col": {
       "id": "ID",
       "risk": "Risque",
-      "score": "Score",
+      "score": "Score P×I×C",
       "band": "Criticité",
       "status": "Statut",
       "owner": "Responsable",
@@ -2576,8 +2585,9 @@
         "one": "Probabilité {p}, {pName} ; impact {i}, {iName} ; {count} risque",
         "other": "Probabilité {p}, {pName} ; impact {i}, {iName} ; {count} risques"
       },
-      "markerAria": "{title} — score {score}, niveau {band}",
-      "truncated": "Matrice limitée aux {limit} premiers risques sur {total}. Affinez les filtres pour voir les autres."
+      "markerAria": "{title} — score P×I×C {score}, niveau {band}",
+      "truncated": "Matrice limitée aux {limit} premiers risques sur {total}. Affinez les filtres pour voir les autres.",
+      "markerTitle": "{title} — score P×I×C {score}"
     },
     "drawer": {
       "sections": "Sections du risque",
@@ -2594,8 +2604,8 @@
         "history": "Historique",
         "ownership": "Responsabilités et contrôles",
         "lifecycle": "Cycle de vie",
-        "score": "Détail du score",
-        "smart": "Score intelligent",
+        "score": "Détail du score P×I×C",
+        "smart": "Priorité (SmartScore)",
         "financial": "Financier",
         "cti": "Threat Intel (CTI)",
         "ai": "Plan de traitement IA"
@@ -2603,9 +2613,9 @@
       "probability": "Probabilité",
       "impact": "Impact",
       "levelSet": "{field} : niveau {level}",
-      "inherentScore": "Score inhérent",
+      "inherentScore": "Score P×I×C inhérent",
       "inherentAle": "ALE inhérente",
-      "residualScore": "Score résiduel",
+      "residualScore": "Score P×I×C résiduel",
       "status": "Statut",
       "owner": "Propriétaire",
       "unassigned": "Non assigné",
@@ -2653,5 +2663,67 @@
   },
   "dangerZone": {
     "deleteNotice": "Action irréversible après le délai de grâce. Un export est effectué automatiquement, tous les administrateurs sont notifiés, et vous disposez de {days} jours pour annuler."
+  },
+  "evidence": {
+    "provenance": {
+      "title": "Provenance et intégrité",
+      "assuranceColumn": "Assurance",
+      "assuranceLabel": "Assurance : {level}",
+      "levels": {
+        "high": "Élevée",
+        "substantial": "Substantielle",
+        "moderate": "Modérée",
+        "low": "Faible",
+        "minimal": "Minimale"
+      },
+      "levelHints": {
+        "high": "Le niveau le plus fort : tout le poids de la méthode de collecte, avec une signature vérifiée.",
+        "substantial": "Un cran sous le niveau le plus fort de l'échelle.",
+        "moderate": "Exploitable, mais un auditeur peut demander comment elle a été obtenue.",
+        "low": "Faible : attendez-vous à ce qu'un auditeur la conteste.",
+        "minimal": "Le niveau le plus faible, typique d'un téléversement manuel sans signature."
+      },
+      "scaleNote": "Cette échelle est propre à OpenRisk. Ce n'est pas un niveau de garantie eIDAS.",
+      "method": "Méthode de collecte",
+      "methods": {
+        "manual_upload": "Téléversement manuel",
+        "automated_collector": "Collecteur automatisé",
+        "api_pull": "Extraction par API",
+        "attestation": "Attestation"
+      },
+      "collector": "Collecteur",
+      "collectorKinds": {
+        "user": "Utilisateur",
+        "connector": "Connecteur",
+        "job": "Tâche planifiée"
+      },
+      "collectorUnknown": "Non renseigné",
+      "observation": "Période d'observation",
+      "observationRange": "du {from} au {to}",
+      "observationUnknown": "Non renseignée",
+      "fingerprint": "Empreinte",
+      "copyFingerprint": "Copier l'empreinte complète",
+      "fingerprintCopied": "Empreinte copiée",
+      "fingerprintCopyFailed": "Impossible de copier l'empreinte",
+      "integrityUnhashed": "Aucune empreinte enregistrée (fichier ancien).",
+      "integrityNone": "Aucun fichier joint, rien à empreinter.",
+      "signature": "Signature",
+      "signatureNone": "Non signée",
+      "signatureNoneHint": "Sans signature, l'assurance de cette preuve est abaissée.",
+      "signatureUnverified": "Signature présente, non vérifiée",
+      "signatureUnverifiedHint": "OpenRisk ne vérifie pas encore les signatures : elle ne compte donc que pour une partie de son poids.",
+      "signatureVerified": "Signature vérifiée",
+      "confidence": "Confiance",
+      "confidenceValue": "{percent} %",
+      "confidenceHint": "Confiance de base de la méthode de collecte, avant toute relecture.",
+      "download": "Télécharger le fichier",
+      "downloading": "Téléchargement…",
+      "downloadVerified": "Intégrité contrôlée : le fichier correspond à son empreinte enregistrée.",
+      "downloadUnverified": "Téléchargé sans contrôle d'intégrité : aucune empreinte n'a été enregistrée pour ce fichier.",
+      "integrityAlertTitle": "Alerte d'intégrité",
+      "derivation": "L'assurance part de la méthode de collecte, un niveau plus bas si la signature n'est pas vérifiée, deux niveaux plus bas sans signature.",
+      "methodUnknown": "Méthode inconnue"
+    },
+    "extendValidityDate": "Nouvelle date de validité"
   }
 }

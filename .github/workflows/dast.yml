@@ -23,9 +23,8 @@ on:
   # Not on every PR (#1289): DAST boots the whole stack and is advisory (D-082), so it
   # runs on every push to the long-lived branches, nightly and on demand.
   push:
-    # Not develop: its commits come only from the merge queue, which already ran this
-    # workflow on the same commit (#1291).
-    branches: [master, staging]
+    # develop again since the merge queue came off its ruleset on 2026-12-13 (#1660).
+    branches: [master, staging, develop]
   schedule:
     - cron: '41 2 * * *'
   workflow_dispatch:
@@ -35,7 +34,8 @@ permissions:
 
 concurrency:
   group: dast-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: true
+  # A running push is never cancelled; only superseded PR runs are (#1660).
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   zap-baseline:

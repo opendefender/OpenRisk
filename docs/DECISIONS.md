@@ -5,11 +5,189 @@ recommends, and surfaces these in the daily brief. Run `/decide` to clear them.
 
 ## Open
 
-No open decision on 2026-12-09.
+### D-145-open — Licences and verification copies for proprietary standards (#1479) · raised 2026-12-12
+**Raised by** — legal-counsel, #1479. Spends money, so it is the owner's call.
+
+**Question** — Do we buy or ask for any of these? The catalogue ships under D-145 option B
+either way. None of this blocks #1479.
+1. **One single-user copy of ISO/IEC 27001:2022 (and 27002:2022)**, so a reviewer can run the
+   D-145 6-word check on the ISO rewrite. Without it, the ISO catalogue stays `Review:
+   unreviewed`. One copy is roughly a hundred-odd euros (AFNOR or ISO store). That is not a
+   licence to redistribute.
+2. **AICPA permission** to show the TSC criteria word for word (AICPA copyright permissions).
+   It may carry a fee.
+3. **ISO or national-body (AFNOR/NBN) licence** to show Annex A control text in the product.
+   Commercial, likely a recurring fee.
+4. **PCI SSC licence** (already open under D-057 option B).
+5. **Counsel opinion** on shipping the full ordered set of 93 Annex A titles (EU database
+   right / compilation). Low cost, recommended before the first enterprise sale in the EU.
+
+**Recommendation** — 1 yes, it is cheap and lets the ISO review close. 5 yes. 2–4 not now:
+option B serves customers, who bring their own copy of the standard. Revisit if auditors or
+customers ask for the official text in the product. A cheaper route that needs no licence:
+let a tenant paste text from its own licensed copy into its own controls.
+
+**Cost of delay** — Low. Option B ships without any of these.
 
 ---
 
 ## Resolved
+
+### D-150 — Scheduled self-hosted backups: nightly 02:00 UTC, age encryption, a push command, no Helm backup in V1 (#1629) · decided 2026-12-12
+**Decided (agent, 2026-12-12)** — #1629 cites "D-142", the #320 decision now numbered D-144
+(D-142 is the pull deployer's token, #1246). These are its backup choices in detail, recorded
+here under D-150 (D-143 is ADR 0014, #1544).
+`scripts/backup.sh` made a good archive that nothing ran, pruned or sent anywhere.
+
+**Options**
+1. Schedule: a systemd timer, a cron file, or a container with its own cron in the compose stack.
+2. Encryption: none, GPG, or age.
+3. Off-site: one provider wired in (S3, B2...), or a command the operator supplies.
+4. Kubernetes: a Helm CronJob now, or nothing scheduled in V1 and a documented manual dump.
+
+**Choice** — a systemd timer at 02:00 UTC with `Persistent=true`, falling back to
+`/etc/cron.d/openrisk-backup`, installed by `scripts/backup-schedule.sh` (one schedule at a
+time), running as the clone's owner, never as root. Local retention 30 days, the 3 newest always kept, pruned only after a success. age
+(BSD-3-Clause, no cost, one static binary) encrypts when `BACKUP_AGE_RECIPIENT` is set; the
+archive is piped into age, so no clear archive file is written (the dump and keys are staged
+in clear in an owner-only work directory during the run, removed after it). The off-site copy is
+`BACKUP_PUSH_CMD`, any command, refused unless the archive is encrypted. `backups/.last-success`
+is written after verification and push, and `scripts/backup-status.sh` fails past 26 hours.
+No Helm backup in V1: the dead `backup:` values are removed and `docs/KUBERNETES_DEPLOYMENT.md`
+says what to dump by hand.
+**Reason** — a timer needs no new image and survives a reboot; age has no keyring to manage
+and a public key is all the server holds, so a stolen server cannot decrypt its own backups;
+a command keeps the provider choice (#1591, the owner's) free of code; a Helm CronJob would
+ship an unrehearsed restore path for an install base that does not yet exist.
+**Residual** — whoever can write the clone (its scripts, `deploy/selfhost/backup.env`, the
+compose file) decides what the job runs, as the clone's owner. That owner is in the `docker`
+group, which is root-equivalent on the host: the job adds no privilege that user lacked, and
+it is never run as root on a clone someone else can edit (devsecops, #1629). `backup.env` is
+refused when group or others can write it. Whoever is root on the server can still read the
+clear data from the live database: encryption protects the copies, not the host. Losing the
+private key loses every encrypted backup.
+**Overturn** — unset `BACKUP_AGE_RECIPIENT` and `BACKUP_PUSH_CMD`, or
+`sudo scripts/backup-schedule.sh uninstall`.
+### D-146 — A completed audit is a record: reopening stays, but never lifts the evidence seal (#1644) · decided 2026-12-12
+**Decided (agent, 2026-12-12)** — #1644. Tenant-scoped data rule on the audit and compliance
+modules, recorded under D-089 so the owner can overturn it. It closes the known gap named in
+the evidence-seal decision D-148 (#1627, PR #1646; first recorded as "D-142", the id the pull
+deployer holds on `develop`).
+
+**Question** — may a completed audit be reopened, and what may happen to it afterwards, so that
+evidence an auditor relied on cannot be rewritten after the fact?
+
+**Options**
+1. Forbid every exit from `completed`. Strongest, but a wrong summary or a late-found
+   correction then needs a new audit, and users will work around it by deleting and recreating
+   (which is the thing we are closing).
+2. Keep reopening as today (clears `completed_at`). The seal is lifted the moment it is used.
+   This is the gap.
+3. Keep reopening, but a completed audit is locked: reopening keeps `completed_at`, and an
+   audit that has ever been completed cannot be cancelled, deleted or re-targeted to another
+   framework.
+
+**Choice** — 3. Lock = `completed_at IS NOT NULL`. Refused with `ErrConflict`, reason
+`audit_locked` (HTTP 409): delete, status `cancelled` or `planned`, any change of
+`framework_id` (including clearing it). Allowed: reopen to `in_progress` (which seals every
+linked proof, a stricter seal than `completed`), edit of title, auditor, scope, summary,
+score; completing again re-stamps `completed_at` forward. The controls and the framework under
+a sealing link cannot be soft-deleted either: `DeleteControl` and `DeleteFramework` refuse with
+`evidence_sealed` (409) when a non-deleted control holds a sealing link, through a tenant-pinned
+`ListSealsByControls` using the same joins as `ListSeals`.
+**Reason** — the auditor's trust rests on "what I saw is what is still there". Reopening
+costs nothing to that, because `in_progress` seals too, and the cancel → edit → re-complete
+loop is closed because cancel is refused, so proof cannot be edited between two completions.
+Refusing reopen outright (option 1) buys no extra safety and pushes users to delete. No
+migration: the lock is derived from an existing column, and rows already reopened (NULL
+`completed_at`) stay editable, which is stated rather than hidden.
+**Consequence** — until #1644 ships, no claim calls evidence immutable. After it ships the
+claim is still bounded by the privileged organisation purge (D-141), which is not subject to the
+seal.
+
+### D-144 — Backup, restore scope, RPO/RTO targets and evidence sealing for the launch gate (#320) · decided 2026-12-11
+**Numbering** — refined as "D-142", the id #1246 took on `develop` the next day. The issues of
+#320 (#1626 to #1631, #1644, #1456, #1591) that cite "D-142" for backup, sealing or the sweep
+mean this decision. Its parts are recorded in detail as D-148 (seal, #1627), D-149 (a rejected
+file's new version, #1626) and D-150 (scheduled backups, #1629).
+**Decided (po-openrisk, 2026-12-11, D-089)** — #320 is split into #1626 to #1631. Nothing here
+spends money or is irreversible: the off-site storage and VPS cost is the owner's under D-137
+and is bought through #1591; the code is provider-agnostic.
+
+1. **Targets, not guarantees.** RPO **24 hours** (nightly backup), RTO **8 hours** for a
+   whole-instance loss, on the single-VPS hosted launch and on self-hosted installs following
+   the runbook. #488 replaces the RTO target with a measured time; until a dated restore report
+   exists the claim row stays `PARTIAL`. Backup retention 30 days, the 3 newest always kept.
+   Out of V1: multi-region, point-in-time recovery (WAL archiving).
+2. **Restore is whole-instance only.** A per-tenant restore into a live database can overwrite
+   or mix two tenants' rows, so it is not offered. The restore drill (#1630) runs in a throwaway
+   project and never touches the live stack.
+3. **Backups are encrypted with `age` before leaving the machine**, and the off-site push is a
+   provider-agnostic command (`BACKUP_PUSH_CMD`), so the provider chosen in #1591 needs no code
+   change. `age` is a command-line tool of the operator, not a Go dependency.
+4. **Helm backup is not provided in V1.** `backup:` in `helm/openrisk/values.yaml` and
+   `helm/values-prod.yaml` describes a schedule no template implements; #1629 removes it.
+5. **Evidence is sealed** when it is linked to a control of a framework that has a
+   `ComplianceAudit` of the same tenant in `in_progress` or `completed`. Derived on read, never
+   stored. Sealed evidence cannot be deleted, edited or unlinked from that control; it can be
+   reviewed, linked further, downloaded and replaced by a new version (#1627, #1626).
+6. **A periodic integrity sweep is in scope of #320**, every 24 hours, `0` disables (#1628).
+   This answers question 2 of #1456; WORM / object-lock storage and retention stay with #380.
+
+**Options considered** — RPO 1 hour with WAL archiving (rejected for V1: needs a second
+storage target and a restore path nobody has timed); per-tenant restore (rejected, point 2);
+sealing at upload (rejected: it would block correcting a wrong file before any audit starts).
+
+**Overturn by** — the owner, in `/decide`. A measured restore slower than 8 hours reopens point 1.
+
+**Raised by** — refinement of #320 on 2026-12-11. Related: #488, #1591, #380, #1456, #1450.
+
+### D-143 — Authorization model: roles on a fixed permission list, granted to members or flat groups, resolved on the server (#1544, ADR 0014) · decided 2026-12-12
+**Decided (agent, 2026-12-12)** — #1544, design of #227's RBAC half. Auth and tenant
+isolation design, recorded under D-089 so the owner can overturn it. The full design is
+`docs/adr/0014-authorization-model-roles-groups-grants.md`.
+
+**Question** — how an administrator grants access step by step, to one person or to a
+group, from roles built on a fixed list of permissions, without anyone becoming an
+administrator by accident.
+
+**Options**
+- **a — keep one role per member and add more presets.** Smallest change; still all or
+  nothing for administration, still one preset per member, still 15 minutes before a
+  demotion bites.
+- **b — grants of roles to members and flat groups, resolved on the server (chosen).**
+  Six tenant-scoped tables with composite foreign keys, system roles in code, custom roles
+  per tenant, eight escalation rules in the use cases (membership status changes
+  included), server-side resolution with a per-tenant epoch cache, expand then contract
+  over two releases.
+- **c — a policy engine (ABAC, OPA or Cedar).** Covers resource scopes and attributes, but
+  adds a dependency and a policy language nobody in a tenant can read, for needs no
+  customer has stated yet.
+
+**Reason** — b gives what the owner asked (step-by-step grants, groups, a fixed list,
+no accidental administrator) with guards a test can break one by one, and keeps the
+catalog and presets that already gate the routes. c stays possible later on top of the
+same grants (ADR 0014 D9).
+
+**Sub-decisions**
+- No wildcard: `*` is never a key and never granted; `administrator` is the full catalog.
+- The owner (`root`) holds every key without a grant and no grant operation targets them.
+- A personal access token is refused on grant-management, member-status and invitation
+  routes, and elsewhere carries only its scopes intersected with its owner's resolved keys
+  (GHSA-92r7-7fhw-45gg stays fixed).
+- The boot backfill runs once per tenant; until the contract release, grants and the
+  legacy `role`/`business_role` columns are mirrored both ways in the same transaction.
+- Amended on 2026-12-12 after the devsecops review of #1544 (4 HIGH, 2 MEDIUM): PAT
+  scope intersection, membership lifecycle as a grant operation, cache rules, single-run
+  backfill and two-way mirror, subset rule on revocation, member-scoped foreign keys.
+- The legacy `/rbac` model is retired in release N; the destructive drop of the legacy
+  tables and columns waits for release N+1 and an owner-visible clean parity report.
+
+**Numbering** — the slices #1534 to #1543 were filed citing "D-131", which #1520 had
+already used. They are corrected to D-143.
+
+**Not covered** — ABAC, resource-scoped and time-bound grants, nested groups, IdP and SCIM
+group mapping, service accounts, organisation hierarchy, ownership transfer (#227).
 
 ### D-142 — The pull deployer's GitHub token: read:packages, plus repo_deployment and nothing else (#1246) · decided 2026-12-12
 **Decided (agent, 2026-12-12)** — #1246 asks for two things that pull against each other:

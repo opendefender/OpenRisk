@@ -14,7 +14,7 @@ import { useMemo, useState } from 'react';
 import { useI18n } from '../../hooks/useI18n';
 import { chart, type MatrixBucket } from '../../shared/ds';
 import { critColor, softFill } from '../../shared/riskColors';
-import { formatScore } from './riskFormat';
+import { formatScore, formatScoreOf30 } from './riskFormat';
 import { LEVELS, cellCrit, impactLevel, probabilityLevel } from './riskLevels';
 import type { UiRisk } from './riskMap';
 
@@ -131,10 +131,14 @@ export function RiskMatrixPanel({
                             key={r.id}
                             type="button"
                             onClick={() => onOpen(r.id)}
-                            title={r.name}
+                            // The chip is too small for the scale; the tooltip says it.
+                            title={t('riskRegister.matrix.markerTitle', {
+                              title: r.name,
+                              score: formatScoreOf30(locale, r.score),
+                            })}
                             aria-label={t('riskRegister.matrix.markerAria', {
                               title: r.name,
-                              score: formatScore(locale, r.score),
+                              score: formatScoreOf30(locale, r.score),
                               band: r.bandKnown
                                 ? t(`risks.band.${r.crit}`)
                                 : t('risks.band.unknown'),
@@ -216,7 +220,7 @@ export function RiskMatrixPanel({
                   </span>
                   <span className="flex-1 min-w-0 truncate text-[13px] text-ink">{r.name}</span>
                   <span className="mono text-[12px] font-semibold text-ink">
-                    {formatScore(locale, r.score)}
+                    {formatScoreOf30(locale, r.score)}
                   </span>
                 </button>
               </li>

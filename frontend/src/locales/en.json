@@ -39,6 +39,13 @@
       "loading": "Loading…",
       "empty": "No option",
       "noMatch": "No match"
+    },
+    "orgExposure": {
+      "name": "Organisation exposure",
+      "incidentLine": {
+        "one": "incl. {count} open incident: +{points} pt",
+        "other": "incl. {count} open incidents: +{points} pt"
+      }
     }
   },
   "risks": {
@@ -174,7 +181,8 @@
         "descriptionLong": "The description cannot exceed 5,000 characters."
       },
       "assetsLabel": "Affected assets"
-    }
+    },
+    "scoreName": "P×I×C score"
   },
   "statuses": {
     "open": "Open",
@@ -224,6 +232,7 @@
     "failedToDownloadEvidence": "Failed to download evidence",
     "failedToDeleteEvidence": "Failed to delete evidence",
     "evidence_integrity_mismatch": "Integrity check failed: the stored file no longer matches its recorded fingerprint. The download was refused and an integrity alert was raised.",
+    "evidence_superseded": "This version has already been replaced by a newer one. Replace the current version instead.",
     "failedToCreateAsset": "Failed to create asset",
     "failedToUpdateAsset": "Failed to update asset",
     "failedToDeleteAsset": "Failed to delete asset"
@@ -1298,7 +1307,6 @@
       "elapsedMin": "{m} min"
     },
     "score": {
-      "label": "Exposure score",
       "detail": "Details",
       "of100": "/100",
       "delta": "{delta} pts in 30 d",
@@ -1385,10 +1393,10 @@
       "unavailable": "—"
     },
     "trend": {
-      "title": "Exposure score over {count} months",
+      "title": "Organisation exposure over {count} months",
       "range": "from {from} to {to}",
       "building": "The history builds up day by day. First reading: {date}.",
-      "aria": "Monthly exposure score, from {from} in {fromMonth} to {to} in {toMonth}"
+      "aria": "Monthly organisation exposure, from {from} in {fromMonth} to {to} in {toMonth}"
     },
     "matrix": {
       "title": "Risk matrix",
@@ -1439,7 +1447,6 @@
     "exported": "Board report generated",
     "exportFailed": "The report could not be generated",
     "kpi": {
-      "score": "Exposure score",
       "ale": "Annualised exposure",
       "critical": "Critical risks",
       "criticalUnit": "open",
@@ -2400,7 +2407,9 @@
         "other": "{count} risks exported as CSV"
       },
       "empty": "No risk to export.",
-      "failed": "Export failed: the register could not be read in full. Please retry."
+      "failed": "Export failed: the register could not be read in full. Please retry.",
+      "inherentScore": "Inherent P×I×C score (out of 30)",
+      "residualScore": "Residual P×I×C score (out of 30)"
     },
     "view": {
       "label": "Register views",
@@ -2462,7 +2471,7 @@
     "col": {
       "id": "ID",
       "risk": "Risk",
-      "score": "Score",
+      "score": "P×I×C score",
       "band": "Criticality",
       "status": "Status",
       "owner": "Owner",
@@ -2576,8 +2585,9 @@
         "one": "Probability {p}, {pName}; impact {i}, {iName}; {count} risk",
         "other": "Probability {p}, {pName}; impact {i}, {iName}; {count} risks"
       },
-      "markerAria": "{title} — score {score}, level {band}",
-      "truncated": "Matrix limited to the first {limit} risks of {total}. Narrow the filters to see the others."
+      "markerAria": "{title} — P×I×C score {score}, level {band}",
+      "truncated": "Matrix limited to the first {limit} risks of {total}. Narrow the filters to see the others.",
+      "markerTitle": "{title} — P×I×C score {score}"
     },
     "drawer": {
       "sections": "Risk sections",
@@ -2594,8 +2604,8 @@
         "history": "History",
         "ownership": "Responsibilities and controls",
         "lifecycle": "Lifecycle",
-        "score": "Score working",
-        "smart": "Smart score",
+        "score": "P×I×C score working",
+        "smart": "Priority (SmartScore)",
         "financial": "Financial",
         "cti": "Threat Intel (CTI)",
         "ai": "AI treatment plan"
@@ -2603,9 +2613,9 @@
       "probability": "Probability",
       "impact": "Impact",
       "levelSet": "{field}: level {level}",
-      "inherentScore": "Inherent score",
+      "inherentScore": "Inherent P×I×C score",
       "inherentAle": "Inherent ALE",
-      "residualScore": "Residual score",
+      "residualScore": "Residual P×I×C score",
       "status": "Status",
       "owner": "Owner",
       "unassigned": "Unassigned",
@@ -2653,5 +2663,67 @@
   },
   "dangerZone": {
     "deleteNotice": "Irreversible once the grace period ends. An export is made automatically, every administrator is notified, and you have {days} days to cancel."
+  },
+  "evidence": {
+    "provenance": {
+      "title": "Provenance and integrity",
+      "assuranceColumn": "Assurance",
+      "assuranceLabel": "Assurance: {level}",
+      "levels": {
+        "high": "High",
+        "substantial": "Substantial",
+        "moderate": "Moderate",
+        "low": "Low",
+        "minimal": "Minimal"
+      },
+      "levelHints": {
+        "high": "The strongest level: the full weight of the collection method, with a verified signature.",
+        "substantial": "One level below the top of the scale.",
+        "moderate": "Usable, but an auditor may ask how it was obtained.",
+        "low": "Weak: expect an auditor to challenge it.",
+        "minimal": "The weakest level, typical of a manual upload without a signature."
+      },
+      "scaleNote": "This scale is internal to OpenRisk. It is not an eIDAS level of assurance.",
+      "method": "Collection method",
+      "methods": {
+        "manual_upload": "Manual upload",
+        "automated_collector": "Automated collector",
+        "api_pull": "API pull",
+        "attestation": "Attestation"
+      },
+      "collector": "Collector",
+      "collectorKinds": {
+        "user": "User",
+        "connector": "Connector",
+        "job": "Scheduled job"
+      },
+      "collectorUnknown": "Not recorded",
+      "observation": "Observation period",
+      "observationRange": "{from} to {to}",
+      "observationUnknown": "Not recorded",
+      "fingerprint": "Fingerprint",
+      "copyFingerprint": "Copy the full fingerprint",
+      "fingerprintCopied": "Fingerprint copied",
+      "fingerprintCopyFailed": "Could not copy the fingerprint",
+      "integrityUnhashed": "No fingerprint recorded (legacy file).",
+      "integrityNone": "No file attached, nothing to fingerprint.",
+      "signature": "Signature",
+      "signatureNone": "Not signed",
+      "signatureNoneHint": "Without a signature, the assurance of this evidence is lowered.",
+      "signatureUnverified": "Signature present, not verified",
+      "signatureUnverifiedHint": "OpenRisk does not verify signatures yet, so it only counts for part of its weight.",
+      "signatureVerified": "Signature verified",
+      "confidence": "Confidence",
+      "confidenceValue": "{percent} %",
+      "confidenceHint": "Base confidence of the collection method, before any review.",
+      "download": "Download the file",
+      "downloading": "Downloading…",
+      "downloadVerified": "Integrity checked: the file matches its recorded fingerprint.",
+      "downloadUnverified": "Downloaded without an integrity check: no fingerprint was recorded for this file.",
+      "integrityAlertTitle": "Integrity alert",
+      "derivation": "Assurance starts from the collection method, one level lower when the signature is not verified, two levels lower without a signature.",
+      "methodUnknown": "Unknown method"
+    },
+    "extendValidityDate": "New validity date"
   }
 }

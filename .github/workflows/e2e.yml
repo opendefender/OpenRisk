@@ -10,9 +10,9 @@ on:
   merge_group:
     types: [checks_requested]
   push:
-    # Not develop: its commits come only from the merge queue, which already ran this
-    # workflow on the same commit (#1291).
-    branches: [master, staging]
+    # develop again since the merge queue came off its ruleset on 2026-12-13 (#1660).
+    # merge_group stays, so turning the queue back on needs no change here.
+    branches: [master, staging, develop]
   pull_request:
     branches: [master, develop, staging]
   schedule:
@@ -23,7 +23,8 @@ concurrency:
   # The event is part of the key so a push to master cannot cancel the nightly
   # full-suite run on the same ref.
   group: e2e-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: true
+  # A running push is never cancelled; only superseded PR runs are (#1660).
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   # ==================== PR-BLOCKING E2E (chromium + Mobile Chrome) ============

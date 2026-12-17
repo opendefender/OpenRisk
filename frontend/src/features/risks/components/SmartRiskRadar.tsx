@@ -64,7 +64,7 @@ export function SmartRiskRadar({ data, lang }: { data: SmartRiskScore; lang: Loc
         </div>
         <div className="min-w-0">
           <div className="text-[11px] font-semibold uppercase tracking-[.04em] text-ink-muted mb-1">
-            {tr('Score de risque intelligent', 'Smart risk score')}
+            {tr('Priorité (SmartScore)', 'Priority (SmartScore)')}
           </div>
           <div className="text-[13px] font-semibold capitalize" style={{ color: accent }}>
             {data.criticality}
@@ -91,8 +91,8 @@ export function SmartRiskRadar({ data, lang }: { data: SmartRiskScore; lang: Loc
         size={240}
         formatValue={(v) => `${v}%`}
         ariaLabel={tr(
-          'Contribution de chaque facteur au score de risque intelligent, en pourcentage',
-          'Each factor\u2019s contribution to the smart risk score, as a percentage',
+          'Contribution de chaque facteur à la priorité (SmartScore), en pourcentage',
+          'Each factor\u2019s contribution to the priority (SmartScore), as a percentage',
         )}
       />
 
