@@ -33,52 +33,32 @@ let a tenant paste text from its own licensed copy into its own controls.
 
 ## Resolved
 
-### D-147 — `/work` picks its issue, queues its own PR for develop and proposes the next one (#1652) · decided 2026-12-13
-**Decided (owner, 2026-12-13)** — "Donnons plus de compétences à l'agent PO : quand je lance
-/work, il choisit l'issue appropriée ; quand il finit, il crée une PR et la met dans la queue
-pour develop, et il dit directement sur quelle issue enchaîner ; si je dis oui, il lance la
-suite dans une nouvelle session." Asked how the queue entry should happen, the owner chose the
-local guarded script over a manual `gh` command and over restoring the Merge workflow, and a
-new terminal window over a headless session.
+### D-151 — Organisation score: severity-graded incident pressure and a critical-incident floor at medium (#1665) · decided 2026-12-16
+**Decided (agent, 2026-12-16)** — #1665, ADR 0016. Score model change under D-089, so the
+owner can overturn it. `pkg/scoring` (Risk.Score) and SmartScore are untouched.
 
-**What changes** (#1652)
-1. `/work` with no number: `scripts/work/next.mjs` ranks the workable issues, `po-openrisk`
-   picks one and says why.
-2. After review PASS and green required checks, `/work` runs
-   `node scripts/merge/enqueue.mjs --pr <pr>` from the owner's session. Outside a verified
-   GitHub App installation token the script runs in local mode:
-   - the bot statuses of the deleted review workflows are replaced by the **Review** line of
-     the latest report written by the enqueuing account itself, each PASS citing at least 12
-     characters of the head commit;
-   - devsecops' PASS is required unless the diff is prose or translations only (`docs/`, root
-     `*.md` but `CLAUDE.md`, locales, agent memory) and the issue is not `area:backend`,
-     `area:infra` or `type:security`;
-   - a PR that changes the gate or its rules (`scripts/merge|review|board`, `.claude/hooks`,
-     `.claude/settings*`, `.github/`) is refused: the owner merges it by hand;
-   - the script refuses to run when its own gate code differs from `origin/develop`, so a
-     branch cannot loosen the conditions that judge it;
-   - `--all` is refused.
-   The other conditions of `conditions.mjs` hold, except Risk class and Red gate, whose
-   workflows were deleted on 2026-11-06: the devsecops floor stands in for them. The kill
-   switch is the repository variable `AUTOMERGE_ENABLED`, read from GitHub in both modes, and
-   `guard-bash.sh` blocks a session from writing it. The enqueue pins the judged head commit,
-   and the merge queue re-runs the required checks on the merged result.
-3. At the end, `/work` proposes the next issue (script + PO), asks, and on yes opens a new
-   terminal window running `claude "/work <n>"`.
+**Question** — One open incident barely moves the tenant score (a `high` one adds 1.2/100,
+and the factor can never lift a tenant out of `low`). How should open incidents weigh?
 
-**Overturns** — the merge part of the 2026-11-06 call ("automation off; the owner reviews and
-merges") for `develop` only; D-092 and D-095 "only the bot enqueues / only the bot's statuses
-count" for the local mode; CLAUDE.md "Never merge a PR" now reads "never by hand".
-**Unchanged** — no bot workflow comes back; nothing runs outside a session the owner opened;
-merging by hand and raw enqueue mutations stay blocked by `guard-bash.sh`; `staging` and
-`master` stay the owner's (D-101, D-105).
-**Known limits** — the review line is written by the session that did the work, under the
-owner's account, so the local mode trusts that session's own review agents; the required
-checks and the queue's re-run are the independent gate. The hook rules are pattern matches on
-shell commands, not permissions: a script written to disk with the file tools is not read by
-them, and the owner's token stays admin. Switch it off with
-`gh variable set AUTOMERGE_ENABLED -b false -R opendefender/OpenRisk` (the owner, by hand).
-Numbered D-147: D-143 to D-146 are taken on open branches.
+**Options**
+- Q1: keep critical-vs-rest · grade the four severities · add an age dimension.
+- Q2: points only · one floor on the band · floor plus escalation.
+- Q3: raise the 0.15 weight · keep it with the floor · move incidents out of the score.
+
+**Choice**
+- `incident_pressure = clamp(2·low + 8·medium + 20·high + 50·critical)` over incidents
+  that are `open`, `in_progress` or `investigating`; weight stays 0.15. `in_progress` is
+  what the incident API writes for work under way, and 2.2 did not count it (the Action
+  Center already does, #902).
+- Any open critical incident holds the displayed tenant score at 25.0 or above (band
+  `medium`), shown as its own breakdown line `critical_incident_floor`. Never applied
+  without incident data or to a tenant that is not measured.
+- `FormulaVersion` 2.2 → 2.3; stored snapshots keep their version.
+
+**Reason** — With weight 0.15 points alone can never move a band, so a floor is the only
+fix that answers the complaint, and it is one sentence to explain. Moving weight changes
+every tenant's number for a problem the floor solves; removing incidents blinds the score.
+Age and escalating floors are deferred until pilot feedback. No regulatory claim: #1672.
 
 ### D-150 — Scheduled self-hosted backups: nightly 02:00 UTC, age encryption, a push command, no Helm backup in V1 (#1629) · decided 2026-12-12
 **Decided (agent, 2026-12-12)** — #1629 cites "D-142", the #320 decision now numbered D-144

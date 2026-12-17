@@ -221,9 +221,12 @@ type TenantInput struct {
 	CriticalVulnerabilities int
 	HasVulnData             bool
 
-	// OpenIncidents / CriticalOpenIncidents describe live pressure.
-	OpenIncidents         int
-	CriticalOpenIncidents int
+	// Open incidents (status open, in_progress or investigating) by severity
+	// describe live pressure. Resolved and closed incidents are not counted.
+	OpenLowIncidents      int
+	OpenMediumIncidents   int
+	OpenHighIncidents     int
+	OpenCriticalIncidents int
 	HasIncidentData       bool
 
 	MitigationEffectiveness float64
@@ -253,9 +256,11 @@ func ComputeTenant(in TenantInput, at time.Time) Result {
 			available: in.HasVulnData,
 		},
 		{
-			key:       FactorIncidentPressure,
-			weight:    tenantWeights[FactorIncidentPressure],
-			raw:       incidentPressure(in.OpenIncidents, in.CriticalOpenIncidents),
+			key:    FactorIncidentPressure,
+			weight: tenantWeights[FactorIncidentPressure],
+			raw: incidentPressure(
+				in.OpenLowIncidents, in.OpenMediumIncidents, in.OpenHighIncidents, in.OpenCriticalIncidents,
+			),
 			available: in.HasIncidentData,
 		},
 	}
@@ -270,8 +275,11 @@ func ComputeTenant(in TenantInput, at time.Time) Result {
 		"applicable_controls":      in.ApplicableControls,
 		"kev_vulnerabilities":      in.KEVVulnerabilities,
 		"critical_vulnerabilities": in.CriticalVulnerabilities,
-		"open_incidents":           in.OpenIncidents,
-		"critical_open_incidents":  in.CriticalOpenIncidents,
+		"open_incidents":           nonNegative(in.OpenLowIncidents) + nonNegative(in.OpenMediumIncidents) + nonNegative(in.OpenHighIncidents) + nonNegative(in.OpenCriticalIncidents),
+		"open_low_incidents":       in.OpenLowIncidents,
+		"open_medium_incidents":    in.OpenMediumIncidents,
+		"open_high_incidents":      in.OpenHighIncidents,
+		"critical_open_incidents":  in.OpenCriticalIncidents,
 	}
 
 	result := finish(ScopeTenant, inherent, in.MitigationEffectiveness, at, inputs, breakdown)
@@ -284,8 +292,56 @@ func ComputeTenant(in TenantInput, at time.Time) Result {
 	if !riskMeasured && !controlsMeasured {
 		result.Measured = false
 		result.ReasonI18nKey = ReasonNoData
+		return result
+	}
+
+	if in.HasIncidentData && in.OpenCriticalIncidents > 0 {
+		applyCriticalIncidentFloor(&result)
 	}
 	return result
+}
+
+// CriticalIncidentFloor is the lowest displayed tenant score while a critical
+// incident is open (#1665, ADR 0016): the bottom of the medium band. With weight
+// 0.15 the incident factor can add at most 15 points, so on its own it can never
+// lift a tenant out of "low"; an organisation handling a critical incident is not
+// at low exposure, whatever the rest of its posture says.
+const CriticalIncidentFloor = BandMediumFloor
+
+// applyCriticalIncidentFloor lifts the displayed value to CriticalIncidentFloor
+// when it sits below it, and says so in the breakdown.
+//
+// The floor holds for both readings: the inherent score is lifted, and the
+// mitigation credit cannot take the residual (the displayed value) back below
+// it. The breakdown explains the inherent score, so the floor line carries the
+// points added to the inherent value; its Raw is the floor itself and its Weight
+// is 0 because it is not a weighted factor. A value already at or above the
+// floor is left alone and gets no line: nothing was adjusted.
+func applyCriticalIncidentFloor(r *Result) {
+	if r.Residual >= CriticalIncidentFloor {
+		return
+	}
+	lift := 0.0
+	if r.Inherent < CriticalIncidentFloor {
+		lift = Round1(CriticalIncidentFloor - r.Inherent)
+		r.Inherent = CriticalIncidentFloor
+		r.InherentBand = BandFor(r.Inherent)
+	}
+	r.Residual = CriticalIncidentFloor
+	r.ResidualBand = BandFor(r.Residual)
+	r.Value = r.Residual
+	r.Band = r.ResidualBand
+	r.BandLabelI18nKey = r.Band.I18nKey()
+
+	r.Inputs["critical_incident_floor"] = CriticalIncidentFloor
+	r.Breakdown = append(r.Breakdown, Factor{
+		Key:          FactorCriticalIncidentFloor,
+		Weight:       0,
+		Raw:          CriticalIncidentFloor,
+		Contribution: lift,
+		LabelI18nKey: FactorCriticalIncidentFloor.I18nKey(),
+		Available:    true,
+	})
 }
 
 // ---------------------------------------------------------------------------
@@ -356,15 +412,19 @@ func vulnerabilityPressure(open int, maxCVSS float64) float64 {
 	return Clamp(0.7*severity + 0.3*volume)
 }
 
-// incidentPressure: open incidents, with critical ones weighted heavily.
-func incidentPressure(open, criticalOpen int) float64 {
-	if open < 0 {
-		open = 0
+// incidentPressure grades open incidents by severity (#1665, ADR 0016): a low
+// incident 2 points, medium 8, high 20, critical 50. Two open critical incidents
+// saturate the factor. A medium incident keeps the 8 points every open incident
+// had under FormulaVersion 2.2.
+func incidentPressure(low, medium, high, critical int) float64 {
+	return Clamp(float64(2*nonNegative(low) + 8*nonNegative(medium) + 20*nonNegative(high) + 50*nonNegative(critical)))
+}
+
+func nonNegative(n int) int {
+	if n < 0 {
+		return 0
 	}
-	if criticalOpen < 0 {
-		criticalOpen = 0
-	}
-	return Clamp(float64(open)*8 + float64(criticalOpen)*20)
+	return n
 }
 
 func boolRaw(b bool) float64 {

@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/opendefender/openrisk/internal/domain"
+	"github.com/opendefender/openrisk/internal/domain/scoring"
 )
 
 // memSnapshots is an in-memory SnapshotStore keyed like the real table.
@@ -218,4 +219,34 @@ func TestScoreHistory_NoQuarterBaseline(t *testing.T) {
 	out, err := h.Execute(context.Background(), tenant, 12)
 	require.NoError(t, err)
 	assert.Nil(t, out.QuarterBaseline)
+}
+
+// #1665 — a snapshot stored under FormulaVersion 2.2 is read back unchanged and
+// keeps its version; the point recorded today carries the current version.
+func TestScoreHistory_OldFormulaVersionReadUnchanged(t *testing.T) {
+	store := newMemSnapshots()
+	tenant := uuid.New()
+	old, _ := time.Parse("2006-01-02", "2026-11-20")
+	store.rows[store.key(tenant, old)] = domain.TenantScoreSnapshot{
+		TenantID: tenant, Day: old, Value: 12.4, Band: "low", FormulaVersion: "2.2",
+	}
+
+	uc := measuredUseCase()
+	uc.now = fixedNow("2026-12-16")
+	h := NewHistory(uc, store)
+	h.now = fixedNow("2026-12-16")
+
+	out, err := h.Execute(context.Background(), tenant, 3)
+	require.NoError(t, err)
+	require.Len(t, out.Points, 2)
+
+	assert.Equal(t, HistoryPoint{
+		Month: "2026-11", Day: old, Value: 12.4, Band: "low", FormulaVersion: "2.2",
+	}, out.Points[0], "an old point is returned exactly as stored")
+	assert.Equal(t, "2.3", scoring.FormulaVersion)
+	assert.Equal(t, scoring.FormulaVersion, out.Points[1].FormulaVersion, "today's point carries the new version")
+
+	today, _ := time.Parse("2006-01-02", "2026-12-16")
+	assert.Equal(t, "2.3", store.rows[store.key(tenant, today)].FormulaVersion)
+	assert.Equal(t, "2.2", store.rows[store.key(tenant, old)].FormulaVersion, "the old snapshot is not rewritten")
 }

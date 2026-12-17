@@ -41,19 +41,24 @@ func (a complianceCoverageAdapter) ControlTotals(ctx context.Context, tenantID u
 	return analysis.TotalControls, analysis.TotalGaps, nil
 }
 
-// incidentPressureAdapter exposes open/critical incident counts from the legacy
-// incident service, which is not context-aware and keys on a string tenant.
+// incidentPressureAdapter exposes the open incident counts by severity from the
+// legacy incident service, which is not context-aware and keys on a string tenant.
 type incidentPressureAdapter struct {
 	svc *service.IncidentService
 }
 
-// OpenIncidentCounts returns (open, criticalOpen).
-func (a incidentPressureAdapter) OpenIncidentCounts(_ context.Context, tenantID uuid.UUID) (int, int, error) {
-	analytics, err := a.svc.GetIncidentAnalytics(tenantID.String(), 1)
-	if err != nil || analytics == nil {
-		return 0, 0, err
+// OpenIncidentCounts returns the tenant's open incidents by severity (#1665).
+func (a incidentPressureAdapter) OpenIncidentCounts(_ context.Context, tenantID uuid.UUID) (score.OpenIncidents, error) {
+	counts, err := a.svc.OpenIncidentCountsBySeverity(tenantID.String())
+	if err != nil {
+		return score.OpenIncidents{}, err
 	}
-	return analytics.OpenCount, analytics.CriticalOpen, nil
+	return score.OpenIncidents{
+		Low:      counts["low"],
+		Medium:   counts["medium"],
+		High:     counts["high"],
+		Critical: counts["critical"],
+	}, nil
 }
 
 // newScoreHandler assembles the ONE score endpoint from the already-constructed,
