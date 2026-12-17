@@ -635,7 +635,10 @@ export function DrawerSmart({ r }: { r: UiRisk }) {
   if (isError || !data) {
     return (
       <div className="py-10 px-[22px] text-center text-[13px] text-ink-soft">
-        {tr('Impossible de calculer le score intelligent.', 'Could not compute the smart score.')}
+        {tr(
+          'Impossible de calculer la priorité (SmartScore).',
+          'Could not compute the priority (SmartScore).',
+        )}
       </div>
     );
   }
@@ -651,8 +654,8 @@ export function DrawerSmart({ r }: { r: UiRisk }) {
       </button>
       <p className="mt-3 text-[11px] text-ink-muted leading-snug">
         {tr(
-          'Score multifactoriel (0–100) : criticité métier, exposition Internet, vulnérabilités, maturité des contrôles, historique d’incidents, exploitabilité, valeur financière et menaces actives (CTI). Le score classique P × I × Criticité reste inchangé.',
-          'Multifactor score (0–100): business criticality, internet exposure, vulnerabilities, control maturity, incident history, exploitability, financial value and active threats (CTI). The classic P × I × Criticality score is unchanged.',
+          'Priorité multifactorielle, sur 100 : criticité métier, exposition Internet, vulnérabilités, maturité des contrôles, historique d’incidents, exploitabilité, valeur financière et menaces actives (CTI). Elle ordonne le traitement ; le score P×I×C, sur 30, reste la mesure du risque et ne change pas.',
+          'Multifactor priority, out of 100: business criticality, internet exposure, vulnerabilities, control maturity, incident history, exploitability, financial value and active threats (CTI). It orders the treatment; the P×I×C score, out of 30, remains the risk measure and does not change.',
         )}
       </p>
     </div>

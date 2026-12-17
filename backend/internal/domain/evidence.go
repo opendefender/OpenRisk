@@ -238,6 +238,10 @@ type Evidence struct {
 	SignatureVerified bool              `gorm:"-" json:"signature_verified"`
 	Assurance         EvidenceAssurance `gorm:"-" json:"assurance"`
 	Confidence        float64           `gorm:"-" json:"confidence"`
+	// Sealed is true while an audit relies on this artifact (D-148): see
+	// EvidenceSeal. SealedByAuditID names one sealing audit, nil when unsealed.
+	Sealed          bool       `gorm:"-" json:"sealed"`
+	SealedByAuditID *uuid.UUID `gorm:"-" json:"sealed_by_audit_id,omitempty"`
 }
 
 func (Evidence) TableName() string { return "evidences" }
@@ -351,6 +355,20 @@ type EvidenceControlLink struct {
 
 func (EvidenceControlLink) TableName() string { return "evidence_control_links" }
 
+// EvidenceSeal is one reason an artifact is sealed (D-148): its link to
+// ControlID falls under AuditID, an audit of the same tenant that is
+// in_progress, or completed after the link was made. A program-wide audit (no
+// framework) covers every control.
+//
+// Derived on read, never stored, like EffectiveStatus: the seal holds while the
+// audit does, and nothing has to remember to lift it. A planned or cancelled
+// audit seals nothing.
+type EvidenceSeal struct {
+	EvidenceID uuid.UUID
+	ControlID  uuid.UUID
+	AuditID    uuid.UUID
+}
+
 // EvidenceFilter narrows a library listing. Zero value means "everything".
 type EvidenceFilter struct {
 	Type      EvidenceType
@@ -416,4 +434,7 @@ type EvidenceRepository interface {
 	// ListVersions returns the live versions of the chain the given evidence
 	// belongs to, oldest first. Empty when the evidence is not the tenant's.
 	ListVersions(ctx context.Context, tenantID, id uuid.UUID) ([]Evidence, error)
+	// ListSeals returns every seal on a set of artifacts (D-148), at most one
+	// row per (evidence, control, audit). Empty when none is sealed.
+	ListSeals(ctx context.Context, tenantID uuid.UUID, evidenceIDs []uuid.UUID) ([]EvidenceSeal, error)
 }

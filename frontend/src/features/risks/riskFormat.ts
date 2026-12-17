@@ -26,6 +26,20 @@ export function formatScore(locale: LocaleCode, score: number | null | undefined
   return isNum(score) ? formatNumber(locale, score, digits(1)) : EMPTY;
 }
 
+/**
+ * The top of the register score's range: the frozen formula's maxima,
+ * 1 × 10 × 3 (CLAUDE.md, Score Engine). A display bound, never a threshold.
+ */
+export const RISK_SCORE_MAX = 30;
+
+/**
+ * A score with its scale, "12,0/30" (#1664): beside a 0–100 exposure and a
+ * 0–100 SmartScore, a bare "12,0" cannot be told apart. No value, no scale: "—".
+ */
+export function formatScoreOf30(locale: LocaleCode, score: number | null | undefined): string {
+  return isNum(score) ? `${formatScore(locale, score)}/${RISK_SCORE_MAX}` : EMPTY;
+}
+
 /** A probability, two decimals: "0,62". */
 export function formatProbability(locale: LocaleCode, p: number | null | undefined): string {
   return isNum(p) ? formatNumber(locale, p, digits(2)) : EMPTY;

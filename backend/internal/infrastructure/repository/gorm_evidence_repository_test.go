@@ -408,3 +408,48 @@ func TestEvidenceRepo_Restore_Unauthorized_OtherTenantOrNilTenant(t *testing.T) 
 	require.NoError(t, err)
 	assert.Nil(t, got, "a refused restore leaves the artifact in the bin")
 }
+
+// #1628: the sweep's page query is tenant-scoped, keyset-paginated on id, and
+// skips evidence without a file and soft-deleted evidence.
+func TestListFilesForIntegrity_TenantScopedKeysetPages(t *testing.T) {
+	repo, _ := setupEvidenceRepo(t)
+	ctx := context.Background()
+	a, b := uuid.New(), uuid.New()
+	mk := func(tenant uuid.UUID, ref string) *domain.Evidence {
+		e := &domain.Evidence{TenantID: tenant, Title: "e", FileRef: ref, ContentHash: "h", CollectedAt: time.Now()}
+		require.NoError(t, repo.Create(ctx, e))
+		return e
+	}
+	want := map[uuid.UUID]bool{}
+	for i := 0; i < 5; i++ {
+		want[mk(a, "a/"+uuid.NewString()).ID] = true
+	}
+	mk(a, "")                  // a link or a statement: no file
+	mk(b, "b/x")               // another tenant
+	gone := mk(a, "a/deleted") // soft-deleted
+	require.NoError(t, repo.Delete(ctx, a, gone.ID))
+
+	got := map[uuid.UUID]bool{}
+	after := uuid.Nil
+	pages := 0
+	for {
+		page, err := repo.ListFilesForIntegrity(ctx, a, after, 2)
+		require.NoError(t, err)
+		pages++
+		for _, e := range page {
+			require.Equal(t, a, e.TenantID)
+			require.NotEmpty(t, e.FileRef)
+			require.False(t, got[e.ID], "an evidence appears twice")
+			got[e.ID] = true
+			after = e.ID
+		}
+		if len(page) < 2 {
+			break
+		}
+	}
+	require.Equal(t, want, got)
+	require.Equal(t, 3, pages)
+
+	_, err := repo.ListFilesForIntegrity(ctx, uuid.Nil, uuid.Nil, 10)
+	require.Error(t, err, "the nil tenant is refused, never read as every tenant")
+}

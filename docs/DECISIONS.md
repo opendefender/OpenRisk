@@ -33,86 +33,77 @@ let a tenant paste text from its own licensed copy into its own controls.
 
 ## Resolved
 
-### D-145 — ISO 27001, SOC 2 and PCI DSS catalogues ship identifier, title and our own one-line wording, never the standard's sentence (#1479) · decided 2026-12-12
-**Decided (legal-counsel / agent, 2026-12-12)** — #1479. Licensing, recorded under D-089 so
-the owner can overturn it. Advisory risk assessment by an agent, not legal advice.
-
-**Question** — The headers of `catalog_iso27001_2022.go` (93 rows), `catalog_soc2_tsc.go`
-(51) and `catalog_pci_dss_4_0.go` (12) say their descriptions are original summaries. Are
-they, and what form of content may a product sold under both AGPL-3.0 and
-`LICENSE.commercial` ship for standards that are © ISO, © AICPA (with COSO) and © PCI SSC?
-
-**Finding** — Checked from memory of the published text, no licensed copy available.
-- Every ISO description is the Annex A control sentence turned into an imperative. Seven of
-  them (A.5.3, A.5.8, A.5.32, A.7.8, A.7.9, A.7.12, A.7.14) carry the superseded 2013 sentence.
-- Every SOC 2 description is the AICPA criterion nearly word for word. CC1–CC5 are the 17
-  COSO 2013 principles.
-- 11 of 12 PCI descriptions restate the requirement title. Five also carry sub-requirement
-  wording. The headers' claim is not true. Flagged rows: 93 / 51 / 11, listed on #1479.
+### D-150 — Scheduled self-hosted backups: nightly 02:00 UTC, age encryption, a push command, no Helm backup in V1 (#1629) · decided 2026-12-12
+**Decided (agent, 2026-12-12)** — #1629 cites "D-142", the #320 decision now numbered D-144
+(D-142 is the pull deployer's token, #1246). These are its backup choices in detail, recorded
+here under D-150 (D-143 is ADR 0014, #1544).
+`scripts/backup.sh` made a good archive that nothing ran, pruned or sent anywhere.
 
 **Options**
-- **A — own-wording summaries** of each control, any length.
-- **B — identifier, official short title, and one sentence of our own** (purpose or expected
-  outcome, 25 words or fewer).
-- **C — a licence** from ISO, AICPA or PCI SSC to show the official text.
+1. Schedule: a systemd timer, a cron file, or a container with its own cron in the compose stack.
+2. Encryption: none, GPG, or age.
+3. Off-site: one provider wired in (S3, B2...), or a command the operator supplies.
+4. Kubernetes: a Helm CronJob now, or nothing scheduled in V1 and a documented manual dump.
 
-**Choice**
-- **ISO/IEC 27001:2022 — B.**
-  - Codes and ISO's control titles stay as Names.
-  - All 93 descriptions are rewritten.
-  - A summary of a one-sentence control slides back into that sentence; that is how these 93 were written.
-- **SOC 2 TSC — B.**
-  - Codes and our own coined titles stay; P4.1 is retitled "Use of Personal Information"
-    because its description now covers P4.1 alone.
-  - All 51 descriptions are rewritten, with no "The entity…" formula.
-  - The free download of the TSC is not a licence to redistribute it.
-- **PCI DSS v4.0 — B.**
-  - Codes and the 12 principal-requirement titles stay.
-  - All 12 descriptions are rewritten (PCI-12, not flagged, for consistency) so they
-    neither restate the title nor carry sub-requirement wording.
-  - D-057 is unchanged: family level only.
-- **For all three:**
-  - Each file header states this posture and D-145.
-  - The rewrite bumps the content version to 1.0.1 (ADR 0013), its changelog listing
-    every changed row (`backend/pkg/compliance/catalog_content.go`).
-  - `TestProprietaryCatalogues_OwnWording` enforces the mechanical rules (one sentence,
-    25 words or fewer, no signature formula); the 6-word check stays a reviewer's job.
-  - Already-imported tenant rows are left as the tenant has them.
-  - Published git history is not rewritten.
+**Choice** — a systemd timer at 02:00 UTC with `Persistent=true`, falling back to
+`/etc/cron.d/openrisk-backup`, installed by `scripts/backup-schedule.sh` (one schedule at a
+time), running as the clone's owner, never as root. Local retention 30 days, the 3 newest always kept, pruned only after a success. age
+(BSD-3-Clause, no cost, one static binary) encrypts when `BACKUP_AGE_RECIPIENT` is set; the
+archive is piped into age, so no clear archive file is written (the dump and keys are staged
+in clear in an owner-only work directory during the run, removed after it). The off-site copy is
+`BACKUP_PUSH_CMD`, any command, refused unless the archive is encrypted. `backups/.last-success`
+is written after verification and push, and `scripts/backup-status.sh` fails past 26 hours.
+No Helm backup in V1: the dead `backup:` values are removed and `docs/KUBERNETES_DEPLOYMENT.md`
+says what to dump by hand.
+**Reason** — a timer needs no new image and survives a reboot; age has no keyring to manage
+and a public key is all the server holds, so a stolen server cannot decrypt its own backups;
+a command keeps the provider choice (#1591, the owner's) free of code; a Helm CronJob would
+ship an unrehearsed restore path for an install base that does not yet exist.
+**Residual** — whoever can write the clone (its scripts, `deploy/selfhost/backup.env`, the
+compose file) decides what the job runs, as the clone's owner. That owner is in the `docker`
+group, which is root-equivalent on the host: the job adds no privilege that user lacked, and
+it is never run as root on a clone someone else can edit (devsecops, #1629). `backup.env` is
+refused when group or others can write it. Whoever is root on the server can still read the
+clear data from the live database: encryption protects the copies, not the host. Losing the
+private key loses every encrypted backup.
+**Overturn** — unset `BACKUP_AGE_RECIPIENT` and `BACKUP_PUSH_CMD`, or
+`sudo scripts/backup-schedule.sh uninstall`.
+### D-146 — A completed audit is a record: reopening stays, but never lifts the evidence seal (#1644) · decided 2026-12-12
+**Decided (agent, 2026-12-12)** — #1644. Tenant-scoped data rule on the audit and compliance
+modules, recorded under D-089 so the owner can overturn it. It closes the known gap named in
+the evidence-seal decision D-148 (#1627, PR #1646; first recorded as "D-142", the id the pull
+deployer holds on `develop`).
 
-**Why** — Codes and short titles are a reference system the whole field uses. The
-operative sentence is where the rights holder's expression lies. Reproducing all 93 or
-51 of them, even with "shall be" turned into an imperative, in a product we sell, is the
-exposure. Our own one line costs nothing and loses nothing an auditor needs: the auditor
-holds the standard.
+**Question** — may a completed audit be reopened, and what may happen to it afterwards, so that
+evidence an auditor relied on cannot be rewritten after the fact?
 
-**Rule for every future pack** (proprietary standards only — not law or public-sector
-text such as GDPR, NIS2, DORA, NIST, HIPAA). A row's Description fails review if:
-1. it shares a run of 6 or more consecutive words with the source's operative text (case and
-   punctuation ignored; a run made only of the row's own title does not count);
-2. the same holds against the source sentence rewritten in the imperative or in any other
-   voice (a passive or "outcome" rewording that keeps the source's skeleton through
-   synonyms fails rule 4 too);
-3. it contains 3 or more of the source sentence's verbs in the same order;
-4. it follows the source sentence clause by clause (same subject or object, main verb and
-   qualifier, in order) instead of stating purpose or expected outcome in our own structure;
-5. it uses the source's signature formulas (e.g. AICPA's "The entity … to meet its
-   objectives");
-6. it is longer than one sentence of 25 words, unless a decision allows option A for that pack.
+**Options**
+1. Forbid every exit from `completed`. Strongest, but a wrong summary or a late-found
+   correction then needs a new audit, and users will work around it by deleting and recreating
+   (which is the thing we are closing).
+2. Keep reopening as today (clears `completed_at`). The seal is lifted the moment it is used.
+   This is the gap.
+3. Keep reopening, but a completed audit is locked: reopening keeps `completed_at`, and an
+   audit that has ever been completed cannot be cancelled, deleted or re-targeted to another
+   framework.
 
-A Name may be the official title as published (12 words or fewer, except a principal
-requirement title that is itself longer, such as PCI DSS requirement 7). The header states the posture and
-this decision. Source text is never committed, not even in tests or issue comments. A row
-that no one could check against the source keeps `Review` unreviewed. Every new pack issue
-under #369 cites D-145 in its acceptance criteria. Why 6: 5 trips on terms of art, 8 lets
-real paraphrases through (A.8.2 shares a 7-word run).
-
-**Stays with the owner** — see Open: any licence or purchase (it costs money). Also open:
-whether a counsel opinion is wanted on the residual EU database-right point of shipping
-all 93 Annex A titles in order.
-
-**Follow-up** — #1643: the same check on `iso31000-2018`, `iso27005-2022`, `iso22301-2019` and
-`cis-v8`. CIS-1 and CIS-3 appear to reproduce CIS text that is under CC BY-NC-ND 4.0.
+**Choice** — 3. Lock = `completed_at IS NOT NULL`. Refused with `ErrConflict`, reason
+`audit_locked` (HTTP 409): delete, status `cancelled` or `planned`, any change of
+`framework_id` (including clearing it). Allowed: reopen to `in_progress` (which seals every
+linked proof, a stricter seal than `completed`), edit of title, auditor, scope, summary,
+score; completing again re-stamps `completed_at` forward. The controls and the framework under
+a sealing link cannot be soft-deleted either: `DeleteControl` and `DeleteFramework` refuse with
+`evidence_sealed` (409) when a non-deleted control holds a sealing link, through a tenant-pinned
+`ListSealsByControls` using the same joins as `ListSeals`.
+**Reason** — the auditor's trust rests on "what I saw is what is still there". Reopening
+costs nothing to that, because `in_progress` seals too, and the cancel → edit → re-complete
+loop is closed because cancel is refused, so proof cannot be edited between two completions.
+Refusing reopen outright (option 1) buys no extra safety and pushes users to delete. No
+migration: the lock is derived from an existing column, and rows already reopened (NULL
+`completed_at`) stay editable, which is stated rather than hidden.
+**Consequence** — until #1644 ships, no claim calls evidence immutable. After it ships the
+claim is still bounded by the privileged organisation purge (D-141), which is not subject to the
+seal.
 
 ### D-144 — Backup, restore scope, RPO/RTO targets and evidence sealing for the launch gate (#320) · decided 2026-12-11
 **Numbering** — refined as "D-142", the id #1246 took on `develop` the next day. The issues of

@@ -398,3 +398,42 @@ groups:
         annotations:
           summary: "Realtime outbox backlog metrics are missing"
           description: "openrisk_realtime_outbox_pending has not been scraped for 10 min: the backlog read is failing or the API is down. Abandoned or stuck announcements would go unnoticed."
+
+  # Evidence integrity sweep (#1628, D-144). Every replica exports the shared
+  # time of the last complete sweep, hence max(). The thresholds assume the
+  # default 24 h cadence: scale them if EVIDENCE_INTEGRITY_SWEEP_INTERVAL
+  # changes, and drop this group if the sweep is disabled (0).
+  - name: openrisk_evidence_integrity
+    rules:
+      # No complete sweep for two days: storage unreachable for a tenant, a
+      # sweep that keeps failing, or a lease that never expires.
+      - alert: EvidenceIntegritySweepStale
+        expr: time() - max(openrisk_evidence_integrity_last_sweep_timestamp_seconds) > 2 * 86400
+        for: 1h
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "No complete evidence integrity sweep for over two days"
+          description: "The last complete sweep finished {{ $value | humanizeDuration }} ago. Look for 'evidence integrity sweep finished' at level error in the API logs (incomplete sweep), or a stuck key openrisk:evidence-integrity-sweep:lease in Redis."
+
+      - alert: EvidenceIntegritySweepMetricsAbsent
+        expr: absent(openrisk_evidence_integrity_last_sweep_timestamp_seconds)
+        for: 30m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "Evidence integrity sweep metrics are missing"
+          description: "openrisk_evidence_integrity_last_sweep_timestamp_seconds has not been scraped for 30 min: the API is down or not scraped, and a stale sweep would go unnoticed."
+
+      # A stored evidence file was found altered, missing or unreadable. The
+      # tenant and evidence are in that tenant's audit trail (integrity_alert).
+      - alert: EvidenceIntegrityMismatch
+        expr: sum by (state) (increase(openrisk_evidence_integrity_mismatches_total[1d])) > 0
+        labels:
+          severity: critical
+          team: platform
+        annotations:
+          summary: "Evidence files failed the integrity sweep ({{ $labels.state }})"
+          description: "{{ $value | printf \"%.0f\" }} evidence file(s) found {{ $labels.state }} in the last 24 h. Each one has an integrity_alert event in its tenant's audit trail (GET /api/v1/governance/audit-events, action integrity_alert)."

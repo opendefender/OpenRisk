@@ -230,11 +230,6 @@ certManager:
 # Persistent Volumes
 persistence:
   storageClass: standard
-  # For backups and exports
-  backups:
-    enabled: true
-    size: 5Gi
-    mountPath: /backups
 
 # Monitoring & Observability
 monitoring:
@@ -277,13 +272,8 @@ resourceQuota:
       cpu: "8"
       memory: "8Gi"
 
-# Backup strategy
-backup:
-  enabled: true
-  schedule: "0 2 * * *"  # Daily at 2 AM
-  retention: 30  # days
-  storageClass: standard
-  size: 10Gi
+# No backup is scheduled by this chart in V1 (#1629): no template reads a
+# backup value. See "Backups" in docs/KUBERNETES_DEPLOYMENT.md.
 
 # Pod security context. `capabilities` is not a pod-level field: the API
 # server refused the whole Deployment while it was here (#1022). It lives in
