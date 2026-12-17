@@ -20,10 +20,10 @@ import (
 )
 
 // mirrorDB is legacyDB with the soft-delete column the resolver filters on.
+// legacyDB already gives evidences theirs, which Reconcile reads (#1178).
 func mirrorDB(t *testing.T) *gorm.DB {
 	t.Helper()
 	db := legacyDB(t)
-	require.NoError(t, db.Exec(`ALTER TABLE evidences ADD COLUMN deleted_at DATETIME`).Error)
 	require.NoError(t, db.Exec(`ALTER TABLE risks ADD COLUMN deleted_at DATETIME`).Error)
 	return db
 }

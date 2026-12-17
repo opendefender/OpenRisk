@@ -25,7 +25,10 @@ import (
 // ---------------------------------------------------------------------------
 
 type fakeRepo struct {
-	items    map[uuid.UUID]*domain.Evidence
+	items map[uuid.UUID]*domain.Evidence
+	// binned holds soft-deleted artifacts. Their links stay in links, as the
+	// GORM repository keeps them (#1178); every read below sees items only.
+	binned   map[uuid.UUID]*domain.Evidence
 	links    []domain.EvidenceControlLink
 	failNext error
 	// seals are set by the test: the rule that derives them is SQL, pinned by
@@ -33,7 +36,9 @@ type fakeRepo struct {
 	seals []domain.EvidenceSeal
 }
 
-func newFakeRepo() *fakeRepo { return &fakeRepo{items: map[uuid.UUID]*domain.Evidence{}} }
+func newFakeRepo() *fakeRepo {
+	return &fakeRepo{items: map[uuid.UUID]*domain.Evidence{}, binned: map[uuid.UUID]*domain.Evidence{}}
+}
 
 func (r *fakeRepo) Create(_ context.Context, e *domain.Evidence) error {
 	if r.failNext != nil {
@@ -109,7 +114,21 @@ func (r *fakeRepo) Delete(_ context.Context, tenantID, id uuid.UUID) error {
 	if !ok || e.TenantID != tenantID {
 		return domain.NewNotFoundError("evidence", id)
 	}
+	r.binned[id] = e
 	delete(r.items, id)
+	return nil
+}
+
+func (r *fakeRepo) Restore(_ context.Context, tenantID, id uuid.UUID) error {
+	if e, ok := r.items[id]; ok && e.TenantID == tenantID {
+		return nil // already live: a no-op, as in the GORM repository
+	}
+	e, ok := r.binned[id]
+	if !ok || e.TenantID != tenantID {
+		return domain.NewNotFoundError("evidence", id)
+	}
+	r.items[id] = e
+	delete(r.binned, id)
 	return nil
 }
 
@@ -714,5 +733,113 @@ func TestDownload_NotFound_ForAnotherTenant(t *testing.T) {
 	}
 	if _, _, _, err := f.svc.Download(ctx, f.other, uuid.Nil, ev.ID); !errors.Is(err, domain.ErrNotFound) {
 		t.Fatalf("tenant B must get ErrNotFound for tenant A's file, got %v", err)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Delete and Restore (#1178)
+
+func TestDeleteEvidence_Success_KeepsFileAndLinksForUndo(t *testing.T) {
+	f := setup(t)
+	ctx := context.Background()
+	ev, err := f.svc.Create(ctx, f.tenant, CreateInput{
+		Title: "policy", Filename: "policy.pdf", Content: bytes.NewReader(pdfSample), ControlIDs: []uuid.UUID{f.c1, f.c2},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := f.svc.Delete(ctx, f.tenant, ev.ID); err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	if _, err := f.svc.Get(ctx, f.tenant, ev.ID); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("a deleted artifact must read as absent, got %v", err)
+	}
+	if len(f.store.deleted) != 0 {
+		t.Fatalf("the file must stay for Undo, deleted %v", f.store.deleted)
+	}
+	if !f.repo.linked(ev.ID, f.c1) || !f.repo.linked(ev.ID, f.c2) {
+		t.Fatal("the control links must stay for Undo")
+	}
+}
+
+func TestDeleteEvidence_NotFound(t *testing.T) {
+	f := setup(t)
+	if err := f.svc.Delete(context.Background(), f.tenant, uuid.New()); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("want ErrNotFound, got %v", err)
+	}
+}
+
+func TestDeleteEvidence_Unauthorized(t *testing.T) {
+	f := setup(t)
+	ctx := context.Background()
+	ev, _ := f.svc.Create(ctx, f.tenant, CreateInput{Title: "mine", Description: "x"})
+
+	if err := f.svc.Delete(ctx, uuid.Nil, ev.ID); !errors.Is(err, domain.ErrForbidden) {
+		t.Fatalf("a nil tenant must be refused, got %v", err)
+	}
+	if err := f.svc.Delete(ctx, f.other, ev.ID); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("another tenant's id must read as absent, got %v", err)
+	}
+	if _, err := f.svc.Get(ctx, f.tenant, ev.ID); err != nil {
+		t.Fatalf("owner must still have it: %v", err)
+	}
+}
+
+func TestRestoreEvidence_Success_BringsBackControlLinksAndFile(t *testing.T) {
+	f := setup(t)
+	ctx := context.Background()
+	ev, err := f.svc.Create(ctx, f.tenant, CreateInput{
+		Title: "policy", Filename: "policy.pdf", Content: bytes.NewReader(pdfSample), ControlIDs: []uuid.UUID{f.c1, f.c2},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.svc.Delete(ctx, f.tenant, ev.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := f.svc.Restore(ctx, f.tenant, ev.ID)
+	if err != nil {
+		t.Fatalf("restore: %v", err)
+	}
+	if len(got.ControlIDs) != 2 {
+		t.Fatalf("the restored artifact must answer its 2 controls again, got %d", len(got.ControlIDs))
+	}
+	if _, err := f.store.Open(ctx, got.FileRef); err != nil {
+		t.Fatalf("the restored artifact must still open its file: %v", err)
+	}
+	if _, err := f.svc.Restore(ctx, f.tenant, ev.ID); err != nil {
+		t.Fatalf("a second Undo on a live artifact must be a no-op, got %v", err)
+	}
+}
+
+func TestRestoreEvidence_NotFound(t *testing.T) {
+	f := setup(t)
+	ctx := context.Background()
+	if _, err := f.svc.Restore(ctx, f.tenant, uuid.New()); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("want ErrNotFound, got %v", err)
+	}
+	if _, err := f.svc.Restore(ctx, f.tenant, uuid.Nil); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("a nil id must read as absent, got %v", err)
+	}
+}
+
+func TestRestoreEvidence_Unauthorized(t *testing.T) {
+	f := setup(t)
+	ctx := context.Background()
+	ev, _ := f.svc.Create(ctx, f.tenant, CreateInput{Title: "mine", Description: "x"})
+	if err := f.svc.Delete(ctx, f.tenant, ev.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := f.svc.Restore(ctx, uuid.Nil, ev.ID); !errors.Is(err, domain.ErrForbidden) {
+		t.Fatalf("a nil tenant must be refused, got %v", err)
+	}
+	if _, err := f.svc.Restore(ctx, f.other, ev.ID); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("another tenant cannot undo this delete, got %v", err)
+	}
+	if _, err := f.svc.Get(ctx, f.tenant, ev.ID); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatal("a refused restore leaves the artifact in the bin")
 	}
 }

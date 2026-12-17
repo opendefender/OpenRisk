@@ -42,6 +42,7 @@ var workflowProbes = []Probe{
 	get("/api/v1/evidence/:evidenceId", KindEvidence),
 	patch("/api/v1/evidence/:evidenceId", `{"description":"changed by attacker"}`, KindEvidence),
 	del("/api/v1/evidence/:evidenceId", KindEvidence),
+	post("/api/v1/evidence/:evidenceId/restore", `{}`, KindEvidence),
 	post("/api/v1/evidence/:evidenceId/links", `{"control_ids":["{{control}}"]}`, KindEvidence, KindControl),
 	post("/api/v1/evidence/:evidenceId/review", `{"decision":"accepted"}`, KindEvidence),
 	get("/api/v1/evidence/:evidenceId/versions", KindEvidence),

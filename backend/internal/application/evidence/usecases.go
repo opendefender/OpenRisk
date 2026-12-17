@@ -581,8 +581,18 @@ func (s *Service) Review(ctx context.Context, tenantID, id, reviewer uuid.UUID, 
 	return s.decorateOne(ctx, tenantID, ev)
 }
 
-// Delete removes the artifact, its links and its bytes.
+// Delete moves the artifact to the bin (#1178).
+//
+// The row is soft-deleted and stops counting at once, everywhere coverage is
+// read. Its control links and its stored bytes are kept, because the UI offers
+// Undo and Restore must bring back the whole proof: an artifact restored
+// without its file, or without the controls it backed, is not the proof that
+// was deleted. Purging a binned artifact (row, links and bytes) is a separate,
+// deliberate step that does not exist yet.
 func (s *Service) Delete(ctx context.Context, tenantID, id uuid.UUID) error {
+	if tenantID == uuid.Nil {
+		return domain.NewForbiddenError("tenant_id is required")
+	}
 	ev, err := s.repo.GetByID(ctx, tenantID, id)
 	if err != nil {
 		return err
@@ -593,16 +603,32 @@ func (s *Service) Delete(ctx context.Context, tenantID, id uuid.UUID) error {
 	if err := s.refuseIfSealed(ctx, tenantID, id, nil); err != nil {
 		return err
 	}
-	if err := s.repo.Delete(ctx, tenantID, id); err != nil {
-		return err
+	return s.repo.Delete(ctx, tenantID, id)
+}
+
+// Restore takes an artifact back out of the bin with the links it had (#1178)
+// and returns it decorated, so the caller can put the row back as it was.
+//
+// Restoring a live artifact is a no-op, so a second press on Undo is harmless.
+// Another tenant's id answers as an absent one.
+func (s *Service) Restore(ctx context.Context, tenantID, id uuid.UUID) (*domain.Evidence, error) {
+	if tenantID == uuid.Nil {
+		return nil, domain.NewForbiddenError("tenant_id is required")
 	}
-	if ev.FileRef != "" {
-		// Best-effort: the row is gone, and a blob that outlives it is a storage
-		// cost, not a correctness problem. Failing the request here would tell the
-		// user the delete did not happen when it did.
-		_ = s.storage.Delete(ctx, ev.FileRef)
+	if id == uuid.Nil {
+		return nil, domain.NewNotFoundError("evidence", id)
 	}
-	return nil
+	if err := s.repo.Restore(ctx, tenantID, id); err != nil {
+		return nil, err
+	}
+	ev, err := s.repo.GetByID(ctx, tenantID, id)
+	if err != nil {
+		return nil, err
+	}
+	if ev == nil {
+		return nil, domain.NewNotFoundError("evidence", id)
+	}
+	return s.decorateOne(ctx, tenantID, ev)
 }
 
 // =============================================================================

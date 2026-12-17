@@ -98,6 +98,7 @@ func (f *fakeEvidenceCounts) List(context.Context, uuid.UUID, domain.EvidenceFil
 	return nil, 0, nil
 }
 func (f *fakeEvidenceCounts) Delete(context.Context, uuid.UUID, uuid.UUID) error      { return nil }
+func (f *fakeEvidenceCounts) Restore(context.Context, uuid.UUID, uuid.UUID) error     { return nil }
 func (f *fakeEvidenceCounts) Link(context.Context, *domain.EvidenceControlLink) error { return nil }
 func (f *fakeEvidenceCounts) Unlink(context.Context, uuid.UUID, uuid.UUID, uuid.UUID) error {
 	return nil

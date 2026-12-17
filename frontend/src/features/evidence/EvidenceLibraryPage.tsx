@@ -32,17 +32,13 @@ import { useAuthStore } from '../../hooks/useAuthStore';
 import { useToast } from '../../hooks/useToast';
 import { useI18n } from '../../hooks/useI18n';
 import { downloadErrorMessage } from '../../lib/apiError';
-import {
-  useEvidenceLibrary,
-  useCreateEvidence,
-  useReviewEvidence,
-  useDeleteEvidence,
-} from './useEvidence';
+import { useEvidenceLibrary, useCreateEvidence, useReviewEvidence } from './useEvidence';
 import { EVIDENCE_STATUS_META, EVIDENCE_TYPE_META, expiryLabel } from './evidenceMeta';
 import { EvidenceDrawer } from './EvidenceDrawer';
 import { AssuranceBadge } from './AssuranceBadge';
 import { saveBlob } from './useEvidenceDownload';
 import { CreateEvidenceModal } from './CreateEvidenceModal';
+import { DeleteEvidenceDialog } from './DeleteEvidenceDialog';
 import { evidenceService } from '../../services/evidenceService';
 import type { Evidence, EvidenceStatus, EvidenceType } from '../../types/evidence';
 import { localeTag } from '../../i18n/locales';
@@ -77,6 +73,7 @@ export function EvidenceLibraryPage() {
   const [search, setSearch] = useState('');
   const [selected, setSelected] = useState<Evidence | null>(null);
   const [creating, setCreating] = useState(false);
+  const [toDelete, setToDelete] = useState<Evidence | null>(null);
 
   const { data, isLoading, error, refetch } = useEvidenceLibrary({
     q: search || undefined,
@@ -84,7 +81,6 @@ export function EvidenceLibraryPage() {
   });
   const createEvidence = useCreateEvidence();
   const review = useReviewEvidence();
-  const remove = useDeleteEvidence();
 
   // Status is derived server-side, so the tab filter is a plain client-side
   // partition of what came back — no second query, and no risk of the tab and
@@ -350,14 +346,10 @@ export function EvidenceLibraryPage() {
                             <button
                               className="p-1.5 rounded-md hover:bg-surface-3 text-ink-muted"
                               title={tr('Supprimer', 'Delete')}
-                              onClick={() =>
-                                remove.mutate(e.id, {
-                                  onSuccess: () =>
-                                    toast.success(tr('Preuve supprimée', 'Evidence deleted')),
-                                })
-                              }
+                              aria-label={tr(`Supprimer ${e.title}`, `Delete ${e.title}`)}
+                              onClick={() => setToDelete(e)}
                             >
-                              <Trash2 size={14} />
+                              <Trash2 size={14} aria-hidden="true" />
                             </button>
                           ) : null}
                         </div>
@@ -378,6 +370,8 @@ export function EvidenceLibraryPage() {
           canWrite={canWrite}
         />
       ) : null}
+
+      <DeleteEvidenceDialog evidence={toDelete} onClose={() => setToDelete(null)} />
 
       {creating ? (
         <CreateEvidenceModal

@@ -150,7 +150,7 @@ func (c *chain553) seed(t *testing.T) {
 			uuid.New(), tenant, evidence, control)
 	}
 	link(c.evA, c.reqImplemented, tenantA553)
-	link(c.evADeleted, c.reqImplemented, tenantA553) // soft-deleted evidence: carried
+	link(c.evADeleted, c.reqImplemented, tenantA553) // soft-deleted evidence: link kept for undo, no edge (#1178)
 	link(c.evB, c.reqImplemented, tenantA553)        // another tenant's evidence: unplaceable
 	link(c.evA, uuid.New(), tenantA553)              // no such control: unplaceable
 	link(c.evB, c.reqB, tenantB553)
@@ -271,9 +271,12 @@ func TestMigration0086_Success(t *testing.T) {
 
 	assert.Equal(t, c.count(t, `SELECT count(*) FROM evidence_control_links`), res.Links)
 	assert.Equal(t, int64(5), res.Links)
-	assert.Equal(t, 3, res.LinksCarried)
+	assert.Equal(t, 2, res.LinksCarried)
+	assert.Equal(t, 1, res.LinksEvidenceDeleted, "a soft-deleted artifact's link stays for undo and backs no edge (#1178)")
 	assert.Len(t, res.LinksUnplaceable, 2)
-	assert.Equal(t, int64(3), c.count(t, `SELECT count(*) FROM canonical_edges WHERE verb = 'evidenced_by' AND from_type = 'Control' AND to_type = 'Evidence'`))
+	assert.Equal(t, int64(2), c.count(t, `SELECT count(*) FROM canonical_edges WHERE verb = 'evidenced_by' AND from_type = 'Control' AND to_type = 'Evidence'`))
+	assert.Equal(t, int64(0), c.count(t, `SELECT count(*) FROM canonical_edges WHERE to_type = 'Evidence' AND to_id = ?`, c.evADeleted),
+		"no edge points at a soft-deleted artifact")
 
 	assert.Equal(t, c.count(t, `SELECT count(*) FROM risk_control_mappings`), res.Mappings)
 	assert.Equal(t, int64(7), res.Mappings)
@@ -298,7 +301,7 @@ func TestMigration0086_Success(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 0, again.Created())
 	assert.Equal(t, int64(7), c.count(t, `SELECT count(*) FROM controls`))
-	assert.Equal(t, int64(12), c.count(t, `SELECT count(*) FROM canonical_edges`))
+	assert.Equal(t, int64(11), c.count(t, `SELECT count(*) FROM canonical_edges`))
 	assert.Equal(t, md5Before, c.legacyMD5(t))
 }
 
@@ -333,10 +336,11 @@ func TestMigration0086_ConcurrentReconcile(t *testing.T) {
 	}
 	assert.Equal(t, 1, workers, "exactly one Reconcile inserted")
 	assert.Equal(t, int64(7), c.count(t, `SELECT count(*) FROM controls`))
-	assert.Equal(t, int64(12), c.count(t, `SELECT count(*) FROM canonical_edges`))
+	assert.Equal(t, int64(11), c.count(t, `SELECT count(*) FROM canonical_edges`))
 	for _, r := range results {
 		assert.Equal(t, int64(7), r.Requirements)
-		assert.Equal(t, 3, r.LinksCarried)
+		assert.Equal(t, 2, r.LinksCarried)
+		assert.Equal(t, 1, r.LinksEvidenceDeleted)
 		assert.Equal(t, 2, r.MappingsCarried)
 	}
 }
@@ -375,7 +379,7 @@ func TestMigration0086_Rollback(t *testing.T) {
 	res, err := controlchain.Reconcile(context.Background(), c.db)
 	require.NoError(t, err)
 	assert.Equal(t, 7, res.ControlsCreated)
-	assert.Equal(t, int64(12), c.count(t, `SELECT count(*) FROM canonical_edges`))
+	assert.Equal(t, int64(11), c.count(t, `SELECT count(*) FROM canonical_edges`))
 }
 
 // TestMigration0086_AutoMigrateOnly — a compose boot never runs the SQL layer:
