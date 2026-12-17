@@ -49,11 +49,15 @@ func (s *stubVulnStats) Stats(_ context.Context, tenantID uuid.UUID) (*domain.Vu
 	return s.stats, nil
 }
 
-type stubIncidents struct{ asked uuid.UUID }
+type stubIncidents struct {
+	open  OpenIncidents
+	err   error
+	asked uuid.UUID
+}
 
-func (s *stubIncidents) OpenIncidentCounts(_ context.Context, tenantID uuid.UUID) (int, int, error) {
+func (s *stubIncidents) OpenIncidentCounts(_ context.Context, tenantID uuid.UUID) (OpenIncidents, error) {
 	s.asked = tenantID
-	return 0, 0, nil
+	return s.open, s.err
 }
 
 type stubRiskReader struct{}
@@ -141,5 +145,55 @@ func TestGetScore_Unauthorized(t *testing.T) {
 	_, err := uc.Execute(context.Background(), uuid.Nil, scoring.ScopeTenant, uuid.Nil)
 	if !errors.Is(err, domain.ErrValidation) {
 		t.Fatalf("a request with no tenant must be refused, got %v", err)
+	}
+}
+
+// #1665 — the per-severity counts reach the model: one open critical incident
+// on an otherwise clean measured tenant lifts the displayed score to medium.
+func TestGetScore_OpenCriticalIncident_LiftsToMedium(t *testing.T) {
+	uc, rc, cc, _, ic := emptyTenantUseCase()
+	rc.counts = map[string]int{"low": 4}
+	cc.total = 10
+	ic.open = OpenIncidents{Low: 1, Medium: 2, High: 3, Critical: 1}
+	tenant := uuid.New()
+
+	r, err := uc.Execute(context.Background(), tenant, scoring.ScopeTenant, uuid.Nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ic.asked != tenant {
+		t.Fatalf("incident source queried for %s, want %s", ic.asked, tenant)
+	}
+	if r.Value < scoring.CriticalIncidentFloor || r.Band != scoring.BandMedium {
+		t.Fatalf("value/band = %v/%q, want at least 25/medium", r.Value, r.Band)
+	}
+	for k, want := range map[string]int{
+		"open_low_incidents": 1, "open_medium_incidents": 2, "open_high_incidents": 3, "critical_open_incidents": 1,
+	} {
+		if r.Inputs[k] != want {
+			t.Errorf("inputs[%s] = %v, want %d", k, r.Inputs[k], want)
+		}
+	}
+}
+
+// A failing incident source degrades its own factor, and never floors a score
+// from counts it could not read.
+func TestGetScore_IncidentSourceError_NoFactorNoFloor(t *testing.T) {
+	uc, rc, _, _, ic := emptyTenantUseCase()
+	rc.counts = map[string]int{"low": 4}
+	ic.open = OpenIncidents{Critical: 3}
+	ic.err = errors.New("db down")
+
+	r, err := uc.Execute(context.Background(), uuid.New(), scoring.ScopeTenant, uuid.Nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range r.Breakdown {
+		if f.Key == scoring.FactorIncidentPressure && f.Available {
+			t.Error("incident_pressure available although its source failed")
+		}
+		if f.Key == scoring.FactorCriticalIncidentFloor {
+			t.Error("floor applied from counts the source could not read")
+		}
 	}
 }

@@ -26,6 +26,7 @@ import type { LocaleCode } from '../i18n/locales';
 import {
   bandColor,
   bandLabel,
+  CRITICAL_INCIDENT_FLOOR,
   factorLabel,
   type Score,
   type ScoreFactor,
@@ -318,9 +319,19 @@ function FactorBar({ factor, max, lang }: { factor: ScoreFactor; max: number; la
           {factorLabel(factor.factor, lang)}
         </span>
         <span className="mono text-[11.5px] text-ink-soft shrink-0">
-          {/* The arithmetic, shown: weight × raw = contribution. */}
-          {Math.round(factor.weight * 100)}% × {factor.raw.toFixed(0)} ={' '}
-          <span className="font-bold text-ink">{factor.contribution.toFixed(1)}</span>
+          {factor.factor === CRITICAL_INCIDENT_FLOOR ? (
+            // An adjustment, not a weighted factor: the score is held at the floor.
+            <>
+              {lang === 'fr' ? 'min.' : 'min'} {factor.raw.toFixed(0)} → +
+              <span className="font-bold text-ink">{factor.contribution.toFixed(1)}</span>
+            </>
+          ) : (
+            <>
+              {/* The arithmetic, shown: weight × raw = contribution. */}
+              {Math.round(factor.weight * 100)}% × {factor.raw.toFixed(0)} ={' '}
+              <span className="font-bold text-ink">{factor.contribution.toFixed(1)}</span>
+            </>
+          )}
         </span>
       </div>
       <div className="h-1.5 rounded-full overflow-hidden" style={{ background: 'var(--bg-hover)' }}>

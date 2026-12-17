@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/opendefender/openrisk/internal/infrastructure/demoseed"
 	"github.com/opendefender/openrisk/internal/infrastructure/email"
 )
 
@@ -82,4 +83,38 @@ func TestHealthHandler_ReportsEmailMode(t *testing.T) {
 
 	_, body = getHealthWithEmail(t, ok, email.Mode(email.NewTransport(email.Config{Host: "smtp.example", Port: 587})))
 	assert.Equal(t, "smtp", body["email"])
+}
+
+// #1615 criterion 2: /health's demo_mode follows DEMO_MODE through the same
+// demoseed.Enabled that main.go wires, so the banner shows exactly when the
+// seeder is allowed to run, and never otherwise.
+func getHealthDemo(t *testing.T) map[string]any {
+	t.Helper()
+	app := fiber.New()
+	app.Get("/health", healthHandler(func(context.Context) error { return nil }, demoseed.Enabled, "disabled"))
+
+	resp, err := app.Test(httptest.NewRequest("GET", "/health", nil))
+	require.NoError(t, err)
+	defer resp.Body.Close()
+
+	var body map[string]any
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
+	return body
+}
+
+func TestHealthHandler_DemoModeOn(t *testing.T) {
+	t.Setenv(demoseed.EnvFlag, "true")
+	assert.Equal(t, true, getHealthDemo(t)["demo_mode"])
+}
+
+func TestHealthHandler_DemoModeUnset(t *testing.T) {
+	t.Setenv(demoseed.EnvFlag, "")
+	assert.Equal(t, false, getHealthDemo(t)["demo_mode"])
+}
+
+func TestHealthHandler_DemoModeOnlyLiteralTrue(t *testing.T) {
+	for _, v := range []string{"false", "1", "yes", "on"} {
+		t.Setenv(demoseed.EnvFlag, v)
+		assert.Equal(t, false, getHealthDemo(t)["demo_mode"], "DEMO_MODE=%q", v)
+	}
 }

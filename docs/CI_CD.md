@@ -78,6 +78,24 @@ It is run by the owner before merging `staging` into `master`, as step 1 of
 (D-101). CI runs only its tests (`node --test scripts/release/verify-rc.test.mjs`, in **Backend
 Lint & Format**), on API payloads recorded from real commits.
 
+### Demonstration data (#1615)
+
+[`docs/release/DEMO_DATA_POLICY.md`](release/DEMO_DATA_POLICY.md) says where demo data may
+exist. `scripts/release/check-demo-profiles.mjs` enforces it in **Backend Lint & Format** on
+every pull request. It fails when:
+
+- `helm/values-prod.yaml`, `helm/openrisk/values.yaml`, `deploy/selfhost/docker-compose.yml` or a chart template
+  sets `DEMO_MODE` to anything but a literal `false` (an interpolation, a pass-through, an `env_file:`, a `valueFrom` or a shape it cannot read fails too),
+  or one of them has moved;
+- any `Dockerfile*` in the repository copies `dev/`, a fixtures directory or the whole repository into an image, or
+  `backend/Dockerfile.dockerignore` lets `dev/` in;
+- a `//go:embed` under `backend/` names a demo fixture.
+
+```bash
+node --test scripts/release/check-demo-profiles.test.mjs
+node scripts/release/check-demo-profiles.mjs
+```
+
 ## Running Locally
 
 ### Prerequisites
