@@ -1180,7 +1180,7 @@ export interface paths {
         put?: never;
         /**
          * Bulk-import a regulatory catalog's controls into a framework (admin only, M2)
-         * @description Idempotent — controls already present (matched by reference_code) are skipped, so calling this again after a catalog is extended only creates what's new.
+         * @description Idempotent — controls already present (matched by reference_code) are skipped and listed in skipped_codes, so calling this again after a catalog is extended only creates what's new. A framework holds one catalog: importing a different catalog into a framework already stamped with, or holding controls of, another one is refused with 409 and nothing is written. The import is one transaction.
          */
         post: operations["importComplianceCatalog"];
         delete?: never;
@@ -1794,6 +1794,38 @@ export interface paths {
         get: operations["downloadEvidence"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/evidence/{evidenceId}/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the version chain of an evidence, oldest first
+         * @description Every live version of the chain the evidence belongs to, whichever
+         *     version's id is given, oldest first. Each entry carries its own
+         *     `content_hash`, `collected_at`, `collected_by` and `superseded_at`
+         *     (null on the current version).
+         */
+        get: operations["listEvidenceVersions"];
+        put?: never;
+        /**
+         * Replace an evidence file with a new version, keeping the old one
+         * @description Creates a new evidence record that copies the title, type, description,
+         *     external link, future expiry, ownership and control links of the current
+         *     version, with the uploaded file's own server-computed SHA-256. The old
+         *     version keeps its record, file and hash, gets `superseded_at`, and no
+         *     longer counts as coverage. Both happen in one transaction. Only the
+         *     current version can be replaced.
+         */
+        post: operations["createEvidenceVersion"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3261,6 +3293,28 @@ export interface components {
             /** @enum {string} */
             readonly collector_kind?: "user" | "connector" | "job";
             readonly collector_ref?: string;
+            /**
+             * Format: uuid
+             * @description The version this record replaced; null on a first version
+             */
+            readonly supersedes_id?: string | null;
+            /**
+             * Format: date-time
+             * @description When a newer version replaced this one; null on the current version, which alone counts as coverage
+             */
+            readonly superseded_at?: string | null;
+            /**
+             * @description True while an audit relies on the record (D-148): linked to a control
+             *     of a framework whose audit is in progress, or was completed after the
+             *     link was made. Derived on read. A sealed record refuses delete, edit
+             *     and unlink from the sealing control with 409 `evidence_sealed`.
+             */
+            readonly sealed?: boolean;
+            /**
+             * Format: uuid
+             * @description One sealing audit; absent when not sealed
+             */
+            readonly sealed_by_audit_id?: string;
         };
         /** @description One thing the caller needs to act on. Assembled on read from an existing record; it has no table of its own and no lifecycle. */
         ActionItem: {
@@ -4318,6 +4372,8 @@ export interface components {
             imported: number;
             /** @description Controls that already existed (matched by reference_code) and were left untouched. */
             skipped: number;
+            /** @description Reference codes of the skipped controls, in catalog order. Empty when nothing was skipped. */
+            skipped_codes: string[];
             /** @description Total controls in the catalog. */
             total: number;
         };
@@ -9280,6 +9336,13 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description The framework already holds another catalog (code catalog_mismatch). Import it into a framework of its own. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     listComplianceFrameworks: {
@@ -11587,6 +11650,18 @@ export interface operations {
                 };
                 content?: never;
             };
+            /**
+             * @description The record is sealed (D-148): an audit in progress or completed relies
+             *     on it, and the update would change one of the fields above. Body `code`
+             *     is `evidence_sealed`; replace the proof with a new version instead.
+             *     Re-sending the stored values is not a change and succeeds.
+             */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     downloadEvidence: {
@@ -11634,6 +11709,125 @@ export interface operations {
              *     audit event is recorded best-effort for the tenant.
              */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    listEvidenceVersions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                evidenceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The chain, oldest first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["EvidenceRecord"][];
+                    };
+                };
+            };
+            /** @description No tenant or user in the session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing `compliance:evidences:read` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not found in the caller's organization (also for another tenant's id) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    createEvidenceVersion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                evidenceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": {
+                    /** Format: binary */
+                    file: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The new current version */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvidenceRecord"];
+                };
+            };
+            /** @description No file, an empty file, or a file type that is not allowed */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No tenant or user in the session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing `compliance:evidences:create` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not found in the caller's organization (also for another tenant's id) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /**
+             * @description The evidence was already replaced by a newer version; body `code` is
+             *     `evidence_superseded`. Nothing is written.
+             */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The file is larger than the upload limit */
+            413: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -249,20 +249,27 @@ async function ensureFrameworks() {
     const fid = idOf(res.body);
     if (res.ok && fid) {
       created++;
-      // Best-effort catalog import so the framework isn't empty.
-      const key = spec.catalog_key && catalogs.includes(spec.catalog_key)
-        ? spec.catalog_key
-        : catalogs[created - 1] || catalogs[0];
-      if (key) {
+      // Import exactly the catalogue the fixture names, never a stand-in: a
+      // framework called "ISO 27001" holding another text is the defect #1181
+      // closed. An empty key leaves the framework empty on purpose; an unknown
+      // or unavailable key is reported and the framework stays empty.
+      const key = spec.catalog_key;
+      if (key && catalogs.includes(key)) {
         const imp = await api('POST', `/compliance/frameworks/${fid}/import-catalog`, { catalog_key: key });
         console.log(`[seed] framework "${spec.name}" import ${key} -> ${imp.status}`);
+      } else if (key) {
+        console.warn(`[seed] framework "${spec.name}": catalogue "${key}" is not available, nothing imported`);
       }
     } else {
       console.warn(`[seed] framework "${spec.name}" -> ${res.status} ${JSON.stringify(res.body)}`);
     }
   }
   frameworks = asArray((await api('GET', '/compliance/frameworks')).body);
-  const frameworkId = frameworks[0]?.id;
+  // The framework the routes open is the first one the fixture gives a
+  // catalogue, so the detail page has controls. The list is ordered by name,
+  // and the empty baseline sorts first.
+  const primary = dataset.frameworks.find((spec) => spec.catalog_key)?.name;
+  const frameworkId = frameworks.find((f) => f?.name === primary)?.id ?? frameworks[0]?.id;
   console.log(`[seed] frameworks: ${frameworks.length} present (+${created} created)`);
   return { frameworkId, count: frameworks.length };
 }

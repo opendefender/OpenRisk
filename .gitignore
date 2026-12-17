@@ -60,9 +60,14 @@ dev/.seed-dev-state.json
 # Self-hosted backups and their working directories (#1502).
 /backups/
 /.backup-work.*/
+/.backup.lock
+/.backup-proof.*/
 /.restore-work.*/
 
 # Database dumps the runbooks take (#1614): every tenant's data, never committed.
 pre-rollback-*.sql
 pre-upgrade-*.sql
 *.dump
+
+# Settings of scripts/backup.sh: names a command and a key (#1629).
+deploy/selfhost/backup.env

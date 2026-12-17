@@ -78,11 +78,6 @@ postgresql:
   
   metrics:
     enabled: true
-  
-  backup:
-    enabled: true
-    schedule: "0 2 * * *"  # Daily at 2 AM UTC
-    retention: 30
 
 redis:
   enabled: true

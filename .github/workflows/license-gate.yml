@@ -28,9 +28,9 @@ on:
   merge_group:
     types: [checks_requested]
   push:
-    # Not develop: its commits come only from the merge queue, which already ran this
-    # workflow on the same commit (#1291).
-    branches: [master, staging]
+    # develop again since the merge queue came off its ruleset on 2026-12-13 (#1660).
+    # merge_group stays, so turning the queue back on needs no change here.
+    branches: [master, staging, develop]
   pull_request:
     branches: [master, develop, staging]
   workflow_dispatch:
