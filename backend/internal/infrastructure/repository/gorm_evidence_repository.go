@@ -363,6 +363,33 @@ func (r *GormEvidenceRepository) MarkReminded(ctx context.Context, tenantID, id 
 		UpdateColumn("reminder_sent_at", at).Error
 }
 
+// ListFilesForIntegrity returns one page of a tenant's evidence that holds a
+// file, for the daily integrity sweep (#1628). Keyset-paginated on id so a row
+// created or deleted mid-sweep never shifts a page; soft-deleted rows are
+// excluded by GORM. Only the columns the check needs are read. Superseded
+// versions are included: they keep their file and hash, and their history is
+// evidence too.
+//
+// Tenant-scoped like every other read here: the sweep visits tenants one at a
+// time rather than reading the whole table across them.
+func (r *GormEvidenceRepository) ListFilesForIntegrity(ctx context.Context, tenantID, after uuid.UUID, limit int) ([]domain.Evidence, error) {
+	if tenantID == uuid.Nil {
+		return nil, domain.NewValidationError("tenant_id is required")
+	}
+	if limit <= 0 || limit > 1000 {
+		limit = 200
+	}
+	q := r.db.WithContext(ctx).
+		Select("id", "tenant_id", "file_ref", "content_hash", "hash_algorithm").
+		Where("tenant_id = ? AND file_ref <> ''", tenantID)
+	if after != uuid.Nil {
+		q = q.Where("id > ?", after)
+	}
+	var out []domain.Evidence
+	err := q.Order("id ASC").Limit(limit).Find(&out).Error
+	return out, err
+}
+
 // CreateVersion records next as the version that replaces prev (#1626).
 //
 // One transaction, in this order: prev is marked superseded only while it is

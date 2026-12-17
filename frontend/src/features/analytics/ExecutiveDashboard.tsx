@@ -178,7 +178,7 @@ function KpiStrip() {
   const tiles = [
     {
       key: 'score',
-      label: t('executive.kpi.score'),
+      label: t('common.orgExposure.name'),
       value: measured ? String(Math.round(measured.value)) : '—',
       unit: '/100',
       color: measured ? bandTextColor(measured.band) : 'var(--fg-muted)',

@@ -54,7 +54,7 @@ import {
   DrawerTimeline,
 } from './RiskDrawerSections';
 import { DRAWER_TABS, type DrawerTab } from './riskDrawerTarget';
-import { formatImpact, formatProbability, formatScore } from './riskFormat';
+import { formatImpact, formatProbability, formatScoreOf30 } from './riskFormat';
 import {
   LEVELS,
   impactForLevel,
@@ -102,7 +102,7 @@ export function RiskDrawer({
   onCreateMiti,
   onChanged,
 }: RiskDrawerProps) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const canUpdate = useAuthStore((s) => s.hasPermission('risks:update'));
   const [tab, setTab] = useState<DrawerTab>(initialTab);
   const panelRef = useRef<HTMLDivElement>(null);
@@ -230,6 +230,14 @@ export function RiskDrawer({
           <div className="flex gap-1.5 flex-wrap">
             <Badge intent={r.bandKnown ? (severityIntent[r.crit] ?? 'neutral') : 'neutral'} dot>
               {r.bandKnown ? t(`risks.band.${r.crit}`) : t('risks.band.unknown')}
+            </Badge>
+            {/* Named and scaled (#1664), so it is not read against the 0–100
+                SmartScore of the Priority tab or the organisation exposure. */}
+            <Badge intent="neutral">
+              <span data-testid="risk-drawer-score">
+                {t('risks.scoreName')}{' '}
+                <span className="mono">{formatScoreOf30(locale, r.score)}</span>
+              </span>
             </Badge>
             <Badge intent={registerStatusIntent[r.statusValue] ?? 'neutral'}>
               {t(`riskRegister.status.${r.statusValue}`)}
@@ -515,7 +523,7 @@ function Overview({
       >
         {figure(
           t('riskRegister.drawer.inherentScore'),
-          formatScore(locale, r.score),
+          formatScoreOf30(locale, r.score),
           r.bandKnown ? bandTextColor(r.crit) : undefined,
         )}
         {figure(
@@ -524,7 +532,7 @@ function Overview({
           undefined,
           money.entitled ? undefined : t('riskRegister.ale.locked'),
         )}
-        {figure(t('riskRegister.drawer.residualScore'), formatScore(locale, r.residual))}
+        {figure(t('riskRegister.drawer.residualScore'), formatScoreOf30(locale, r.residual))}
       </div>
 
       <div className="grid grid-cols-2 gap-3 mb-[18px]">

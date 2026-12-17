@@ -276,13 +276,18 @@ func TestImportCatalogUseCase_SameKeyReimportStampsNothing(t *testing.T) {
 	assert.Nil(t, got, "same-key re-import must not refresh the revision")
 }
 
-func TestImportCatalogUseCase_DifferentKeyStampsAllThree(t *testing.T) {
+// #1181: a framework stamped with another catalogue is no longer relabelled. The
+// import is refused and nothing is stamped (see import_catalog_mismatch_test.go).
+func TestImportCatalogUseCase_DifferentKeyIsRefusedNotRestamped(t *testing.T) {
 	tenantID := uuid.New()
-	got := stampRecorder(t, domain.ComplianceFramework{ID: uuid.New(), TenantID: tenantID, CatalogKey: "soc2-tsc", CatalogVersion: "x", CatalogRevision: "stale"}, "iso27001-2022")
-	require.NotNil(t, got)
-	assert.Equal(t, "iso27001-2022", got.CatalogKey)
-	assert.Equal(t, "2022", got.CatalogVersion)
-	assert.Regexp(t, `^[0-9a-f]{12}$`, got.CatalogRevision)
+	repo := &MockComplianceRepository{
+		getFrameworkByIDFunc: func(context.Context, uuid.UUID, uuid.UUID) (*domain.ComplianceFramework, error) {
+			return &domain.ComplianceFramework{ID: uuid.New(), TenantID: tenantID, CatalogKey: "soc2-tsc", CatalogVersion: "x", CatalogRevision: "stale"}, nil
+		},
+	}
+	_, err := NewImportCatalogUseCase(repo).Execute(context.Background(), tenantID, ImportCatalogInput{FrameworkID: uuid.New(), CatalogKey: "iso27001-2022"})
+	require.ErrorIs(t, err, domain.ErrConflict)
+	assert.Empty(t, repo.appliedPlans, "nothing stamped, nothing written")
 }
 
 func TestImportCatalogUseCase_Unauthorized_NoStampWithoutOwnedFramework(t *testing.T) {
