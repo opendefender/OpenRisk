@@ -28,6 +28,7 @@ import { bandOfReading } from './scoreBands';
 import { formatNumber } from '../../../i18n/format';
 import { useScoreHistory } from '../useScoreHistory';
 import { BlockError, BlockSkeleton, Eyebrow, HeaderLink, Panel } from './Panel';
+import { IncidentContributionLine } from '../../../shared/IncidentContributionLine';
 
 // The design's reading order.
 const FACTOR_ORDER = [
@@ -56,7 +57,7 @@ export function ScoreCard({ className = '' }: { className?: string }) {
   return (
     <Panel testId="dash-score" className={`p-5 ${className}`}>
       <div className="flex justify-between items-center">
-        <Eyebrow>{t('dashboard.score.label')}</Eyebrow>
+        <Eyebrow>{t('common.orgExposure.name')}</Eyebrow>
         <HeaderLink to="/score">{t('dashboard.score.detail')}</HeaderLink>
       </div>
 
@@ -90,6 +91,11 @@ export function ScoreCard({ className = '' }: { className?: string }) {
             )}
             {measured && <ScoreDelta delta={delta} />}
           </div>
+          <IncidentContributionLine
+            score={data}
+            className="mt-2 text-[12.5px] text-ink-soft"
+            testId="dash-score-incidents"
+          />
 
           {measured ? (
             <div className="grid gap-2.5 mt-5">

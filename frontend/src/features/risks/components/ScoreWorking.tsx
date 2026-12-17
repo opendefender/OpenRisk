@@ -24,6 +24,7 @@ import { useUIStore } from '../../../store/uiStore';
 import { useAuthStore } from '../../../hooks/useAuthStore';
 import { relTime } from '../riskMap';
 import { useScoreWorking } from '../useScoreWorking';
+import { RISK_SCORE_MAX } from '../riskFormat';
 import type {
   ScoreTermKey,
   ScoreWorkingAsset,
@@ -210,7 +211,7 @@ export function ScoreWorking({ riskId, storedScore }: { riskId: string; storedSc
   return (
     <section aria-labelledby="score-working-title" data-testid="score-working">
       <h3 id="score-working-title" className="text-[13px] font-semibold text-ink mb-2">
-        {tr('Le calcul', 'The working')}
+        {tr('Le calcul du score P×I×C', 'The P×I×C score working')}
       </h3>
 
       <div
@@ -231,10 +232,11 @@ export function ScoreWorking({ riskId, storedScore }: { riskId: string; storedSc
         >
           {fmt(data.computed, 3)}
         </span>
+        <span className="text-ink-muted">/{RISK_SCORE_MAX}</span>
         <div className="text-[12px] text-ink-muted mt-2 font-sans">
           {tr(
-            'Probabilité × Impact × Criticité de l’actif — seuils : critique ≥ 7 · élevé ≥ 4 · moyen ≥ 2',
-            'Probability × Impact × Asset criticality — bands: critical ≥ 7 · high ≥ 4 · medium ≥ 2',
+            'Score P×I×C, sur 30 : Probabilité × Impact × Criticité de l’actif — seuils : critique ≥ 7 · élevé ≥ 4 · moyen ≥ 2',
+            'P×I×C score, out of 30: Probability × Impact × Asset criticality — bands: critical ≥ 7 · high ≥ 4 · medium ≥ 2',
           )}
         </div>
       </div>
@@ -274,7 +276,9 @@ export function ScoreWorking({ riskId, storedScore }: { riskId: string; storedSc
             <span className="text-[13px] font-medium text-ink">
               {tr('Score enregistré', 'Stored score')}
             </span>
-            <span className="mono text-[13px] text-ink">{fmt(data.stored, 3)}</span>
+            <span className="mono text-[13px] text-ink">
+              {fmt(data.stored, 3)}/{RISK_SCORE_MAX}
+            </span>
           </div>
           {sourceLine(data.score_source, 'score-working-source-score')}
         </li>
