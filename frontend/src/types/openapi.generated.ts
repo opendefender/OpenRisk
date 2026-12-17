@@ -3303,6 +3303,18 @@ export interface components {
              * @description When a newer version replaced this one; null on the current version, which alone counts as coverage
              */
             readonly superseded_at?: string | null;
+            /**
+             * @description True while an audit relies on the record (D-148): linked to a control
+             *     of a framework whose audit is in progress, or was completed after the
+             *     link was made. Derived on read. A sealed record refuses delete, edit
+             *     and unlink from the sealing control with 409 `evidence_sealed`.
+             */
+            readonly sealed?: boolean;
+            /**
+             * Format: uuid
+             * @description One sealing audit; absent when not sealed
+             */
+            readonly sealed_by_audit_id?: string;
         };
         /** @description One thing the caller needs to act on. Assembled on read from an existing record; it has no table of its own and no lifecycle. */
         ActionItem: {
@@ -11624,6 +11636,18 @@ export interface operations {
             };
             /** @description Not found in the caller's organization */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /**
+             * @description The record is sealed (D-148): an audit in progress or completed relies
+             *     on it, and the update would change one of the fields above. Body `code`
+             *     is `evidence_sealed`; replace the proof with a new version instead.
+             *     Re-sending the stored values is not a change and succeeds.
+             */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

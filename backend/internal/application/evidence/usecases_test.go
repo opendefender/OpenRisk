@@ -28,6 +28,9 @@ type fakeRepo struct {
 	items    map[uuid.UUID]*domain.Evidence
 	links    []domain.EvidenceControlLink
 	failNext error
+	// seals are set by the test: the rule that derives them is SQL, pinned by
+	// the repository tests. ListSeals still answers only for the tenant's rows.
+	seals []domain.EvidenceSeal
 }
 
 func newFakeRepo() *fakeRepo { return &fakeRepo{items: map[uuid.UUID]*domain.Evidence{}} }
@@ -240,6 +243,22 @@ func (r *fakeRepo) ListVersions(_ context.Context, tenantID, id uuid.UUID) ([]do
 			}
 		}
 		cur = nxt
+	}
+	return out, nil
+}
+
+func (r *fakeRepo) ListSeals(_ context.Context, tenantID uuid.UUID, ids []uuid.UUID) ([]domain.EvidenceSeal, error) {
+	want := map[uuid.UUID]bool{}
+	for _, id := range ids {
+		if e, ok := r.items[id]; ok && e.TenantID == tenantID {
+			want[id] = true
+		}
+	}
+	var out []domain.EvidenceSeal
+	for _, seal := range r.seals {
+		if want[seal.EvidenceID] {
+			out = append(out, seal)
+		}
 	}
 	return out, nil
 }

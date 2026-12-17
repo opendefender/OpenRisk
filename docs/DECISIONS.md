@@ -33,6 +33,42 @@ let a tenant paste text from its own licensed copy into its own controls.
 
 ## Resolved
 
+### D-148 — Evidence is sealed while an audit relies on it, derived on read (#1627) · decided 2026-12-12
+**Decided (agent, 2026-12-12)** — #1627. Tenant-scoped data rule, recorded under D-089 so the
+owner can overturn it. The issue cites "D-142", the #320 decision now numbered D-144 (point 5,
+sealing); this is its detailed record. D-142 on `develop` is the pull deployer's.
+
+**Question** — when may evidence no longer be deleted, edited or unlinked, and how is that
+known?
+
+**Options and choice**
+1. A stored `sealed` flag set when an audit starts, **or** a seal derived on every read and
+   write from the audits. **Chose derived** (same principle as `EffectiveStatus`): nothing has
+   to remember to set or lift it, and no migration. `GormEvidenceRepository.ListSeals` joins
+   link → control → audit with every join pinned to the link's `tenant_id`.
+2. Which audits seal: **`in_progress`, and `completed`**; `planned` and `cancelled` do not. A
+   soft-deleted audit or control seals nothing.
+3. A completed audit seals **only the links made before it closed** (`l.created_at <=
+   a.completed_at`; a NULL `completed_at` seals, as the safe side). Without that bound every
+   control of a framework audited once would be frozen for good, and next year's evidence
+   could never be corrected. "Seals for good" holds for what the auditor saw.
+4. A program-wide audit (`framework_id` NULL) seals every linked control of the tenant.
+5. Refused on sealed evidence, 409 `evidence_sealed` ("replace it with a new version"):
+   delete; an update that **changes** title, type, description, external_url, source_detail,
+   collected_at, valid_until or the observation period (re-sending stored values is not a
+   change); unlink from a sealing control. Allowed: review, link, download. The organisation
+   purge (D-141) is not subject to the seal (pinned by `TestPurge_SealedEvidence_Postgres`).
+
+**Known gap, tracked** — the seal follows the audit's own state. A user who may edit audits
+can reopen, cancel, delete or re-target a completed audit and so lift the seal; a user who
+may delete controls or frameworks can soft-delete the sealing control (a deleted control seals
+nothing). Both are privileged and recorded in the audit trail; locking them is a change to the
+audit and compliance modules, not to the evidence library, and is #1644. Until it ships, no
+claim calls evidence immutable. A user who may write audits can also freeze every linked
+proof of the tenant with a program-wide audit in progress; that is the auditor's prerogative
+and reversible. The check and the write are not one transaction: an
+audit started in the same instant as a delete can miss it.
+
 ### D-145 — ISO 27001, SOC 2 and PCI DSS catalogues ship identifier, title and our own one-line wording, never the standard's sentence (#1479) · decided 2026-12-12
 **Decided (legal-counsel / agent, 2026-12-12)** — #1479. Licensing, recorded under D-089 so
 the owner can overturn it. Advisory risk assessment by an agent, not legal advice.

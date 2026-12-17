@@ -531,6 +531,7 @@ func (s *Service) Update(ctx context.Context, tenantID, id uuid.UUID, in UpdateI
 	if ev == nil {
 		return nil, domain.NewNotFoundError("evidence", id)
 	}
+	before := *ev
 
 	if in.Title != nil {
 		t := strings.TrimSpace(*in.Title)
@@ -569,6 +570,12 @@ func (s *Service) Update(ctx context.Context, tenantID, id uuid.UUID, in UpdateI
 	}
 	if in.ObservedTo != nil {
 		ev.ObservedTo = in.ObservedTo
+	}
+	// Compared before the legacy default below, which is not the caller's edit.
+	if sealedFieldsChanged(&before, ev) {
+		if err := s.refuseIfSealed(ctx, tenantID, id, nil); err != nil {
+			return nil, err
+		}
 	}
 	// A legacy row read back before the backfill has no period: the point-in-time
 	// default applies, then the ordering is checked against the (possibly moved)
@@ -626,6 +633,9 @@ func (s *Service) Delete(ctx context.Context, tenantID, id uuid.UUID) error {
 	}
 	if ev == nil {
 		return domain.NewNotFoundError("evidence", id)
+	}
+	if err := s.refuseIfSealed(ctx, tenantID, id, nil); err != nil {
+		return err
 	}
 	if err := s.repo.Delete(ctx, tenantID, id); err != nil {
 		return err
@@ -822,7 +832,56 @@ func (s *Service) Unlink(ctx context.Context, tenantID, evidenceID, controlID uu
 	if ev == nil {
 		return domain.NewNotFoundError("evidence", evidenceID)
 	}
+	// Only the sealing link is held: unlinking a control no audit covers is
+	// ordinary clean-up.
+	if err := s.refuseIfSealed(ctx, tenantID, evidenceID, &controlID); err != nil {
+		return err
+	}
 	return s.repo.Unlink(ctx, tenantID, evidenceID, controlID)
+}
+
+// =============================================================================
+// Seal (D-148)
+// =============================================================================
+
+// refuseIfSealed returns the evidence_sealed conflict when an audit relies on
+// the artifact, or, with controlID set, on its link to that control.
+//
+// Review, Link and Download never call it: the verdict is the auditor's own
+// act, and adding a control or reading the file changes nothing the audit saw.
+func (s *Service) refuseIfSealed(ctx context.Context, tenantID, evidenceID uuid.UUID, controlID *uuid.UUID) error {
+	seals, err := s.repo.ListSeals(ctx, tenantID, []uuid.UUID{evidenceID})
+	if err != nil {
+		return err
+	}
+	for _, seal := range seals {
+		if controlID == nil || seal.ControlID == *controlID {
+			return domain.NewEvidenceSealedError(evidenceID, seal.AuditID)
+		}
+	}
+	return nil
+}
+
+// sealedFieldsChanged reports whether an update moves any field the seal
+// freezes. Re-sending the stored value is not a change, so a form that posts
+// every field back unchanged still saves on sealed proof.
+func sealedFieldsChanged(a, b *domain.Evidence) bool {
+	return a.Title != b.Title ||
+		a.Type != b.Type ||
+		a.Description != b.Description ||
+		a.ExternalURL != b.ExternalURL ||
+		a.SourceDetail != b.SourceDetail ||
+		!a.CollectedAt.Equal(b.CollectedAt) ||
+		!sameInstant(a.ValidUntil, b.ValidUntil) ||
+		!sameInstant(a.ObservedFrom, b.ObservedFrom) ||
+		!sameInstant(a.ObservedTo, b.ObservedTo)
+}
+
+func sameInstant(a, b *time.Time) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.Equal(*b)
 }
 
 // assertControlsOwned refuses the whole operation if any control is not the
@@ -873,6 +932,16 @@ func (s *Service) decorateMany(ctx context.Context, tenantID uuid.UUID, items []
 	links, err := s.repo.ListLinks(ctx, tenantID, ids)
 	if err != nil {
 		return err
+	}
+	seals, err := s.repo.ListSeals(ctx, tenantID, ids)
+	if err != nil {
+		return err
+	}
+	sealedBy := make(map[uuid.UUID]uuid.UUID, len(seals))
+	for _, seal := range seals {
+		if _, ok := sealedBy[seal.EvidenceID]; !ok {
+			sealedBy[seal.EvidenceID] = seal.AuditID
+		}
 	}
 
 	byEvidence := make(map[uuid.UUID][]uuid.UUID, len(items))
@@ -937,6 +1006,9 @@ func (s *Service) decorateMany(ctx context.Context, tenantID uuid.UUID, items []
 		}
 		if ev.CollectedBy != nil {
 			ev.CollectedByEmail = emails[*ev.CollectedBy]
+		}
+		if auditID, ok := sealedBy[ev.ID]; ok {
+			ev.Sealed, ev.SealedByAuditID = true, &auditID
 		}
 		ev.Decorate(now)
 	}
