@@ -33,6 +33,72 @@ let a tenant paste text from its own licensed copy into its own controls.
 
 ## Resolved
 
+### D-152 — Bind the 18 January launch to one critical path; everything else leaves `v1.0 — Launch` (D-124 to option A) · raised and decided 2026-12-16
+**Decided (owner, 2026-12-16)** — **A, as recommended.** D-124 (option C) is overturned on
+scope only; the date, D-125, D-135, D-136 and D-137 stand.
+
+**Consequence** — milestone #21 keeps the critical path, the launch-safety fixes and their
+sub-issues. The work the pilots and the announcement need comes back into #21 from
+`Backlog — deferred (Tier 5)`. The rest moves to `Phase 1 — Adoption et pilotes` (due
+2027-03-15). Nothing is closed. Until 18 January a new issue enters #21 only as a security
+finding, a bug that breaks a keeper, or a pilot's blocking request. The milestone edits are
+applied separately, by the owner or on the owner's yes to the exact list below.
+
+**Raised by** — the owner's CEO review of 2026-12-16. Changing an owner decision (D-124) is
+the owner's call.
+
+**Question** — Do we bind milestone #21 to what the pilots of #494 test first and to the
+critical path, and move everything else to the first milestone after the launch?
+
+**Why it comes back eight days after D-124** — on 2026-12-16:
+1. **The critical path has no merged code.** On `develop` at `dfe7bc3`, no commit subject
+   references #1450, #489, #488 or #233. Their sub-issues have started: #1626 is in
+   progress, #1627, #1628 and #1629 are in review, #1630 and #1631 are ready.
+2. **The pilots are parked.** #494 (three pilot organisations), #1090 (announce kit), #560
+   (Time to Govern) and #561 (the five KPIs) sit in `Backlog — deferred (Tier 5)`. A free
+   hosted launch (D-136) has no user that matters except the pilots of #494.
+3. **New scope keeps entering #21.** #1667 to #1671 (one schema authority, five issues, two
+   `type:debt`) were added on 2026-12-16, 19 days before the freeze on 4 January.
+
+**Options**
+- **A — bind the launch (recommended).** #21 keeps the list below; the pilots and the
+  announcement join it; the rest moves to `Phase 1 — Adoption et pilotes`.
+- **B — keep D-124.** #21 stays as it is; whatever is not finished on 18 January is not
+  announced (rule 12).
+- **C — keep #21 as it is and move the date** to the first date the measured load allows.
+
+**Stays in #21 (option A)**
+| Group | Issues |
+|---|---|
+| Critical path | #1450, #489, #488, #233, #1504, #1434, #815 |
+| Its sub-issues | #1626, #1627, #1628, #1629, #1630, #1631, #320, #1615, #1655 |
+| Hosted launch | #1591, #1589, #1514, #1623, #1503 |
+| Security and tenant isolation | #820, #989, #1526 |
+| What a pilot hits first | #1517, #1178, #1181 |
+| African content, the differentiator | #1182, #1189, #1191, #1468, #1469 |
+| Legal exposure of catalogue text | #1192, #1643 |
+| CI health and honest claims | #1180, #781, #1088 |
+| Schema authority, decision only | #1668 |
+
+**Joins #21 from `Backlog — deferred (Tier 5)`** — #494, #1090, #560, #561.
+
+**Moves to `Phase 1 — Adoption et pilotes`** — #1667, #1669, #1670, #1671 (schema authority
+implementation, after the ADR #1668), #1606 (upgrade that keeps evidence: no earlier
+production install exists), #1374 (self-host SMTP), #1505 (re-import edge case), #1188 (SOX
+citations, outside the launch market), #1599 (trial restart: nothing is invoiced before the
+entity, D-136), #1621 (stale launch-plan text), #1644 (blocked, P2).
+
+**Recommendation** — **A.** The critical path and the pilots get the 19 days left before
+the freeze. B is what happened between 8 and 16 December. C gives up a date the pilots and
+the announce kit are organised around.
+
+**Cost of delay** — Very high. Each working day without A is spent outside the critical path.
+
+**Overturn by** — `gh issue edit <n> --milestone "v1.0 — Launch"` on a moved issue, or back
+to `Backlog — deferred (Tier 5)` for the four that joined. Cheap and reversible.
+
+**Blocks** — the binding order of #815; the scope of #1504.
+
 ### D-151 — Organisation score: severity-graded incident pressure and a critical-incident floor at medium (#1665) · decided 2026-12-16
 **Decided (agent, 2026-12-16)** — #1665, ADR 0016. Score model change under D-089, so the
 owner can overturn it. `pkg/scoring` (Risk.Score) and SmartScore are untouched.
