@@ -31,7 +31,7 @@ const PLAN_LABEL: Record<ResolvedPlanKey, string> = {
   self_hosted: 'Self-hosted',
 };
 const PLAN_PITCH: Record<PlanKey, string> = {
-  free: 'Découvrir OpenRisk',
+  free: 'Découvrir OpenDefender Risk',
   pro: 'Équipes IT / Sécurité',
   business: 'PME / organisations',
   enterprise: 'Grandes entreprises / secteurs régulés',
@@ -113,7 +113,7 @@ export function BillingPanel() {
     try {
       if (plan === currentPlan) return;
       if (plan === 'enterprise') {
-        window.location.href = 'mailto:sales@openrisk.io?subject=OpenRisk Enterprise';
+        window.location.href = 'mailto:sales@openrisk.io?subject=OpenDefender Risk Enterprise';
         return;
       }
       if (plan === 'free') {
@@ -136,8 +136,8 @@ export function BillingPanel() {
       }
       // #1037 / D-136: no provider, so a paid plan is not purchasable here. The
       // server no longer lets a tenant switch plan; point to the OpenRisk team.
-      toast.info(`Le plan ${PLAN_LABEL[plan]} s'active via l'équipe OpenRisk.`);
-      window.location.href = `mailto:sales@openrisk.io?subject=OpenRisk ${PLAN_LABEL[plan]}`;
+      toast.info(`Le plan ${PLAN_LABEL[plan]} s'active via l'équipe OpenDefender Risk.`);
+      window.location.href = `mailto:sales@openrisk.io?subject=OpenDefender Risk ${PLAN_LABEL[plan]}`;
     } catch (e: unknown) {
       // Never surface the backend string: it is English and not meant for tenants.
       const status = (e as { response?: { status?: number } }).response?.status;
@@ -207,7 +207,7 @@ export function BillingPanel() {
         {providers.length === 0 && (
           <div className="mt-3 text-[12.5px] text-ink-soft">
             Aucun moyen de paiement n'est configuré sur cette instance — les plans payants
-            s'activent en essai gratuit ou via l'équipe OpenRisk.
+            s'activent en essai gratuit ou via l'équipe OpenDefender Risk.
           </div>
         )}
       </div>
@@ -361,7 +361,7 @@ export function TelemetryCard() {
         <div className="max-w-[62ch]">
           <div className="text-[13px] font-semibold text-ink mb-1">Télémétrie anonyme (opt-in)</div>
           <div className="text-[12.5px] text-ink-soft leading-relaxed">
-            Aide-nous à améliorer OpenRisk en partageant des statistiques d'usage{' '}
+            Aide-nous à améliorer OpenDefender Risk en partageant des statistiques d'usage{' '}
             <strong>anonymes</strong> (jamais vos risques, actifs ou identités).
             {data.env_forced_off &&
               ' Désactivée sur cette instance par la variable d’environnement OPENRISK_TELEMETRY.'}{' '}

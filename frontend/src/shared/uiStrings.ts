@@ -9,7 +9,7 @@
 import { useUIStore, type Lang } from '../store/uiStore';
 
 const fr = {
-  brandShort: 'OpenRisk',
+  brandShort: 'OpenDefender Risk',
   ciso: 'RSSI',
   newRisk: 'Nouveau risque',
   search: 'Rechercher…',
@@ -174,7 +174,7 @@ const fr = {
   active: 'Actif',
   pending: 'En attente',
   revoke: 'Révoquer',
-  welcome: 'Bienvenue sur OpenRisk',
+  welcome: 'Bienvenue sur OpenDefender Risk',
   welcomeSub: 'Connectez-vous pour gérer vos risques',
   email: 'Adresse email',
   password: 'Mot de passe',
@@ -197,7 +197,7 @@ const fr = {
   haveAccount: 'Déjà un compte ?',
   signinLink: 'Se connecter',
   soon: 'Bientôt disponible',
-  soonSub: 'Ce module fait partie de la feuille de route OpenRisk.',
+  soonSub: 'Ce module fait partie de la feuille de route OpenDefender Risk.',
   // --- Universal entity drawer + activity feed (W1-02, #411 criterion 17) ---
   ed_sec_summary: 'Aperçu',
   ed_sec_relations: 'Relations',
@@ -254,7 +254,7 @@ const fr = {
 };
 
 const en: typeof fr = {
-  brandShort: 'OpenRisk',
+  brandShort: 'OpenDefender Risk',
   ciso: 'CISO',
   newRisk: 'New risk',
   search: 'Search…',
@@ -417,7 +417,7 @@ const en: typeof fr = {
   active: 'Active',
   pending: 'Pending',
   revoke: 'Revoke',
-  welcome: 'Welcome to OpenRisk',
+  welcome: 'Welcome to OpenDefender Risk',
   welcomeSub: 'Sign in to manage your risks',
   email: 'Email address',
   password: 'Password',
@@ -440,7 +440,7 @@ const en: typeof fr = {
   haveAccount: 'Already have an account?',
   signinLink: 'Sign in',
   soon: 'Coming soon',
-  soonSub: 'This module is part of the OpenRisk roadmap.',
+  soonSub: 'This module is part of the OpenDefender Risk roadmap.',
   // --- Universal entity drawer + activity feed (W1-02, #411 criterion 17) ---
   ed_sec_summary: 'Overview',
   ed_sec_relations: 'Relations',

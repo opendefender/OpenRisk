@@ -135,8 +135,8 @@ export function MFAPostAhaPrompt() {
 
         <div id="mfa-aha-body" className="px-[22px] py-5 text-[13px] text-ink-soft leading-relaxed">
           {tr(
-            'Votre registre de risques et votre posture de conformité vivent désormais dans OpenRisk. L’authentification à deux facteurs empêche qu’un mot de passe compromis suffise à y accéder — deux minutes suffisent.',
-            'Your risk register and compliance posture now live in OpenRisk. Two-factor authentication stops a leaked password from being enough to reach them — it takes two minutes.',
+            'Votre registre de risques et votre posture de conformité vivent désormais dans OpenDefender Risk. L’authentification à deux facteurs empêche qu’un mot de passe compromis suffise à y accéder — deux minutes suffisent.',
+            'Your risk register and compliance posture now live in OpenDefender Risk. Two-factor authentication stops a leaked password from being enough to reach them — it takes two minutes.',
           )}
         </div>
 

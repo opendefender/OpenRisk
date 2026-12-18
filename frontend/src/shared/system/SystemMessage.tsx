@@ -41,7 +41,7 @@ export function SystemMessage({
     >
       <div className="max-w-md w-full text-center or-fadeup">
         <div className="flex justify-center mb-6">
-          <OpenRiskLogo size={34} />
+          <OpenRiskLogo size={34} tone="color" />
         </div>
 
         <div

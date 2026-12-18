@@ -40,8 +40,8 @@ type Values = z.infer<ReturnType<typeof schema>>;
 
 function downloadCodes(codes: string[], email: string, tr: Tr) {
   const header = tr(
-    `Codes de secours OpenRisk — ${email}\nChaque code ne fonctionne qu'une fois.\n\n`,
-    `OpenRisk backup codes — ${email}\nEach code works once.\n\n`,
+    `Codes de secours OpenDefender Risk — ${email}\nChaque code ne fonctionne qu'une fois.\n\n`,
+    `OpenDefender Risk backup codes — ${email}\nEach code works once.\n\n`,
   );
   const blob = new Blob([header + codes.join('\n') + '\n'], { type: 'text/plain;charset=utf-8' });
   const url = URL.createObjectURL(blob);
