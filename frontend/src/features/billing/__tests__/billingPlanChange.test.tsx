@@ -117,7 +117,9 @@ describe('BillingPanel plan changes (#1037)', () => {
     renderPanel();
     const buttons = await screen.findAllByRole('button', { name: 'Nous contacter' });
     await userEvent.click(buttons[buttons.length - 1]);
-    expect(window.location.href).toBe('mailto:sales@openrisk.io?subject=OpenRisk Enterprise');
+    expect(window.location.href).toBe(
+      'mailto:sales@openrisk.io?subject=OpenDefender Risk Enterprise',
+    );
     expect(posts).toEqual([]);
   });
 

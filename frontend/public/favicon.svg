@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="OpenDefender Risk">
+  <title>OpenDefender Risk</title>
+  <defs><linearGradient id="rk" x1="8" y1="52" x2="58" y2="10" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#2f6df6"/><stop offset=".55" stop-color="#5b63f8"/><stop offset="1" stop-color="#8b5cf6"/></linearGradient></defs>
+  <rect width="64" height="64" rx="14" fill="#0b1024"/>
+  <path fill="url(#rk)" fill-rule="evenodd" d="M51.15 17.04A24.3 17.55 -38 1 1 12.85 46.96A24.3 17.55 -38 1 1 51.15 17.04ZM47.47 19.87A16.2 9.18 -38 1 1 21.93 39.81A16.2 9.18 -38 1 1 47.47 19.87Z"/>
+</svg>

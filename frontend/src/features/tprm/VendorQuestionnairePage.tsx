@@ -31,7 +31,8 @@ import { useLocation } from 'react-router';
 import { z } from 'zod';
 import { AlertTriangle, CheckCircle2, Languages, Lock } from 'lucide-react';
 
-import { OpenRiskLogo } from '../../shared/Logo';
+import { BrandWordmark, OpenRiskLogo } from '../../shared/Logo';
+import { BRAND } from '../../shared/brand';
 import { AlertDialog, Checkbox, RadioGroup } from '../../shared/ds';
 import { catalogs, localeTag, translate, type LocaleCode, type TranslateParams } from '../../i18n';
 import { useUIStore } from '../../store/uiStore';
@@ -176,7 +177,7 @@ export function VendorQuestionnairePage() {
   }, []);
 
   useEffect(() => {
-    document.title = `${tt('pageTitle')} · OpenRisk`;
+    document.title = `${tt('pageTitle')} · ${BRAND.full}`;
   }, [tt]);
 
   useEffect(() => {
@@ -341,8 +342,8 @@ export function VendorQuestionnairePage() {
       <div className="mx-auto w-full max-w-[720px] px-4 py-6 sm:py-10">
         <header className="mb-6 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
-            <OpenRiskLogo size={28} />
-            <span className="text-[17px] font-bold text-ink">OpenRisk</span>
+            <OpenRiskLogo size={28} tone="color" />
+            <BrandWordmark size={17} className="text-ink" />
           </div>
           <button
             type="button"

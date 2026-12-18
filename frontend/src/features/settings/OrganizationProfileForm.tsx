@@ -261,8 +261,8 @@ export function OrganizationProfileForm({ org, tr }: { org: OrganizationView; tr
           data-testid="org-online-vuln-lookup"
           label={tr('Recherche de vulnérabilités en ligne', 'Online vulnerability lookup')}
           description={tr(
-            'Pour trouver les vulnérabilités des hôtes où l’agent OpenRisk est installé, OpenRisk envoie le nom, la version et l’écosystème de leurs paquets à OSV (Linux) et NVD (Windows). Jamais de nom d’hôte, d’adresse IP ni d’identifiant de votre organisation. Désactivée, les paquets restent listés mais ne sont pas vérifiés.',
-            'To find vulnerabilities on hosts running the OpenRisk agent, OpenRisk sends the name, version and ecosystem of their packages to OSV (Linux) and NVD (Windows). Never a hostname, an IP address or your organization’s identity. Turned off, packages stay listed but are not checked.',
+            'Pour trouver les vulnérabilités des hôtes où l’agent OpenDefender Risk est installé, OpenDefender Risk envoie le nom, la version et l’écosystème de leurs paquets à OSV (Linux) et NVD (Windows). Jamais de nom d’hôte, d’adresse IP ni d’identifiant de votre organisation. Désactivée, les paquets restent listés mais ne sont pas vérifiés.',
+            'To find vulnerabilities on hosts running the OpenDefender Risk agent, OpenDefender Risk sends the name, version and ecosystem of their packages to OSV (Linux) and NVD (Windows). Never a hostname, an IP address or your organization’s identity. Turned off, packages stay listed but are not checked.',
           )}
         />
       </fieldset>
