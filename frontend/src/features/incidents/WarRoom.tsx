@@ -306,8 +306,8 @@ export function WarRoom() {
             data-testid="warroom-no-chat"
           >
             {tr(
-              'La messagerie temps réel n’est pas disponible dans OpenRisk. Consignez les décisions dans les tâches de réponse — elles sont enregistrées et restent lisibles après l’incident.',
-              'Real-time messaging is not available in OpenRisk. Record decisions as response tasks — they are persisted and stay readable after the incident.',
+              'La messagerie temps réel n’est pas disponible dans OpenDefender Risk. Consignez les décisions dans les tâches de réponse — elles sont enregistrées et restent lisibles après l’incident.',
+              'Real-time messaging is not available in OpenDefender Risk. Record decisions as response tasks — they are persisted and stay readable after the incident.',
             )}
           </div>
         </div>

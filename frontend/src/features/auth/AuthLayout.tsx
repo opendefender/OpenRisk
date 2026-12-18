@@ -25,7 +25,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Languages, Moon, Sun } from 'lucide-react';
 
 import { useUIStore } from '../../store/uiStore';
-import { OpenRiskLogo } from '../../shared/Logo';
+import { BrandWordmark, OpenRiskLogo } from '../../shared/Logo';
 import { authCopy, quoteAt } from './authStrings';
 import { cascade, usePrefersReducedMotion } from './motion';
 
@@ -272,12 +272,7 @@ export function AuthLayout({ children }: AuthLayoutProps) {
             <OpenRiskLogo size={20} />
           </div>
           <div>
-            <div
-              className="disp text-[19px] font-bold leading-tight"
-              style={{ color: ON_BRAND_PANEL }}
-            >
-              OpenRisk
-            </div>
+            <BrandWordmark size={19} style={{ color: ON_BRAND_PANEL }} />
             {/* eslint-disable-next-line openrisk/no-raw-colors -- brand surface, see above */}
             <div className="text-[11.5px]" style={{ color: 'rgba(255,255,255,.45)' }}>
               {copy.productTagline}

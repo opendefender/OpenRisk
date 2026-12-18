@@ -23,7 +23,7 @@ import { Check, Languages, Moon, Sun } from 'lucide-react';
 
 import { useI18n } from '../../../hooks/useI18n';
 import { useUIStore } from '../../../store/uiStore';
-import { OpenRiskLogo } from '../../../shared/Logo';
+import { BrandWordmark, OpenRiskLogo } from '../../../shared/Logo';
 import { useOnboardingState } from '../useActivation';
 import type { OnboardingStepKey } from '../../../services/activationService';
 import { WIZARD_STEPS, WIZARD_STEP_LABELS, stepPath } from './wizardSteps';
@@ -73,8 +73,8 @@ export function OnboardingWizard() {
         style={{ borderBottom: '1px solid var(--border-subtle)' }}
       >
         <div className="flex items-center gap-2.5">
-          <OpenRiskLogo size={26} />
-          <span className="text-[15px] font-bold text-ink">OpenRisk</span>
+          <OpenRiskLogo size={26} tone="color" />
+          <BrandWordmark size={15} className="text-ink" />
         </div>
         <div className="flex items-center gap-3">
           <div className="text-[12.5px] text-ink-soft" data-testid="wizard-step-of">

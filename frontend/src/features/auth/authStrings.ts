@@ -368,7 +368,7 @@ const fr: AuthCopy = {
   oauth: {
     access_denied: 'Connexion annulée. Vous pouvez réessayer ou utiliser votre mot de passe.',
     consent_required:
-      'Votre organisation doit autoriser OpenRisk auprès de ce fournisseur. Contactez votre administrateur.',
+      'Votre organisation doit autoriser OpenDefender Risk auprès de ce fournisseur. Contactez votre administrateur.',
     provider_error:
       'Le fournisseur a refusé la connexion. Réessayez ou utilisez votre mot de passe.',
     state_missing: 'Connexion interrompue. Relancez-la depuis cette page.',
@@ -385,7 +385,7 @@ const fr: AuthCopy = {
     no_email: "Le fournisseur n'a communiqué aucune adresse e-mail. Utilisez votre mot de passe.",
     account_disabled: 'Ce compte est désactivé. Contactez votre administrateur.',
     no_account:
-      "Aucun compte OpenRisk n'est associé à cette adresse. Demandez une invitation à votre administrateur.",
+      "Aucun compte OpenDefender Risk n'est associé à cette adresse. Demandez une invitation à votre administrateur.",
     password_account:
       'Ce compte se connecte avec un mot de passe. Utilisez votre adresse e-mail et votre mot de passe.',
     provider_conflict: 'Cette adresse est déjà associée à un autre fournisseur.',
@@ -500,7 +500,7 @@ const en: AuthCopy = {
   oauth: {
     access_denied: 'Sign-in cancelled. You can try again or use your password.',
     consent_required:
-      'Your organisation needs to approve OpenRisk with this provider. Contact your administrator.',
+      'Your organisation needs to approve OpenDefender Risk with this provider. Contact your administrator.',
     provider_error: 'The provider refused the sign-in. Try again or use your password.',
     state_missing: 'Sign-in was interrupted. Start it again from this page.',
     state_invalid:
@@ -515,7 +515,7 @@ const en: AuthCopy = {
     no_email: 'The provider returned no email address. Please use your password.',
     account_disabled: 'This account is disabled. Contact your administrator.',
     no_account:
-      'No OpenRisk account is linked to this address. Ask your administrator for an invitation.',
+      'No OpenDefender Risk account is linked to this address. Ask your administrator for an invitation.',
     password_account: 'This account signs in with a password. Use your email address and password.',
     provider_conflict: 'This address is already linked to a different provider.',
     mfa_restart:

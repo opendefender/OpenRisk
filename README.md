@@ -1,11 +1,14 @@
 <div align="center">
-  <img src="https://raw.githubusercontent.com/opendefender/OpenRisk/master/OpenRisk.png" alt="OpenRisk Logo" width="350" height="250" />
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/opendefender-risk-stacked-dark.svg" />
+    <img src="docs/brand/opendefender-risk-stacked-light.svg" alt="OpenDefender Risk logo" width="300" />
+  </picture>
 
-  # OpenRisk
+  # OpenDefender Risk
 
   **Open-source risk management and compliance platform, self-hosted or hosted.**
 
-  Part of the [OpenDefender](https://github.com/opendefender) ecosystem.
+  Part of the [OpenDefender](https://github.com/opendefender) ecosystem. Formerly named OpenRisk.
 
   [![License: AGPL v3 + Commercial](https://img.shields.io/badge/license-AGPL%20v3%20%2B%20Commercial-blue.svg)](LICENSING.md)
   [![Latest release](https://img.shields.io/github/v/release/opendefender/OpenRisk?include_prereleases)](https://github.com/opendefender/OpenRisk/releases)
@@ -18,14 +21,14 @@
 
 ## What this page is
 
-This README is written for someone deciding whether OpenRisk does what they need:
+This README is written for someone deciding whether OpenDefender Risk does what they need:
 a risk team, a CISO, a consultant shortlisting GRC tools, or an auditor checking that
 public statements have evidence. Every capability below carries a maturity level and
 the evidence behind it: a row of the
 [Marketing Claim Matrix](docs/MARKETING_CLAIM_MATRIX.md), or a file path and a test
 that exist on `develop`. A capability with neither is not on this page.
 
-OpenRisk keeps a risk register scored by a fixed formula, links risks to assets,
+OpenDefender Risk keeps a risk register scored by a fixed formula, links risks to assets,
 vendors, controls and evidence, imports regulatory control catalogues, and runs as a
 multi-tenant web application (Go API, React frontend, PostgreSQL, Redis).
 
@@ -163,7 +166,7 @@ Architecture decisions: [docs/adr/](docs/adr/).
 been published with its command, hardware and date. Until one is, this README states
 no latency, throughput or scale figure.
 
-The only activation number OpenRisk publishes is the 8-minute time to first value
+The only activation number OpenDefender Risk publishes is the 8-minute time to first value
 (claim matrix C-002, Beta).
 
 ---
@@ -198,7 +201,7 @@ Each control listed has code and a test.
 - PostgreSQL row-level security is not in place; isolation is enforced by the
   application (ADR 0011, proposed).
 
-OpenRisk ships no default password. To report a vulnerability, see [SECURITY.md](SECURITY.md).
+OpenDefender Risk ships no default password. To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
 ---
 
@@ -235,7 +238,7 @@ what `Get(key)` in `backend/pkg/compliance/` returns, locked by
 | DORA (EU 2022/2554) | 2022 | 105 | Entity-facing paragraphs of art. 5–30, and art. 45 | `dora-2022-2554` |
 | SOX (Sarbanes-Oxley) | 2002 | 10 | Six statutory sections and four ITGC domains | `sox-2002` |
 
-Shipping a catalogue is not a certification, and OpenRisk holds none.
+Shipping a catalogue is not a certification, and OpenDefender Risk holds none.
 
 ---
 
@@ -263,7 +266,7 @@ A self-hosted install resolves every organisation to the self-hosted plan
 included (claim matrix C-008, C-009). Upgrades, backups and entitlements:
 [docs/SELF_HOSTING.md](docs/SELF_HOSTING.md). Kubernetes:
 [docs/KUBERNETES_DEPLOYMENT.md](docs/KUBERNETES_DEPLOYMENT.md) and the chart in
-`helm/openrisk/`. Working on OpenRisk itself:
+`helm/openrisk/`. Working on OpenDefender Risk itself:
 [docs/LOCAL_DEVELOPMENT.md](docs/LOCAL_DEVELOPMENT.md).
 
 ---
@@ -313,7 +316,7 @@ A comparison with other GRC vendors will be published with
 
 ## License
 
-OpenRisk is **open-core**:
+OpenDefender Risk is **open-core**:
 
 - **Community Edition** (the core GRC platform) — **GNU AGPL v3.0** ([`LICENSE`](LICENSE)).
   Free to self-host, study, modify and redistribute. The AGPL's network clause

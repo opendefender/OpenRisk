@@ -8,7 +8,7 @@
 
 import { useEffect, useState } from 'react';
 import { CheckCircle2, AlertTriangle, XCircle, RefreshCw } from 'lucide-react';
-import { OpenRiskLogo } from '../../shared/Logo';
+import { BrandWordmark, OpenRiskLogo } from '../../shared/Logo';
 import { useUIStore } from '../../store/uiStore';
 
 interface Component {
@@ -88,10 +88,8 @@ export function StatusPage() {
       <div className="max-w-lg w-full mt-16">
         <div className="flex items-center justify-between mb-8">
           <div className="flex items-center gap-2.5">
-            <OpenRiskLogo size={26} />
-            <span className="disp text-[17px] font-bold text-ink">
-              OpenRisk · {tr('État', 'Status')}
-            </span>
+            <OpenRiskLogo size={26} tone="color" />
+            <BrandWordmark size={17} className="text-ink" suffix={`· ${tr('État', 'Status')}`} />
           </div>
           <button
             onClick={load}

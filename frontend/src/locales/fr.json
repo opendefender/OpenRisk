@@ -398,7 +398,7 @@
       "dropHere": "Déposez un fichier JSON ici ou cliquez pour en choisir un",
       "limits": "Fichier .json, 2 Mo maximum, 2000 contrôles maximum",
       "emptyTitle": "Aucun fichier choisi",
-      "emptyHint": "Choisissez un fichier JSON de référentiel, par exemple exporté depuis OpenRisk avec « Exporter (JSON) ».",
+      "emptyHint": "Choisissez un fichier JSON de référentiel, par exemple exporté depuis OpenDefender Risk avec « Exporter (JSON) ».",
       "choose": "Choisir un fichier",
       "onlyJson": "Seuls les fichiers .json sont acceptés",
       "fileEmpty": "Le fichier est vide",
@@ -1047,7 +1047,7 @@
     "loading": "Chargement du questionnaire…",
     "intro": "{organization} vous demande de compléter un questionnaire de sécurité pour {vendor}.",
     "introNoVendor": "{organization} vous demande de compléter un questionnaire de sécurité.",
-    "unknownOrganization": "Une organisation utilisant OpenRisk",
+    "unknownOrganization": "Une organisation utilisant OpenDefender Risk",
     "dueDate": "Merci de le compléter avant le {date}.",
     "progress": "{answered} question(s) répondue(s) sur {total}",
     "requiredLeft": "Questions obligatoires restantes : {count}",
@@ -1087,7 +1087,7 @@
   },
   "onboarding": {
     "tunnel": {
-      "title": "Configurons OpenRisk pour votre organisation",
+      "title": "Configurons OpenDefender Risk pour votre organisation",
       "stepOf": "Étape {current} sur {total}",
       "continue": "Continuer",
       "saving": "Enregistrement…",
@@ -1168,10 +1168,10 @@
         "copy": "Copier le lien",
         "copied": "Copié"
       },
-      "continue": "Continuer dans OpenRisk"
+      "continue": "Continuer dans OpenDefender Risk"
     },
     "recognition": {
-      "title": "Ce qu'OpenRisk sait déjà de vous",
+      "title": "Ce qu'OpenDefender Risk sait déjà de vous",
       "lead": "Votre organisation était déjà configurée. Voici ce que nous avons trouvé dans vos données.",
       "risks": "risques",
       "frameworks": "référentiels",
@@ -1259,7 +1259,7 @@
       "unknown_asset": "Aucun actif « {value} » dans l’inventaire.",
       "ambiguous_asset": "{count} actifs s’appellent « {value} » : indiquez son identifiant.",
       "assets_unavailable": "La liaison aux actifs n’est pas disponible sur ce serveur : retirez la colonne assets.",
-      "legacy_scale": "Ce fichier utilise l’ancienne échelle 1–5. OpenRisk attend une probabilité entre 0 et 1 et un impact entre 0 et 10. Téléchargez le modèle actuel et convertissez les valeurs (probabilité 3/5 → 0,6 ; impact 4/5 → 8).",
+      "legacy_scale": "Ce fichier utilise l’ancienne échelle 1–5. OpenDefender Risk attend une probabilité entre 0 et 1 et un impact entre 0 et 10. Téléchargez le modèle actuel et convertissez les valeurs (probabilité 3/5 → 0,6 ; impact 4/5 → 8).",
       "asset_exists": "Un actif « {value} » existe déjà dans l’inventaire.",
       "duplicate_in_file": "« {value} » figure déjà ligne {line}.",
       "invalid_criticality": "« {value} » n’est pas une criticité : LOW, MEDIUM, HIGH ou CRITICAL (ou FAIBLE, MOYENNE, ÉLEVÉE, CRITIQUE)."
@@ -1431,7 +1431,7 @@
       "title": "Activité récente",
       "all": "Tout voir",
       "empty": "Rien encore. Ce qui est fait dans l'organisation apparaît ici.",
-      "system": "OpenRisk"
+      "system": "OpenDefender Risk"
     },
     "retry": "Réessayer",
     "loadError": "Impossible de charger ce bloc."
@@ -1614,7 +1614,7 @@
     },
     "today": "Aujourd'hui",
     "yesterday": "Hier",
-    "system": "OpenRisk",
+    "system": "OpenDefender Risk",
     "verb": {
       "create": "a créé",
       "update": "a modifié",
@@ -1998,7 +1998,7 @@
         "one": "Inventaire demandé à {count} agent. Les vulnérabilités arrivent dans quelques minutes.",
         "other": "Inventaire demandé à {count} agents. Les vulnérabilités arrivent dans quelques minutes."
       },
-      "noAgent": "Aucun agent en ligne. Installez ou démarrez l'agent OpenRisk sur vos serveurs.",
+      "noAgent": "Aucun agent en ligne. Installez ou démarrez l'agent OpenDefender Risk sur vos serveurs.",
       "configure": "Infrastructure",
       "cooldown": "Un scan a déjà été lancé il y a moins de 10 minutes.",
       "failed": "Le scan n'a pas pu être lancé.",
@@ -2179,13 +2179,13 @@
       "title": "Indicateurs de compromission",
       "subtitle": "Correspondances dans vos journaux sur 7 jours",
       "unavailable": "Correspondances indisponibles",
-      "why": "OpenRisk n'ingère pas encore vos journaux, et les sources actuelles (NVD, CISA KEV) ne publient pas d'indicateurs. Aucune correspondance n'est donc calculée ni affichée."
+      "why": "OpenDefender Risk n'ingère pas encore vos journaux, et les sources actuelles (NVD, CISA KEV) ne publient pas d'indicateurs. Aucune correspondance n'est donc calculée ni affichée."
     },
     "backToThreats": "Menaces pour vos actifs"
   },
   "hostInventory": {
     "title": "Inventaire logiciel",
-    "empty": "Aucun inventaire : l'agent OpenRisk n'est pas installé sur cet hôte, ou son nom ne correspond pas à l'actif.",
+    "empty": "Aucun inventaire : l'agent OpenDefender Risk n'est pas installé sur cet hôte, ou son nom ne correspond pas à l'actif.",
     "packages": {
       "one": "{n} paquet",
       "other": "{n} paquets"
@@ -2683,7 +2683,7 @@
         "low": "Faible : attendez-vous à ce qu'un auditeur la conteste.",
         "minimal": "Le niveau le plus faible, typique d'un téléversement manuel sans signature."
       },
-      "scaleNote": "Cette échelle est propre à OpenRisk. Ce n'est pas un niveau de garantie eIDAS.",
+      "scaleNote": "Cette échelle est propre à OpenDefender Risk. Ce n'est pas un niveau de garantie eIDAS.",
       "method": "Méthode de collecte",
       "methods": {
         "manual_upload": "Téléversement manuel",
@@ -2711,7 +2711,7 @@
       "signatureNone": "Non signée",
       "signatureNoneHint": "Sans signature, l'assurance de cette preuve est abaissée.",
       "signatureUnverified": "Signature présente, non vérifiée",
-      "signatureUnverifiedHint": "OpenRisk ne vérifie pas encore les signatures : elle ne compte donc que pour une partie de son poids.",
+      "signatureUnverifiedHint": "OpenDefender Risk ne vérifie pas encore les signatures : elle ne compte donc que pour une partie de son poids.",
       "signatureVerified": "Signature vérifiée",
       "confidence": "Confiance",
       "confidenceValue": "{percent} %",
