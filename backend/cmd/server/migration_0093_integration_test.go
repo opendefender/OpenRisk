@@ -7,7 +7,7 @@
 
 package main
 
-// #1450 — migration 0093 creates evidence_custody_events and makes it
+// #1450: migration 0093 creates evidence_custody_events and makes it
 // append-only in the database, and database.EnsureEvidenceCustodyAppendOnly
 // installs the same trigger on a DB_HOST-only boot that never runs the SQL
 // layer. Both paths are checked against a real Postgres.

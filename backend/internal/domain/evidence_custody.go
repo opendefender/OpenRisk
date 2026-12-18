@@ -38,17 +38,17 @@ import (
 type CustodyEventType string
 
 const (
-	// CustodyIngested — the artefact entered the library (POST /evidence).
+	// CustodyIngested: the artefact entered the library (POST /evidence).
 	CustodyIngested CustodyEventType = "ingested"
-	// CustodyReCollected — a new version replaced it, with its own hash
+	// CustodyReCollected: a new version replaced it, with its own hash
 	// (POST /evidence/:id/versions). Recorded on the new version.
 	CustodyReCollected CustodyEventType = "re_collected"
-	// CustodyTransferred — reserved for a hand-over between holders. No code
+	// CustodyTransferred: reserved for a hand-over between holders. No code
 	// path writes it yet: ownership changes are journalled by the audit trail.
 	CustodyTransferred CustodyEventType = "transferred"
-	// CustodyAccessed — the bytes were served (GET .../download).
+	// CustodyAccessed: the bytes were served (GET .../download).
 	CustodyAccessed CustodyEventType = "accessed"
-	// CustodyIntegrityAlert — the stored bytes no longer match the recorded
+	// CustodyIntegrityAlert: the stored bytes no longer match the recorded
 	// hash, or are gone or unreadable (download check and daily sweep).
 	CustodyIntegrityAlert CustodyEventType = "integrity_alert"
 )
@@ -68,13 +68,13 @@ const AuditActionEvidenceCustody AuditAction = "evidence_custody"
 
 // Integrity states of a custody event, as the read reports them.
 const (
-	// CustodyIntact — the row re-hashes to its stored hash, and the chained
+	// CustodyIntact: the row re-hashes to its stored hash, and the chained
 	// audit entry carries the same hash.
 	CustodyIntact = "intact"
-	// CustodyAltered — the row no longer re-hashes to its stored hash, or the
+	// CustodyAltered: the row no longer re-hashes to its stored hash, or the
 	// chained audit entry carries another hash: the row was edited.
 	CustodyAltered = "altered"
-	// CustodyAuditEntryMissing — the chained audit entry cannot be found
+	// CustodyAuditEntryMissing: the chained audit entry cannot be found
 	// (removed, or pruned by retention). The row alone cannot prove itself.
 	CustodyAuditEntryMissing = "audit_entry_missing"
 )

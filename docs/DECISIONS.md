@@ -33,11 +33,11 @@ let a tenant paste text from its own licensed copy into its own controls.
 
 ## Resolved
 
-### D-153 — Evidence chain of custody: one append-only row per event, chained into the audit trail in the same transaction (#1450) · decided 2026-12-18
-**Decided (agent, 2026-12-18)** — #1450. Design choices inside the issue's scope; the owner
+### D-153: Evidence chain of custody: one append-only row per event, chained into the audit trail in the same transaction (#1450) · decided 2026-12-18
+**Decided (2026-12-18)**, #1450. Design choices inside the issue's scope; the owner
 can overturn any of them before the PR merges.
 
-**Question** — How is custody recorded so that it cannot be rewritten unseen, and what does
+**Question**: How is custody recorded so that it cannot be rewritten unseen, and what does
 an artefact's custody hold?
 
 **Options**
@@ -61,7 +61,7 @@ an artefact's custody hold?
 - Kept on organisation deletion, with the audit trail (owner, 2026-12-09, audit trail
   outlives the organisation). Rows hold ids, hashes and event types only.
 
-**Reason** — A row hash alone can be recomputed by whoever edits the row; sealing it into
+**Reason**: A row hash alone can be recomputed by whoever edits the row; sealing it into
 the hash-chained audit trail means an edit shows either at the row or as a break in the
 chain at that entry's sequence. Reading custody from the audit trail alone would mix it
 with every other audit event and give no row to point a regulator at. Serving an
