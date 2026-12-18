@@ -1,11 +1,14 @@
 <div align="center">
-  <img src="https://raw.githubusercontent.com/opendefender/OpenRisk/master/OpenRisk.png" alt="Logo OpenRisk" width="350" height="250" />
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/opendefender-risk-stacked-dark.svg" />
+    <img src="docs/brand/opendefender-risk-stacked-light.svg" alt="Logo OpenDefender Risk" width="300" />
+  </picture>
 
-  # OpenRisk
+  # OpenDefender Risk
 
   **Plateforme open source de gestion des risques et de la conformité, auto-hébergée ou hébergée.**
 
-  Fait partie de l'écosystème [OpenDefender](https://github.com/opendefender).
+  Fait partie de l'écosystème [OpenDefender](https://github.com/opendefender). Anciennement OpenRisk.
 
   [![Licence : AGPL v3 + commerciale](https://img.shields.io/badge/license-AGPL%20v3%20%2B%20Commercial-blue.svg)](LICENSING.md)
   [![Dernière version](https://img.shields.io/github/v/release/opendefender/OpenRisk?include_prereleases)](https://github.com/opendefender/OpenRisk/releases)
@@ -18,14 +21,14 @@
 
 ## À quoi sert cette page
 
-Ce README s'adresse à qui doit décider si OpenRisk répond à son besoin : une équipe
+Ce README s'adresse à qui doit décider si OpenDefender Risk répond à son besoin : une équipe
 risques, un RSSI, un consultant qui présélectionne des outils GRC, ou un auditeur qui
 vérifie que les affirmations publiques ont une preuve. Chaque fonction ci-dessous porte
 un niveau de maturité et la preuve qui le fonde : une ligne de la
 [Marketing Claim Matrix](docs/MARKETING_CLAIM_MATRIX.md), ou un chemin de fichier et un
 test présents sur `develop`. Une fonction qui n'a ni l'un ni l'autre ne figure pas ici.
 
-OpenRisk tient un registre des risques noté par une formule fixe, relie les risques aux
+OpenDefender Risk tient un registre des risques noté par une formule fixe, relie les risques aux
 actifs, fournisseurs, contrôles et preuves, importe des référentiels réglementaires, et
 fonctionne comme une application web multi-tenant (API Go, frontend React, PostgreSQL,
 Redis).
@@ -167,7 +170,7 @@ Décisions d'architecture : [docs/adr/](docs/adr/).
 n'a été publié avec sa commande, son matériel et sa date. Tant qu'il n'y en a pas, ce
 README n'avance aucun chiffre de latence, de débit ni de volumétrie.
 
-Le seul chiffre d'activation publié par OpenRisk est le délai de 8 minutes jusqu'à la
+Le seul chiffre d'activation publié par OpenDefender Risk est le délai de 8 minutes jusqu'à la
 première valeur (claim matrix C-002, Beta).
 
 ---
@@ -202,7 +205,7 @@ Chaque contrôle listé a son code et un test.
 - La sécurité au niveau des lignes de PostgreSQL n'est pas en place ; l'isolation est
   assurée par l'application (ADR 0011, proposée).
 
-OpenRisk n'est livré avec aucun mot de passe par défaut. Pour signaler une vulnérabilité,
+OpenDefender Risk n'est livré avec aucun mot de passe par défaut. Pour signaler une vulnérabilité,
 voir [SECURITY.md](SECURITY.md).
 
 ---
@@ -241,7 +244,7 @@ par `TestExpectedControlCounts` dans `backend/pkg/compliance/catalog_test.go`.
 | DORA (UE 2022/2554) | 2022 | 105 | Paragraphes visant les entités, art. 5 à 30, et art. 45 | `dora-2022-2554` |
 | SOX (Sarbanes-Oxley) | 2002 | 10 | Six sections de la loi et quatre domaines ITGC | `sox-2002` |
 
-Livrer un référentiel n'est pas une certification, et OpenRisk n'en détient aucune.
+Livrer un référentiel n'est pas une certification, et OpenDefender Risk n'en détient aucune.
 
 ---
 
@@ -269,7 +272,7 @@ Une installation auto-hébergée rattache chaque organisation au plan auto-hébe
 fournisseurs compris (claim matrix C-008, C-009). Mises à jour, sauvegardes et droits :
 [docs/SELF_HOSTING.md](docs/SELF_HOSTING.md). Kubernetes :
 [docs/KUBERNETES_DEPLOYMENT.md](docs/KUBERNETES_DEPLOYMENT.md) et le chart dans
-`helm/openrisk/`. Pour développer OpenRisk :
+`helm/openrisk/`. Pour développer OpenDefender Risk :
 [docs/LOCAL_DEVELOPMENT.md](docs/LOCAL_DEVELOPMENT.md).
 
 ---
@@ -321,7 +324,7 @@ Ces documents sont rédigés en anglais.
 
 ## Licence
 
-OpenRisk est **open-core** :
+OpenDefender Risk est **open-core** :
 
 - **Community Edition** (la plateforme GRC de base) — **GNU AGPL v3.0** ([`LICENSE`](LICENSE)).
   Libre d'auto-héberger, d'étudier, de modifier et de redistribuer. La clause réseau de

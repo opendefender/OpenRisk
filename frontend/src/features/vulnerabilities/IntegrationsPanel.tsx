@@ -490,8 +490,8 @@ function IntegrationForm({
         <Row
           label={tr('Webhook entrant', 'Inbound webhook')}
           sub={tr(
-            'Le scanner pousse ses findings vers OpenRisk',
-            'The scanner pushes findings to OpenRisk',
+            'Le scanner pousse ses findings vers OpenDefender Risk',
+            'The scanner pushes findings to OpenDefender Risk',
           )}
         >
           <Toggle on={webhook} onChange={setWebhook} disabled={!canWrite} />

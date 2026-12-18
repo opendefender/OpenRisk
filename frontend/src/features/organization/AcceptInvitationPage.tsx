@@ -19,7 +19,7 @@ import { toast } from 'sonner';
 import { Building2, CheckCircle2, AlertTriangle, Loader2, ArrowRight } from 'lucide-react';
 import { useUIStore } from '../../store/uiStore';
 import { useAuthStore } from '../../hooks/useAuthStore';
-import { OpenRiskLogo } from '../../shared/Logo';
+import { BrandWordmark, OpenRiskLogo } from '../../shared/Logo';
 import { organizationService, type InvitationPreview } from './organizationService';
 
 type Tr = (fr: string, en: string) => string;
@@ -159,8 +159,8 @@ export function AcceptInvitationPage() {
     >
       <div className="w-full max-w-[440px]">
         <div className="flex items-center gap-2.5 mb-7 justify-center">
-          <OpenRiskLogo size={30} />
-          <span className="text-[19px] font-bold text-ink">OpenRisk</span>
+          <OpenRiskLogo size={30} tone="color" />
+          <BrandWordmark size={19} className="text-ink" />
         </div>
 
         <div
@@ -234,7 +234,7 @@ export function AcceptInvitationPage() {
                 className="w-full h-[42px] rounded-[10px] text-[14px] font-semibold inline-flex items-center justify-center gap-2"
                 style={{ background: 'var(--accent-solid)', color: 'var(--fg-on-solid)' }}
               >
-                {tr('Ouvrir OpenRisk', 'Open OpenRisk')} <ArrowRight size={16} />
+                {tr('Ouvrir OpenDefender Risk', 'Open OpenDefender Risk')} <ArrowRight size={16} />
               </button>
             </div>
           )}

@@ -32,8 +32,8 @@ export function AiAdvisor() {
     {
       role: 'ai',
       text: tr(
-        'Bonjour. Je suis votre assistant GRC OpenRisk. Je réponds à vos questions à partir de VOTRE base de connaissances (risques, contrôles de conformité, vulnérabilités). Posez-moi une question — par exemple sur vos risques critiques, votre conformité ISO 27001, ou une CVE.',
-        'Hello. I am your OpenRisk GRC assistant. I answer from YOUR knowledge base (risks, compliance controls, vulnerabilities). Ask me a question — e.g. about your critical risks, ISO 27001 compliance, or a CVE.',
+        'Bonjour. Je suis votre assistant GRC OpenDefender Risk. Je réponds à vos questions à partir de VOTRE base de connaissances (risques, contrôles de conformité, vulnérabilités). Posez-moi une question — par exemple sur vos risques critiques, votre conformité ISO 27001, ou une CVE.',
+        'Hello. I am your OpenDefender Risk GRC assistant. I answer from YOUR knowledge base (risks, compliance controls, vulnerabilities). Ask me a question — e.g. about your critical risks, ISO 27001 compliance, or a CVE.',
       ),
     },
   ]);

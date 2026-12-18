@@ -33,6 +33,41 @@ let a tenant paste text from its own licensed copy into its own controls.
 
 ## Resolved
 
+### D-154: The product is renamed OpenDefender Risk; visible brand first, technical names after the launch · decided 2026-12-18
+**Decided (owner, 2026-12-18)**: the product name is **OpenDefender Risk**. OpenDefender is
+the parent brand, Risk is the product.
+
+**Question**: Which name does the product carry at the 18 January launch, and how far does
+the rename go before it?
+
+**Options considered**
+- **An invented name on its own .com** (Kalibra, Orvenna, Adinkra and others). Rejected by
+  the owner: invented and mythological names do not read as a product from a large vendor.
+- **One English word on its own domain.** Every short candidate checked (.com, then .app)
+  was already registered.
+- **Parent brand plus one word (chosen).** The pattern large vendors use for a suite. Nothing
+  to buy: the product lives under the opendefender.io domain.
+
+**What changes now**: everything a person reads: the logo (a tilted blue to violet ring,
+`frontend/public/brand/`), the lockup with "OpenDefender" small above "Risk" bold, the
+favicon, the page title, the product name in the interface copy (en and fr), the README and
+its hero (`docs/brand/`). Copy reads the name from `frontend/src/shared/brand.ts`.
+
+**What does not change before 18 January**: the Go module path
+(`github.com/opendefender/openrisk`), binaries, environment variables, Docker images, Helm
+chart, database and storage keys (`openrisk-ui` and the others in `localStorage`), the
+`openrisk/` ESLint rules, licence identifiers (`LicenseRef-OpenRisk-Commercial`) and the
+`OpenRisk Commercial License` title. Renaming them is a breaking change for self-hosted
+installs and buys nothing at launch. A separate change after the launch takes them on.
+
+**Not in this change, next**: e-mail subjects and bodies, the authenticator issuer, the
+Slack bot name and the API title in `backend/` still say OpenRisk, with tests that assert
+them. The repository rename (GitHub keeps redirects) and its topics are the owner's step in
+the repository settings.
+
+**Overturn by**: reverting the commit. The old SVGs are in history; `OpenRisk.png` is kept
+at the repository root because outside pages link to it.
+
 ### D-152 — Bind the 18 January launch to one critical path; everything else leaves `v1.0 — Launch` (D-124 to option A) · raised and decided 2026-12-16
 **Decided (owner, 2026-12-16)** — **A, as recommended.** D-124 (option C) is overturned on
 scope only; the date, D-125, D-135, D-136 and D-137 stand.

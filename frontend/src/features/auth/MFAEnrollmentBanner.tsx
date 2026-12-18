@@ -112,8 +112,8 @@ function copyFor(
         body:
           days === null || days <= 0
             ? tr(
-                "L'accès à OpenRisk sera bloqué très prochainement tant que le MFA ne sera pas activé.",
-                'Access to OpenRisk will be blocked shortly until MFA is enabled.',
+                "L'accès à OpenDefender Risk sera bloqué très prochainement tant que le MFA ne sera pas activé.",
+                'Access to OpenDefender Risk will be blocked shortly until MFA is enabled.',
               )
             : tr(
                 `Il vous reste ${dayCount(days)}. Passé ce délai, l'accès sera bloqué jusqu'à l'activation du MFA.`,

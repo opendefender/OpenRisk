@@ -12,7 +12,7 @@ import { useUIStrings } from '../../shared/uiStrings';
 import { useAuthStore } from '../../hooks/useAuthStore';
 import { usePermissions } from '../../hooks/usePermissions';
 import { SidebarRoleLabel } from './SidebarRoleLabel';
-import { OpenRiskLogo } from '../../shared/Logo';
+import { BrandWordmark, OpenRiskLogo } from '../../shared/Logo';
 import { OrgSwitcher } from './OrgSwitcher';
 import {
   visibleNavGroups,
@@ -254,11 +254,7 @@ export const Sidebar = ({ mobileOpen = false, onMobileClose }: SidebarProps) => 
               >
                 <OpenRiskLogo size={18} />
               </div>
-              {!collapsed && (
-                <span className="disp text-[17px] font-bold tracking-[-0.01em] whitespace-nowrap text-ink">
-                  OpenRisk
-                </span>
-              )}
+              {!collapsed && <BrandWordmark size={17} className="text-ink" />}
             </div>
 
             {!collapsed && (

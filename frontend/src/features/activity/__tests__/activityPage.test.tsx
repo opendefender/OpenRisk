@@ -167,7 +167,9 @@ describe('#905 — Activity page', () => {
     renderPage();
     await screen.findAllByTestId('act-entry');
     expect(screen.getAllByTestId('act-avatar-system')).toHaveLength(1);
-    expect(screen.getAllByTestId('act-entry')[2]).toHaveTextContent("OpenRisk a créé l'incident");
+    expect(screen.getAllByTestId('act-entry')[2]).toHaveTextContent(
+      "OpenDefender Risk a créé l'incident",
+    );
   });
 
   it('links objects without a drawer to their page', async () => {
