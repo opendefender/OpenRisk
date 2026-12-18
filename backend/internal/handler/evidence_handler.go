@@ -291,6 +291,21 @@ func (h *EvidenceHandler) Versions(c *fiber.Ctx) error {
 	return c.JSON(fiber.Map{"items": items})
 }
 
+// Custody returns the chain of custody of one artefact (#1450): every ingest,
+// re-collection, download and integrity alert, oldest first, each re-verified
+// against its own hash and its entry in the tenant's audit chain.
+func (h *EvidenceHandler) Custody(c *fiber.Ctx) error {
+	id, err := uuid.Parse(c.Params("evidenceId"))
+	if err != nil {
+		return c.Status(400).JSON(fiber.Map{"error": "invalid evidence id"})
+	}
+	res, err := h.svc.Custody(c.UserContext(), tenantID(c), id)
+	if err != nil {
+		return writeAppError(c, err)
+	}
+	return c.JSON(res)
+}
+
 // List returns a filtered page of the library.
 func (h *EvidenceHandler) List(c *fiber.Ctx) error {
 	f := domain.EvidenceFilter{

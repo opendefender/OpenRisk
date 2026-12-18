@@ -69,6 +69,7 @@ type Service struct {
 	storage  storage.Storage
 	users    UserLookup
 	audit    IntegrityAudit
+	custody  domain.EvidenceCustodyRepository
 	// now is injectable so expiry behaviour is testable without sleeping.
 	now func() time.Time
 }
@@ -445,14 +446,24 @@ func (s *Service) Download(ctx context.Context, tenantID, actorID, id uuid.UUID)
 	}
 	if ev.ContentHash == "" {
 		// Legacy row (or one whose hash was blanked): served, flagged unverified.
+		// Fail closed (#1450): no access is served that the custody cannot show.
+		if err := s.recordAccess(ctx, ev, actorID); err != nil {
+			return nil, nil, false, err
+		}
 		return ev, io.NopCloser(bytes.NewReader(data)), false, nil
 	}
 	observed := domain.ContentHashOf(data)
 	if subtle.ConstantTimeCompare([]byte(observed), []byte(ev.ContentHash)) != 1 {
-		_ = appendIntegrityAlert(ctx, s.audit, s.now(), tenantID, ev, integrityFinding{
+		finding := integrityFinding{
 			State: IntegrityStateMismatch, Observed: observed, DetectedBy: detectedByDownload, ActorID: actorID,
-		})
+		}
+		at := s.now()
+		_ = appendIntegrityAlert(ctx, s.audit, at, tenantID, ev, finding)
+		appendCustodyAlert(ctx, s.custody, at, ev, finding)
 		return nil, nil, false, domain.NewEvidenceIntegrityError(id)
+	}
+	if err := s.recordAccess(ctx, ev, actorID); err != nil {
+		return nil, nil, false, err
 	}
 	return ev, io.NopCloser(bytes.NewReader(data)), true, nil
 }

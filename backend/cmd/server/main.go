@@ -251,6 +251,11 @@ func main() {
 	if err := database.DB.AutoMigrate(schemaModels()...); err != nil {
 		log.Fatalf("Database Migration Failed: %v", err)
 	}
+	// The custody log of evidence is append-only in the database (#1450), also
+	// on a DB_HOST-only boot that never runs the SQL layer below.
+	if err := database.EnsureEvidenceCustodyAppendOnly(database.DB); err != nil {
+		log.Fatalf("Evidence custody trigger failed: %v", err)
+	}
 
 	// ADR 0008 control chain (#553, D-108): the split Control of every compliance
 	// control and the edges of its evidence links and risk mappings. It needs the
@@ -1806,10 +1811,16 @@ func main() {
 	// ControlLookup port structurally, so the library can verify a control belongs
 	// to the tenant without being handed the ability to mutate the register.
 	// userRepo resolves "collected by" to an email; optional and nil-safe.
-	evidenceRepo := repository.NewGormEvidenceRepository(database.DB)
+	// Chain of custody (#1450): every ingest, re-collection, download and
+	// integrity alert is an append-only row chained into the tenant's audit
+	// trail. Ingest and re-collection are written in the repository's own
+	// transactions, so an artefact never exists without its first event.
+	evidenceCustodyRepo := repository.NewGormEvidenceCustodyRepository(database.DB, auditChainRepo)
+	evidenceRepo := repository.NewGormEvidenceRepository(database.DB).WithCustody(evidenceCustodyRepo)
 	evidenceService := evidence.NewService(evidenceRepo, complianceRepo, fileStorage).
 		WithUserLookup(userRepo).
-		WithIntegrityAudit(auditChainRepo)
+		WithIntegrityAudit(auditChainRepo).
+		WithCustody(evidenceCustodyRepo)
 	evidenceHandler := handlers.NewEvidenceHandler(evidenceService)
 
 	// Curated crosswalks are materialised at import time and the head start they
@@ -2011,6 +2022,8 @@ func main() {
 	// Versions (#1626): replace the file with a corrected one, the old version
 	// kept on record and superseded; and read the chain, oldest first.
 	protected.Get("/evidence/:evidenceId/versions", complianceEvidenceRead, evidenceHandler.Versions)
+	// Chain of custody of one artefact (#1450), same tier as reading it.
+	protected.Get("/evidence/:evidenceId/custody", complianceEvidenceRead, evidenceHandler.Custody)
 	protected.Post("/evidence/:evidenceId/versions", complianceEvidenceCreate, evidenceHandler.ReplaceFile)
 	// Reuse: attach an artifact the tenant already holds to further controls.
 	protected.Post("/evidence/:evidenceId/links", complianceEvidenceCreate, evidenceHandler.Link)
@@ -3272,7 +3285,8 @@ func main() {
 		zeroLogger.Warn().Err(intervalErr).Dur("interval", evidenceIntegrityInterval).Msg("evidence integrity: invalid interval, using the default")
 	}
 	go workers.NewEvidenceIntegrityWorker(
-		evidence.NewSweepIntegrityUseCase(evidenceRepo, repository.NewGormScoreSnapshotRepository(database.DB), fileStorage, auditChainRepo),
+		evidence.NewSweepIntegrityUseCase(evidenceRepo, repository.NewGormScoreSnapshotRepository(database.DB), fileStorage, auditChainRepo).
+			WithCustody(evidenceCustodyRepo),
 		redisClientInstance, evidenceIntegrityInterval, zeroLogger).
 		Start(context.Background())
 

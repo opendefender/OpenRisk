@@ -47,6 +47,7 @@ var workflowProbes = []Probe{
 	post("/api/v1/evidence/:evidenceId/review", `{"decision":"accepted"}`, KindEvidence),
 	get("/api/v1/evidence/:evidenceId/versions", KindEvidence),
 	upload(post("/api/v1/evidence/:evidenceId/versions", `{}`, KindEvidence)),
+	get("/api/v1/evidence/:evidenceId/custody", KindEvidence),
 
 	list("/api/v1/compliance/frameworks", KindFramework),
 	get("/api/v1/compliance/frameworks/:frameworkId", KindFramework),

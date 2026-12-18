@@ -1832,6 +1832,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/evidence/{evidenceId}/custody": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Chain of custody of an evidence, oldest first
+         * @description Every custody event of the artefact (#1450): `ingested` when it was
+         *     stored, `re_collected` on the version that replaced another,
+         *     `accessed` on each download, `integrity_alert` when a download or the
+         *     integrity sweep found the stored file altered or missing. Each event
+         *     names who (actor), when, and the file hash at that moment, and is
+         *     written in the same transaction as an entry of the organization's
+         *     audit trail. The log is append-only.
+         *
+         *     Every event is re-verified when read: `integrity` is `intact` when the
+         *     row matches its own hash and the hash sealed into its audit entry,
+         *     `altered` when either differs, `audit_entry_missing` when its audit
+         *     entry is gone. `verified` is true only when every event is intact. At
+         *     most 1000 events are returned; `truncated` says there were more.
+         */
+        get: operations["getEvidenceCustody"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/evidence/{evidenceId}/restore": {
         parameters: {
             query?: never;
@@ -3284,6 +3316,57 @@ export interface components {
             readonly collector_kind?: string;
             /** @description Server-set (the authenticated user id); a posted value is ignored */
             readonly collector_ref?: string;
+        };
+        /** @description One custody event of an evidence (#1450). */
+        EvidenceCustodyEvent: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            evidence_id: string;
+            /**
+             * @description `transferred` is reserved and not written yet.
+             * @enum {string}
+             */
+            event_type: "ingested" | "re_collected" | "transferred" | "accessed" | "integrity_alert";
+            /** @enum {string} */
+            actor_type: "user" | "service_token" | "operator" | "job" | "unattributed";
+            /**
+             * Format: uuid
+             * @description The user for a user actor
+             */
+            actor_id?: string | null;
+            /** @description Name of the job, for a job actor */
+            actor_label?: string;
+            /** Format: date-time */
+            occurred_at: string;
+            /**
+             * @description Hash of the file at that moment: the recorded hash on ingest,
+             *     re-collection and access, the observed one on an integrity alert
+             *     (empty when the file is missing). Empty for a link or a statement.
+             */
+            content_hash?: string;
+            /** @example sha256 */
+            hash_algorithm?: string;
+            /** @description Written by the server only */
+            note?: string;
+            /**
+             * Format: uuid
+             * @description The audit trail entry written with this event
+             */
+            audit_event_id: string;
+            /** @description SHA-256 of the event's canonical payload, sealed into its audit entry */
+            record_hash: string;
+            /** @enum {string} */
+            integrity: "intact" | "altered" | "audit_entry_missing";
+        };
+        EvidenceCustody: {
+            /** Format: uuid */
+            evidence_id: string;
+            items: components["schemas"]["EvidenceCustodyEvent"][];
+            /** @description True when every event is intact */
+            verified: boolean;
+            /** @description True when more than 1000 events exist */
+            truncated: boolean;
         };
         /**
          * @description An evidence record. The fields below marked read-only are derived or
@@ -11853,6 +11936,56 @@ export interface operations {
             };
             /** @description The file is larger than the upload limit */
             413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    getEvidenceCustody: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                evidenceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The custody of the artefact, oldest first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvidenceCustody"];
+                };
+            };
+            /** @description The id is not a UUID */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No tenant or user in the session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing `compliance:evidences:read` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not found in the caller's organization (also for another tenant's id) */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
