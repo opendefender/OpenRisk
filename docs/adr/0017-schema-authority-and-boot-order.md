@@ -8,7 +8,7 @@ Implements nothing. No code, migration or CI file changes with this ADR.
 
 ## Context
 
-Read on 2026-12-18 at `origin/develop` `ea7a2efd`. Every boot of `backend/cmd/server/main.go`
+Read on 2026-12-18 at commit `ea7a2efd` (then the tip of `origin/develop`). Every boot of `backend/cmd/server/main.go`
 writes DDL twice, in this order:
 
 1. `database.PrepareForAutoMigrate` (`internal/infrastructure/database/prepare.go`): twelve
@@ -42,6 +42,10 @@ Two writers means nobody can say what an upgrade does to a database:
   and `Report` "migration 0054" point at `_archive/backend-0026-0047-neverread/`; the live 0053
   and 0054 are other changes. `_archive/` is never read (golang-migrate's file source is not
   recursive).
+- The opposite position is still on record without a decision number: `docs/MIGRATIONS.md`,
+  `migrations/_archive/README.md`, `docs/W0-02_RELEASE_LINE_INTEGRITY.md` and the
+  `RunMigrations` doc comment in `backend/internal/migrations/migrator.go` all say AutoMigrate
+  is the schema authority. This ADR supersedes that position.
 
 ## Decision
 
@@ -323,8 +327,8 @@ Harder:
 | Issue | Does | Order |
 |---|---|---|
 | #1669 | Harness: SQL-only database against Prepare + AutoMigrate + SQL, shrinking allowlist, in the Backend Integration Tests job. | First. |
-| #1670 | Baseline at 0047 for the 77 tables above, catch-up files from 0094 for what the allowlist still lists, each with a down. Takes the version rule from this ADR, not from its own "after the highest". | After #1669. |
-| #1671 | Boot order above, `OPENRISK_DEV_AUTOMIGRATE`, fail loud on a missing directory, `PrepareForAutoMigrate` and `EnsureEvidenceCustodyAppendOnly` off the boot path, `ReconcileAtBoot` after the SQL layer, comments, `docs/MIGRATIONS.md`, `docs/runbooks/migrations.md`, `_archive/README.md`, CHANGELOG upgrade note. | After #1669 and #1670 merge. |
+| #1670 | Baseline at 0047 for the 77 tables above, catch-up files from 0094 for what the allowlist still lists, each with a down. Takes the version rule from this ADR, not from its own "after the highest". Its body and criteria are rewritten to match before work starts (done in the #1668 hand-over comment on #1670). | After #1669. |
+| #1671 | Boot order above, `OPENRISK_DEV_AUTOMIGRATE`, fail loud on a missing directory, `PrepareForAutoMigrate` and `EnsureEvidenceCustodyAppendOnly` off the boot path, `ReconcileAtBoot` after the SQL layer, comments (including the `RunMigrations` doc comment in `migrator.go`), `docs/MIGRATIONS.md`, `docs/W0-02_RELEASE_LINE_INTEGRITY.md` (marked historical), `docs/runbooks/migrations.md`, `_archive/README.md`, CHANGELOG upgrade note. | After #1669 and #1670 merge. |
 
 Not affected: `ROADMAP.md`, `docs/MARKETING_CLAIM_MATRIX.md`, the Score Engine and SmartScore.
 No query is added, so no tenant gate is involved; the harness reads catalog tables only.
