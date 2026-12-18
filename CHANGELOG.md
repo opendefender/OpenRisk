@@ -8,6 +8,12 @@ Git tags use the `vMAJOR.MINOR.PATCH[-rc.N]` convention; see [docs/VERSIONING.md
 
 ## [Unreleased]
 
+### Planned
+- Board Report mensuel (IA, human-in-the-loop, FCFA) — the second half of M4
+- Mobile app (React Native)
+
+## [1.1.0-rc.10] - 2026-12-18
+
 > **Operator actions**
 > - Set `SCANNER_CREDENTIAL_KEY` before upgrading. In production the backend now
 >   refuses to boot without it, or with the public development value (#1200).
@@ -80,10 +86,6 @@ Git tags use the `vMAJOR.MINOR.PATCH[-rc.N]` convention; see [docs/VERSIONING.md
 
   `GET /scanner/agent/stream`, the Agent's job channel, is unchanged. Nothing in this
   repository called the three. See `docs/API_REFERENCE.md#deprecated-endpoints`.
-
-### Planned
-- Board Report mensuel (IA, human-in-the-loop, FCFA) — the second half of M4
-- Mobile app (React Native)
 
 ## [1.1.0-rc.9] - 2026-11-09
 
@@ -1189,7 +1191,8 @@ this is a release candidate, not a GA.
 
 ---
 
-[Unreleased]: https://github.com/opendefender/OpenRisk/compare/v1.1.0-rc.9...HEAD
+[Unreleased]: https://github.com/opendefender/OpenRisk/compare/v1.1.0-rc.10...HEAD
+[1.1.0-rc.10]: https://github.com/opendefender/OpenRisk/compare/v1.1.0-rc.9...v1.1.0-rc.10
 [1.1.0-rc.9]: https://github.com/opendefender/OpenRisk/compare/v1.1.0-rc.8...v1.1.0-rc.9
 [1.1.0-rc.8]: https://github.com/opendefender/OpenRisk/compare/v1.1.0-rc.7...v1.1.0-rc.8
 [1.1.0-rc.7]: https://github.com/opendefender/OpenRisk/compare/v1.1.0-rc.6...v1.1.0-rc.7
