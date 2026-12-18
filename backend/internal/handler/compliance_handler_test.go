@@ -23,9 +23,12 @@ import (
 	applicationcompliance "github.com/opendefender/openrisk/internal/application/compliance"
 	applicationevidence "github.com/opendefender/openrisk/internal/application/evidence"
 	"github.com/opendefender/openrisk/internal/domain"
+	"github.com/opendefender/openrisk/internal/infrastructure/controlchain"
+	"github.com/opendefender/openrisk/internal/infrastructure/controlstatus"
 	"github.com/opendefender/openrisk/internal/infrastructure/repository"
 	"github.com/opendefender/openrisk/internal/middleware"
 	"github.com/opendefender/openrisk/internal/service"
+	"github.com/opendefender/openrisk/internal/testsupport/testdb"
 	"github.com/opendefender/openrisk/pkg/storage"
 )
 
@@ -34,13 +37,17 @@ import (
 // backend/migrations/0028_create_compliance_schema.up.sql.
 func setupComplianceSchema(t *testing.T) *gorm.DB {
 	t.Helper()
-	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{TranslateError: true})
+	db, err := testdb.Open(t, sqlite.Open(":memory:"), &gorm.Config{TranslateError: true})
 	require.NoError(t, err)
 
 	require.NoError(t, db.Exec(`
 		CREATE TABLE compliance_frameworks (
 			id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, name TEXT NOT NULL, version TEXT NOT NULL DEFAULT '',
 			catalog_key TEXT NOT NULL DEFAULT '',
+			catalog_content_version TEXT NOT NULL DEFAULT '', catalog_crosswalks_version TEXT NOT NULL DEFAULT '',
+			catalog_pending_kinds TEXT NOT NULL DEFAULT '[]',
+			catalog_version TEXT NOT NULL DEFAULT '',
+			catalog_revision TEXT NOT NULL DEFAULT '',
 			description TEXT, created_at DATETIME, updated_at DATETIME, deleted_at DATETIME
 		);
 	`).Error)
@@ -54,6 +61,8 @@ func setupComplianceSchema(t *testing.T) *gorm.DB {
 			reference_code TEXT NOT NULL DEFAULT '', name TEXT NOT NULL, description TEXT,
 			source_reference TEXT NOT NULL DEFAULT '',
 			status TEXT NOT NULL DEFAULT 'not_implemented',
+			pack_key TEXT NOT NULL DEFAULT '', pack_item_key TEXT NOT NULL DEFAULT '', pack_version TEXT NOT NULL DEFAULT '',
+			pack_base TEXT, pack_base_hash TEXT, pack_retired_in TEXT NOT NULL DEFAULT '', pack_reverted_by TEXT,
 			created_at DATETIME, updated_at DATETIME, deleted_at DATETIME
 		);
 	`).Error)
@@ -62,10 +71,28 @@ func setupComplianceSchema(t *testing.T) *gorm.DB {
 			ON compliance_controls(tenant_id, framework_id, reference_code)
 			WHERE deleted_at IS NULL AND reference_code != '';
 	`).Error)
+	require.NoError(t, db.Exec(`
+		CREATE UNIQUE INDEX ux_compliance_controls_pack_item
+			ON compliance_controls(tenant_id, framework_id, pack_key, pack_item_key)
+			WHERE pack_key <> '';
+	`).Error)
 	// The evidence library's tables come from the models, not from hand-written
 	// DDL: the two tests in this repository that were red for months were both
 	// hand-written DDL that had drifted from the struct it mirrored.
 	require.NoError(t, db.AutoMigrate(&domain.Evidence{}, &domain.EvidenceControlLink{}))
+	// Every evidence read derives the seal from the audits (#1627, D-148).
+	// Hand-written because AutoMigrate cannot build the model's Postgres
+	// gen_random_uuid() default under sqlite; only the columns the seal reads.
+	require.NoError(t, db.Exec(`
+		CREATE TABLE compliance_audits (
+			id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, framework_id TEXT,
+			status TEXT NOT NULL DEFAULT 'planned', completed_at DATETIME,
+			created_at DATETIME, updated_at DATETIME, deleted_at DATETIME
+		);
+	`).Error)
+	// The legacy repositories mirror their writes onto the control chain (#1413).
+	require.NoError(t, db.AutoMigrate(controlchain.Models()...))
+	require.NoError(t, db.AutoMigrate(controlstatus.Models()...))
 	require.NoError(t, db.Exec(`
 		CREATE TABLE control_mappings (
 			id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL,
@@ -452,6 +479,7 @@ func TestListCatalogs_IncludesISO27001AndPlaceholders(t *testing.T) {
 	// only knows the openapi.yaml contract) read undefined and rendered every catalog as unavailable.
 	require.Contains(t, string(rawBody), `"available"`)
 	require.Contains(t, string(rawBody), `"control_count"`)
+	require.Contains(t, string(rawBody), `"review":{"status":"unreviewed"`)
 
 	var catalogs []applicationcompliance.CatalogSummary
 	require.NoError(t, json.Unmarshal(rawBody, &catalogs))
@@ -463,6 +491,7 @@ func TestListCatalogs_IncludesISO27001AndPlaceholders(t *testing.T) {
 	require.Contains(t, byKey, "iso27001-2022")
 	require.True(t, byKey["iso27001-2022"].Available)
 	require.Equal(t, 93, byKey["iso27001-2022"].ControlCount)
+	require.Equal(t, "unreviewed", byKey["iso27001-2022"].Review.Status)
 
 	// African regulatory frameworks are now real, available catalogs.
 	for _, key := range []string{"cobac", "bceao", "antic-cm"} {

@@ -103,8 +103,8 @@ export function AgentDeployModal({ config, onClose }: { config: ScanConfig; onCl
         <div className="flex-1 overflow-y-auto px-5 py-5 flex flex-col gap-4">
           <p className="text-[13px] text-ink-soft leading-relaxed">
             {tr(
-              `L'Agent OpenRisk s'installe sur une machine ayant accès au réseau interne, tourne en arrière-plan (service) et exécute les scans localement — aucune donnée sensible ne quitte votre infrastructure.`,
-              `The OpenRisk Agent installs on a machine with internal-network access, runs in the background (as a service) and executes scans locally — no sensitive data leaves your infrastructure.`,
+              `L'Agent OpenDefender Risk s'installe sur une machine ayant accès au réseau interne, tourne en arrière-plan (service) et exécute les scans localement — aucune donnée sensible ne quitte votre infrastructure.`,
+              `The OpenDefender Risk Agent installs on a machine with internal-network access, runs in the background (as a service) and executes scans locally — no sensitive data leaves your infrastructure.`,
             )}
           </p>
 

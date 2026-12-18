@@ -325,15 +325,21 @@ func runOsquery(ctx context.Context) []AssetDiscovery {
 
 func (a *Agent) push(jobID string, assets []AssetDiscovery, findings []FindingDiscovery, errs []string) error {
 	body, _ := json.Marshal(pushBody{JobID: jobID, Assets: assets, Findings: findings, Errors: errs})
-	mac := hmac.New(sha256.New, []byte(a.State.PushSecret))
+	mac := hmac.New(sha256.New, []byte(a.snapshot().PushSecret))
 	mac.Write(body)
 	sig := hex.EncodeToString(mac.Sum(nil))
 
-	req, _ := http.NewRequest(http.MethodPost, a.Server+"/api/v1/scanner/agent/push", bytes.NewReader(body))
-	req.Header.Set("Authorization", "Bearer "+a.State.Token)
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-OpenRisk-Signature", sig)
-	resp, err := a.client().Do(req)
+	// A 401 renews the credentials and re-sends once with the same body and HMAC.
+	resp, err := a.authedDo(a.client(), func(tok string) (*http.Request, error) {
+		req, err := http.NewRequest(http.MethodPost, a.Server+"/api/v1/scanner/agent/push", bytes.NewReader(body))
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Authorization", "Bearer "+tok)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-OpenRisk-Signature", sig)
+		return req, nil
+	})
 	if err != nil {
 		return err
 	}

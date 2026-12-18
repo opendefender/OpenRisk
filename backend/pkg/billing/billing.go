@@ -61,6 +61,13 @@ type Gateway interface {
 	CreateCheckout(ctx context.Context, req CheckoutRequest) (*CheckoutSession, error)
 }
 
+// SubscriptionCanceller is a gateway whose subscriptions recur at the provider
+// and can be ended there. Stripe is one; Notchpay and CinetPay take one-off
+// payments, with nothing recurring to cancel.
+type SubscriptionCanceller interface {
+	CancelSubscription(ctx context.Context, subscriptionID string) error
+}
+
 // HTTPDoer is the minimal http client surface (swappable in tests).
 type HTTPDoer interface {
 	Do(*http.Request) (*http.Response, error)

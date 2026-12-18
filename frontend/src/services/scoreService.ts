@@ -112,6 +112,18 @@ export interface ScoreModel {
   input_bounds: Record<string, number[]>;
 }
 
+/**
+ * The answer of POST /score/preview: the 0-100 model score (fields as `Score`)
+ * and, beside it, the REGISTER's own score for the same values from the frozen
+ * Score Engine — probability x impact x asset criticality (1 when none is
+ * given) and its server-assigned band. It is the figure a risk created with
+ * these values is stored with.
+ */
+export interface ScorePreview extends Score {
+  risk_score: number;
+  risk_criticality: ScoreBand;
+}
+
 /** What a form sends while a slider is moving. Same model as the saved score. */
 export interface ScorePreviewInput {
   scope?: ScoreScope;
@@ -127,8 +139,8 @@ export const scoreService = {
     return data;
   },
 
-  async preview(input: ScorePreviewInput, signal?: AbortSignal): Promise<Score> {
-    const { data } = await api.post<Score>(
+  async preview(input: ScorePreviewInput, signal?: AbortSignal): Promise<ScorePreview> {
+    const { data } = await api.post<ScorePreview>(
       '/score/preview',
       { scope: 'risk', ...input },
       { signal },
@@ -207,6 +219,13 @@ export function unmeasuredReason(key: string | undefined, lang: LocaleCode): str
   );
 }
 
+/**
+ * The tenant breakdown's adjustment line (#1665): while a critical incident is
+ * open the server holds the score at the medium floor. It has weight 0, raw =
+ * the floor and contribution = the points it added, so it is not a weighted factor.
+ */
+export const CRITICAL_INCIDENT_FLOOR = 'critical_incident_floor';
+
 /** FR/EN label for a factor, keyed by the server's factor key. */
 export function factorLabel(factor: string, lang: LocaleCode): string {
   const labels: Record<string, { fr: string; en: string }> = {
@@ -220,6 +239,36 @@ export function factorLabel(factor: string, lang: LocaleCode): string {
     criticality: { fr: 'Criticité', en: 'Criticality' },
     linked_risk_exposure: { fr: 'Risques liés', en: 'Linked risks' },
     internet_exposure: { fr: 'Exposition Internet', en: 'Internet exposure' },
+    critical_incident_floor: {
+      fr: 'Plancher : incident critique ouvert',
+      en: 'Floor: open critical incident',
+    },
   };
   return pickLocalized(lang, labels[factor]) ?? factor;
+}
+
+/** The incident factor's share of the tenant score, as the server sent it (#1664). */
+export interface IncidentContribution {
+  /** `inputs.open_incidents`: the count the calculation used. */
+  openIncidents: number;
+  /** `breakdown[incident_pressure].contribution`: points of the 0–100 score. */
+  contribution: number;
+}
+
+/**
+ * Picks the incident factor out of a tenant score, so a surface can say what a
+ * running incident adds ("incl. 1 open incident: +1.2 pt"). It reads, it does
+ * not compute: the contribution is the server's, untouched.
+ *
+ * Undefined, and the line is not drawn, when the score is not measured, the
+ * incident source could not be consulted, or no incident is open.
+ */
+export function incidentContribution(
+  score: ScoreResult | undefined,
+): IncidentContribution | undefined {
+  if (!score?.measured) return undefined;
+  const factor = score.breakdown.find((f) => f.factor === 'incident_pressure');
+  const open = score.inputs.open_incidents;
+  if (!factor?.available || typeof open !== 'number' || open <= 0) return undefined;
+  return { openIncidents: open, contribution: factor.contribution };
 }

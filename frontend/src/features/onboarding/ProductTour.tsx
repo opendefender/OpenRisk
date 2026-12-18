@@ -35,11 +35,11 @@ const MARKS: CoachMark[] = [
     placement: 'right',
     fr: {
       title: 'Commencez ici',
-      body: "Ajoutez un risque : son score et son exposition financière sont calculés immédiatement. C'est le cœur d'OpenRisk.",
+      body: "Ajoutez un risque : son score et son exposition financière sont calculés immédiatement. C'est le cœur d'OpenDefender Risk.",
     },
     en: {
       title: 'Start here',
-      body: 'Add a risk: its score and financial exposure are computed immediately. This is the heart of OpenRisk.',
+      body: 'Add a risk: its score and financial exposure are computed immediately. This is the heart of OpenDefender Risk.',
     },
   },
   {

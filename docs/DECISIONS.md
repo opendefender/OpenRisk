@@ -5,9 +5,1817 @@ recommends, and surfaces these in the daily brief. Run `/decide` to clear them.
 
 ## Open
 
-*No open decision on 2026-11-04.*
+### D-145-open — Licences and verification copies for proprietary standards (#1479) · raised 2026-12-12
+**Raised by** — legal-counsel, #1479. Spends money, so it is the owner's call.
+
+**Question** — Do we buy or ask for any of these? The catalogue ships under D-145 option B
+either way. None of this blocks #1479.
+1. **One single-user copy of ISO/IEC 27001:2022 (and 27002:2022)**, so a reviewer can run the
+   D-145 6-word check on the ISO rewrite. Without it, the ISO catalogue stays `Review:
+   unreviewed`. One copy is roughly a hundred-odd euros (AFNOR or ISO store). That is not a
+   licence to redistribute.
+2. **AICPA permission** to show the TSC criteria word for word (AICPA copyright permissions).
+   It may carry a fee.
+3. **ISO or national-body (AFNOR/NBN) licence** to show Annex A control text in the product.
+   Commercial, likely a recurring fee.
+4. **PCI SSC licence** (already open under D-057 option B).
+5. **Counsel opinion** on shipping the full ordered set of 93 Annex A titles (EU database
+   right / compilation). Low cost, recommended before the first enterprise sale in the EU.
+
+**Recommendation** — 1 yes, it is cheap and lets the ISO review close. 5 yes. 2–4 not now:
+option B serves customers, who bring their own copy of the standard. Revisit if auditors or
+customers ask for the official text in the product. A cheaper route that needs no licence:
+let a tenant paste text from its own licensed copy into its own controls.
+
+**Cost of delay** — Low. Option B ships without any of these.
+
+---
 
 ## Resolved
+
+### D-155 — golang-migrate is the only schema writer; the boot migrates before it serves (#1668) · decided 2026-12-18
+**Decided (agent, 2026-12-18)** — #1668, [ADR 0017](adr/0017-schema-authority-and-boot-order.md).
+Schema authority under D-089, so the owner can overturn it. Nothing changes until #1669,
+#1670 and #1671 land, in that order.
+
+**Question** — GORM AutoMigrate and golang-migrate both write the schema on every boot, and
+the SQL history (0048 to 0093) cannot rebuild a database on its own: 77 of the 102 models in
+`schemaModels()` have no live `CREATE TABLE`. Which one owns the schema, in what boot order,
+and what becomes of `PrepareForAutoMigrate` and `ReconcileAtBoot`?
+
+**Options**
+- Q1: golang-migrate alone · AutoMigrate alone · both, policed by a diff harness · a
+  declarative tool (Atlas, sqldef).
+- Q2: no AutoMigrate anywhere · a dev-only switch, refused in production.
+- Q3: backfill the missing tables after the head (0094+) · a baseline at 0047, below the chain.
+
+**Choice**
+- golang-migrate over `migrations/` is the only DDL writer in production. A new model ships
+  with its migration; drops and renames follow the two-release rule.
+- Boot: connect, `RunMigrations` (fail loud, DSN from `DATABASE_URL` or the `DB_*` variables,
+  no skip branch), the dev switch, `controlchain.ReconcileAtBoot`, audit plugin, tenant guard
+  (still fed by `schemaModels()`), seeds.
+- `OPENRISK_DEV_AUTOMIGRATE`, off by default, runs AutoMigrate after the SQL layer with a
+  warning; set while `IsProductionEnv()` is true, it stops the boot.
+- `PrepareForAutoMigrate` and `EnsureEvidenceCustodyAppendOnly` leave the boot path; they
+  stay, frozen, only as fixtures for upgrade tests until #1617. `ReconcileAtBoot` stays at
+  boot (rows, not DDL), moved after the SQL layer, D-108 policy unchanged.
+- The 77 tables listed in the ADR get a baseline at version 0047, so a fresh SQL-only
+  database gets past 0048 (`ALTER TABLE audit_events`); residual drift goes in idempotent
+  files from 0094. This overrides #1670's "numbered after the highest".
+
+**Reason** — Only versioned SQL gives an operator a schema they can audit and roll back
+(ISO 27001 A.8.32), carries triggers, CHECK constraints and partial indexes, and fits ADR
+0011's "migrations run as the table owner". AutoMigrate alone cannot drop, version or
+backfill; keeping both keeps the drift and the Go mirrors in `prepare.go`. A declarative
+tool is a new dependency for what golang-migrate already does. Files after 0093 run too late
+on an empty database; 0047 runs only where `schema_migrations` is below 48, so installs at 93
+never see it.
+
+### D-153: Evidence chain of custody: one append-only row per event, chained into the audit trail in the same transaction (#1450) · decided 2026-12-18
+**Decided (2026-12-18)**, #1450. Design choices inside the issue's scope; the owner
+can overturn any of them before the PR merges.
+
+**Question**: How is custody recorded so that it cannot be rewritten unseen, and what does
+an artefact's custody hold?
+
+**Options**
+- Q1: a custody table with its own hash per row, each row chained through an audit entry ·
+  custody read from the audit trail alone · a second hash chain of its own.
+- Q2: a download that cannot be recorded is served anyway · is refused.
+- Q3: on organisation deletion the custody is erased · kept with the audit trail.
+
+**Choice**
+- One row per event in `evidence_custody_events` (`ingested`, `re_collected`, `accessed`,
+  `integrity_alert`; `transferred` reserved for #489). Each row carries the SHA-256 of its
+  canonical payload, and the id of an `audit_events` entry (action `evidence_custody`)
+  written in the same transaction, whose `after.record_hash` holds the same hash. No
+  second chain: the audit chain already orders and seals the entries.
+- Ingest and re-collection are written inside the evidence repository's transaction.
+  `accessed` fails closed: no byte is served unless it is recorded. `integrity_alert` is
+  best effort, like the audit alert it accompanies.
+- Append-only on Postgres by the audit trail's own trigger function and maintenance switch
+  (0055), from migration 0093 and from a boot step for deployments that skip the SQL
+  layer. The Go repository has no update or delete.
+- Kept on organisation deletion, with the audit trail (owner, 2026-12-09, audit trail
+  outlives the organisation). Rows hold ids, hashes and event types only.
+
+**Reason**: A row hash alone can be recomputed by whoever edits the row; sealing it into
+the hash-chained audit trail means an edit shows either at the row or as a break in the
+chain at that entry's sequence. Reading custody from the audit trail alone would mix it
+with every other audit event and give no row to point a regulator at. Serving an
+unrecorded download would make the custody incomplete exactly when it matters.
+### D-154: The product is renamed OpenDefender Risk; visible brand first, technical names after the launch · decided 2026-12-18
+**Decided (owner, 2026-12-18)**: the product name is **OpenDefender Risk**. OpenDefender is
+the parent brand, Risk is the product.
+
+**Question**: Which name does the product carry at the 18 January launch, and how far does
+the rename go before it?
+
+**Options considered**
+- **An invented name on its own .com** (Kalibra, Orvenna, Adinkra and others). Rejected by
+  the owner: invented and mythological names do not read as a product from a large vendor.
+- **One English word on its own domain.** Every short candidate checked (.com, then .app)
+  was already registered.
+- **Parent brand plus one word (chosen).** The pattern large vendors use for a suite. Nothing
+  to buy: the product lives under the opendefender.io domain.
+
+**What changes now**: everything a person reads: the logo (a tilted blue to violet ring,
+`frontend/public/brand/`), the lockup with "OpenDefender" small above "Risk" bold, the
+favicon, the page title, the product name in the interface copy (en and fr), the README and
+its hero (`docs/brand/`). Copy reads the name from `frontend/src/shared/brand.ts`.
+
+**What does not change before 18 January**: the Go module path
+(`github.com/opendefender/openrisk`), binaries, environment variables, Docker images, Helm
+chart, database and storage keys (`openrisk-ui` and the others in `localStorage`), the
+`openrisk/` ESLint rules, licence identifiers (`LicenseRef-OpenRisk-Commercial`) and the
+`OpenRisk Commercial License` title. Renaming them is a breaking change for self-hosted
+installs and buys nothing at launch. A separate change after the launch takes them on.
+
+**Not in this change, next**: e-mail subjects and bodies, the authenticator issuer, the
+Slack bot name and the API title in `backend/` still say OpenRisk, with tests that assert
+them. The repository rename (GitHub keeps redirects) and its topics are the owner's step in
+the repository settings.
+
+**Overturn by**: reverting the commit. The old SVGs are in history; `OpenRisk.png` is kept
+at the repository root because outside pages link to it.
+
+### D-152 — Bind the 18 January launch to one critical path; everything else leaves `v1.0 — Launch` (D-124 to option A) · raised and decided 2026-12-16
+**Decided (owner, 2026-12-16)** — **A, as recommended.** D-124 (option C) is overturned on
+scope only; the date, D-125, D-135, D-136 and D-137 stand.
+
+**Consequence** — milestone #21 keeps the critical path, the launch-safety fixes and their
+sub-issues. The work the pilots and the announcement need comes back into #21 from
+`Backlog — deferred (Tier 5)`. The rest moves to `Phase 1 — Adoption et pilotes` (due
+2027-03-15). Nothing is closed. Until 18 January a new issue enters #21 only as a security
+finding, a bug that breaks a keeper, or a pilot's blocking request. The milestone edits are
+applied separately, by the owner or on the owner's yes to the exact list below.
+
+**Raised by** — the owner's CEO review of 2026-12-16. Changing an owner decision (D-124) is
+the owner's call.
+
+**Question** — Do we bind milestone #21 to what the pilots of #494 test first and to the
+critical path, and move everything else to the first milestone after the launch?
+
+**Why it comes back eight days after D-124** — on 2026-12-16:
+1. **The critical path has no merged code.** On `develop` at `dfe7bc3`, no commit subject
+   references #1450, #489, #488 or #233. Their sub-issues have started: #1626 is in
+   progress, #1627, #1628 and #1629 are in review, #1630 and #1631 are ready.
+2. **The pilots are parked.** #494 (three pilot organisations), #1090 (announce kit), #560
+   (Time to Govern) and #561 (the five KPIs) sit in `Backlog — deferred (Tier 5)`. A free
+   hosted launch (D-136) has no user that matters except the pilots of #494.
+3. **New scope keeps entering #21.** #1667 to #1671 (one schema authority, five issues, two
+   `type:debt`) were added on 2026-12-16, 19 days before the freeze on 4 January.
+
+**Options**
+- **A — bind the launch (recommended).** #21 keeps the list below; the pilots and the
+  announcement join it; the rest moves to `Phase 1 — Adoption et pilotes`.
+- **B — keep D-124.** #21 stays as it is; whatever is not finished on 18 January is not
+  announced (rule 12).
+- **C — keep #21 as it is and move the date** to the first date the measured load allows.
+
+**Stays in #21 (option A)**
+| Group | Issues |
+|---|---|
+| Critical path | #1450, #489, #488, #233, #1504, #1434, #815 |
+| Its sub-issues | #1626, #1627, #1628, #1629, #1630, #1631, #320, #1615, #1655 |
+| Hosted launch | #1591, #1589, #1514, #1623, #1503 |
+| Security and tenant isolation | #820, #989, #1526 |
+| What a pilot hits first | #1517, #1178, #1181 |
+| African content, the differentiator | #1182, #1189, #1191, #1468, #1469 |
+| Legal exposure of catalogue text | #1192, #1643 |
+| CI health and honest claims | #1180, #781, #1088 |
+| Schema authority, decision only | #1668 |
+
+**Joins #21 from `Backlog — deferred (Tier 5)`** — #494, #1090, #560, #561.
+
+**Moves to `Phase 1 — Adoption et pilotes`** — #1667, #1669, #1670, #1671 (schema authority
+implementation, after the ADR #1668), #1606 (upgrade that keeps evidence: no earlier
+production install exists), #1374 (self-host SMTP), #1505 (re-import edge case), #1188 (SOX
+citations, outside the launch market), #1599 (trial restart: nothing is invoiced before the
+entity, D-136), #1621 (stale launch-plan text), #1644 (blocked, P2).
+
+**Recommendation** — **A.** The critical path and the pilots get the 19 days left before
+the freeze. B is what happened between 8 and 16 December. C gives up a date the pilots and
+the announce kit are organised around.
+
+**Cost of delay** — Very high. Each working day without A is spent outside the critical path.
+
+**Overturn by** — `gh issue edit <n> --milestone "v1.0 — Launch"` on a moved issue, or back
+to `Backlog — deferred (Tier 5)` for the four that joined. Cheap and reversible.
+
+**Blocks** — the binding order of #815; the scope of #1504.
+
+### D-151 — Organisation score: severity-graded incident pressure and a critical-incident floor at medium (#1665) · decided 2026-12-16
+**Decided (agent, 2026-12-16)** — #1665, ADR 0016. Score model change under D-089, so the
+owner can overturn it. `pkg/scoring` (Risk.Score) and SmartScore are untouched.
+
+**Question** — One open incident barely moves the tenant score (a `high` one adds 1.2/100,
+and the factor can never lift a tenant out of `low`). How should open incidents weigh?
+
+**Options**
+- Q1: keep critical-vs-rest · grade the four severities · add an age dimension.
+- Q2: points only · one floor on the band · floor plus escalation.
+- Q3: raise the 0.15 weight · keep it with the floor · move incidents out of the score.
+
+**Choice**
+- `incident_pressure = clamp(2·low + 8·medium + 20·high + 50·critical)` over incidents
+  that are `open`, `in_progress` or `investigating`; weight stays 0.15. `in_progress` is
+  what the incident API writes for work under way, and 2.2 did not count it (the Action
+  Center already does, #902).
+- Any open critical incident holds the displayed tenant score at 25.0 or above (band
+  `medium`), shown as its own breakdown line `critical_incident_floor`. Never applied
+  without incident data or to a tenant that is not measured.
+- `FormulaVersion` 2.2 → 2.3; stored snapshots keep their version.
+
+**Reason** — With weight 0.15 points alone can never move a band, so a floor is the only
+fix that answers the complaint, and it is one sentence to explain. Moving weight changes
+every tenant's number for a problem the floor solves; removing incidents blinds the score.
+Age and escalating floors are deferred until pilot feedback. No regulatory claim: #1672.
+
+### D-150 — Scheduled self-hosted backups: nightly 02:00 UTC, age encryption, a push command, no Helm backup in V1 (#1629) · decided 2026-12-12
+**Decided (agent, 2026-12-12)** — #1629 cites "D-142", the #320 decision now numbered D-144
+(D-142 is the pull deployer's token, #1246). These are its backup choices in detail, recorded
+here under D-150 (D-143 is ADR 0014, #1544).
+`scripts/backup.sh` made a good archive that nothing ran, pruned or sent anywhere.
+
+**Options**
+1. Schedule: a systemd timer, a cron file, or a container with its own cron in the compose stack.
+2. Encryption: none, GPG, or age.
+3. Off-site: one provider wired in (S3, B2...), or a command the operator supplies.
+4. Kubernetes: a Helm CronJob now, or nothing scheduled in V1 and a documented manual dump.
+
+**Choice** — a systemd timer at 02:00 UTC with `Persistent=true`, falling back to
+`/etc/cron.d/openrisk-backup`, installed by `scripts/backup-schedule.sh` (one schedule at a
+time), running as the clone's owner, never as root. Local retention 30 days, the 3 newest always kept, pruned only after a success. age
+(BSD-3-Clause, no cost, one static binary) encrypts when `BACKUP_AGE_RECIPIENT` is set; the
+archive is piped into age, so no clear archive file is written (the dump and keys are staged
+in clear in an owner-only work directory during the run, removed after it). The off-site copy is
+`BACKUP_PUSH_CMD`, any command, refused unless the archive is encrypted. `backups/.last-success`
+is written after verification and push, and `scripts/backup-status.sh` fails past 26 hours.
+No Helm backup in V1: the dead `backup:` values are removed and `docs/KUBERNETES_DEPLOYMENT.md`
+says what to dump by hand.
+**Reason** — a timer needs no new image and survives a reboot; age has no keyring to manage
+and a public key is all the server holds, so a stolen server cannot decrypt its own backups;
+a command keeps the provider choice (#1591, the owner's) free of code; a Helm CronJob would
+ship an unrehearsed restore path for an install base that does not yet exist.
+**Residual** — whoever can write the clone (its scripts, `deploy/selfhost/backup.env`, the
+compose file) decides what the job runs, as the clone's owner. That owner is in the `docker`
+group, which is root-equivalent on the host: the job adds no privilege that user lacked, and
+it is never run as root on a clone someone else can edit (devsecops, #1629). `backup.env` is
+refused when group or others can write it. Whoever is root on the server can still read the
+clear data from the live database: encryption protects the copies, not the host. Losing the
+private key loses every encrypted backup.
+**Overturn** — unset `BACKUP_AGE_RECIPIENT` and `BACKUP_PUSH_CMD`, or
+`sudo scripts/backup-schedule.sh uninstall`.
+### D-146 — A completed audit is a record: reopening stays, but never lifts the evidence seal (#1644) · decided 2026-12-12
+**Decided (agent, 2026-12-12)** — #1644. Tenant-scoped data rule on the audit and compliance
+modules, recorded under D-089 so the owner can overturn it. It closes the known gap named in
+the evidence-seal decision D-148 (#1627, PR #1646; first recorded as "D-142", the id the pull
+deployer holds on `develop`).
+
+**Question** — may a completed audit be reopened, and what may happen to it afterwards, so that
+evidence an auditor relied on cannot be rewritten after the fact?
+
+**Options**
+1. Forbid every exit from `completed`. Strongest, but a wrong summary or a late-found
+   correction then needs a new audit, and users will work around it by deleting and recreating
+   (which is the thing we are closing).
+2. Keep reopening as today (clears `completed_at`). The seal is lifted the moment it is used.
+   This is the gap.
+3. Keep reopening, but a completed audit is locked: reopening keeps `completed_at`, and an
+   audit that has ever been completed cannot be cancelled, deleted or re-targeted to another
+   framework.
+
+**Choice** — 3. Lock = `completed_at IS NOT NULL`. Refused with `ErrConflict`, reason
+`audit_locked` (HTTP 409): delete, status `cancelled` or `planned`, any change of
+`framework_id` (including clearing it). Allowed: reopen to `in_progress` (which seals every
+linked proof, a stricter seal than `completed`), edit of title, auditor, scope, summary,
+score; completing again re-stamps `completed_at` forward. The controls and the framework under
+a sealing link cannot be soft-deleted either: `DeleteControl` and `DeleteFramework` refuse with
+`evidence_sealed` (409) when a non-deleted control holds a sealing link, through a tenant-pinned
+`ListSealsByControls` using the same joins as `ListSeals`.
+**Reason** — the auditor's trust rests on "what I saw is what is still there". Reopening
+costs nothing to that, because `in_progress` seals too, and the cancel → edit → re-complete
+loop is closed because cancel is refused, so proof cannot be edited between two completions.
+Refusing reopen outright (option 1) buys no extra safety and pushes users to delete. No
+migration: the lock is derived from an existing column, and rows already reopened (NULL
+`completed_at`) stay editable, which is stated rather than hidden.
+**Consequence** — until #1644 ships, no claim calls evidence immutable. After it ships the
+claim is still bounded by the privileged organisation purge (D-141), which is not subject to the
+seal.
+
+### D-144 — Backup, restore scope, RPO/RTO targets and evidence sealing for the launch gate (#320) · decided 2026-12-11
+**Numbering** — refined as "D-142", the id #1246 took on `develop` the next day. The issues of
+#320 (#1626 to #1631, #1644, #1456, #1591) that cite "D-142" for backup, sealing or the sweep
+mean this decision. Its parts are recorded in detail as D-148 (seal, #1627), D-149 (a rejected
+file's new version, #1626) and D-150 (scheduled backups, #1629).
+**Decided (po-openrisk, 2026-12-11, D-089)** — #320 is split into #1626 to #1631. Nothing here
+spends money or is irreversible: the off-site storage and VPS cost is the owner's under D-137
+and is bought through #1591; the code is provider-agnostic.
+
+1. **Targets, not guarantees.** RPO **24 hours** (nightly backup), RTO **8 hours** for a
+   whole-instance loss, on the single-VPS hosted launch and on self-hosted installs following
+   the runbook. #488 replaces the RTO target with a measured time; until a dated restore report
+   exists the claim row stays `PARTIAL`. Backup retention 30 days, the 3 newest always kept.
+   Out of V1: multi-region, point-in-time recovery (WAL archiving).
+2. **Restore is whole-instance only.** A per-tenant restore into a live database can overwrite
+   or mix two tenants' rows, so it is not offered. The restore drill (#1630) runs in a throwaway
+   project and never touches the live stack.
+3. **Backups are encrypted with `age` before leaving the machine**, and the off-site push is a
+   provider-agnostic command (`BACKUP_PUSH_CMD`), so the provider chosen in #1591 needs no code
+   change. `age` is a command-line tool of the operator, not a Go dependency.
+4. **Helm backup is not provided in V1.** `backup:` in `helm/openrisk/values.yaml` and
+   `helm/values-prod.yaml` describes a schedule no template implements; #1629 removes it.
+5. **Evidence is sealed** when it is linked to a control of a framework that has a
+   `ComplianceAudit` of the same tenant in `in_progress` or `completed`. Derived on read, never
+   stored. Sealed evidence cannot be deleted, edited or unlinked from that control; it can be
+   reviewed, linked further, downloaded and replaced by a new version (#1627, #1626).
+6. **A periodic integrity sweep is in scope of #320**, every 24 hours, `0` disables (#1628).
+   This answers question 2 of #1456; WORM / object-lock storage and retention stay with #380.
+
+**Options considered** — RPO 1 hour with WAL archiving (rejected for V1: needs a second
+storage target and a restore path nobody has timed); per-tenant restore (rejected, point 2);
+sealing at upload (rejected: it would block correcting a wrong file before any audit starts).
+
+**Overturn by** — the owner, in `/decide`. A measured restore slower than 8 hours reopens point 1.
+
+**Raised by** — refinement of #320 on 2026-12-11. Related: #488, #1591, #380, #1456, #1450.
+
+### D-143 — Authorization model: roles on a fixed permission list, granted to members or flat groups, resolved on the server (#1544, ADR 0014) · decided 2026-12-12
+**Decided (agent, 2026-12-12)** — #1544, design of #227's RBAC half. Auth and tenant
+isolation design, recorded under D-089 so the owner can overturn it. The full design is
+`docs/adr/0014-authorization-model-roles-groups-grants.md`.
+
+**Question** — how an administrator grants access step by step, to one person or to a
+group, from roles built on a fixed list of permissions, without anyone becoming an
+administrator by accident.
+
+**Options**
+- **a — keep one role per member and add more presets.** Smallest change; still all or
+  nothing for administration, still one preset per member, still 15 minutes before a
+  demotion bites.
+- **b — grants of roles to members and flat groups, resolved on the server (chosen).**
+  Six tenant-scoped tables with composite foreign keys, system roles in code, custom roles
+  per tenant, eight escalation rules in the use cases (membership status changes
+  included), server-side resolution with a per-tenant epoch cache, expand then contract
+  over two releases.
+- **c — a policy engine (ABAC, OPA or Cedar).** Covers resource scopes and attributes, but
+  adds a dependency and a policy language nobody in a tenant can read, for needs no
+  customer has stated yet.
+
+**Reason** — b gives what the owner asked (step-by-step grants, groups, a fixed list,
+no accidental administrator) with guards a test can break one by one, and keeps the
+catalog and presets that already gate the routes. c stays possible later on top of the
+same grants (ADR 0014 D9).
+
+**Sub-decisions**
+- No wildcard: `*` is never a key and never granted; `administrator` is the full catalog.
+- The owner (`root`) holds every key without a grant and no grant operation targets them.
+- A personal access token is refused on grant-management, member-status and invitation
+  routes, and elsewhere carries only its scopes intersected with its owner's resolved keys
+  (GHSA-92r7-7fhw-45gg stays fixed).
+- The boot backfill runs once per tenant; until the contract release, grants and the
+  legacy `role`/`business_role` columns are mirrored both ways in the same transaction.
+- Amended on 2026-12-12 after the devsecops review of #1544 (4 HIGH, 2 MEDIUM): PAT
+  scope intersection, membership lifecycle as a grant operation, cache rules, single-run
+  backfill and two-way mirror, subset rule on revocation, member-scoped foreign keys.
+- The legacy `/rbac` model is retired in release N; the destructive drop of the legacy
+  tables and columns waits for release N+1 and an owner-visible clean parity report.
+
+**Numbering** — the slices #1534 to #1543 were filed citing "D-131", which #1520 had
+already used. They are corrected to D-143.
+
+**Not covered** — ABAC, resource-scoped and time-bound grants, nested groups, IdP and SCIM
+group mapping, service accounts, organisation hierarchy, ownership transfer (#227).
+
+### D-142 — The pull deployer's GitHub token: read:packages, plus repo_deployment and nothing else (#1246) · decided 2026-12-12
+**Decided (agent, 2026-12-12)** — #1246 asks for two things that pull against each other:
+"no GitHub token with write scope is stored on the machine" (criterion 6) and "each deployment
+posts a GitHub deployment status" (criterion 7), which is a write. The GHCR packages are
+private, so a pull needs a token too.
+
+**Options**
+1. No token for statuses: drop criterion 7. The board and the PR never show where a commit runs,
+   and #1254 and #1255 lose the signal they read.
+2. A fine-grained token with `Deployments: write` on this repository only. Tight, but GHCR does
+   not accept fine-grained tokens, so a second, classic token would still be needed to pull.
+3. One classic token with exactly `read:packages` and `repo_deployment`. `repo_deployment` writes
+   deployments and their statuses and nothing else: no code, no branch, no PR, no workflow, no
+   package.
+
+**Choice** — 3. `ops/deploy/pull-deploy.sh` reads the token's scopes from GitHub before every
+run and refuses to run when the token carries any scope beyond those two, or lacks
+`read:packages`. With `read:packages` alone it deploys and posts nothing. With no token file at
+all it pulls anonymously. The token is in a 0600 file, handed to `docker login` and `curl` on
+stdin, never on a command line. The registry login lives in a docker config of the deployer's
+own, not in the owner's `~/.docker`.
+**Reason** — it is the only option that satisfies criterion 7 with one credential, and the
+scope check turns criterion 6 from a promise into a refusal: a token that could push or merge
+does not run.
+
+**Also read** — D-102 ("pas de timer") removed the agent runner: nothing runs an *agent* on
+the owner's machine. The deployer is a script with no model call, the one D-100 names ("a
+non-LLM script of the pull deployer"), so its timer is read as compatible. `install.sh`
+enables the timers; `systemctl --user disable --now openrisk-deploy@dev.timer` stops one, and
+`pull-deploy.sh deploy dev` still works by hand.
+**Residual** — classic scopes are not per repository. A leaked token can read every private
+package the owner can read, and create deployments on every repository they can write to,
+which starts any `on: deployment` workflow there (none in this repository). The file is 0600,
+owned by the owner, and checked on every run.
+**Also enforced** — the deployed commit must be on the protected `develop` or `staging` branch,
+fetched at deploy time (devsecops, #1246). Whoever can move a GHCR tag therefore cannot choose
+which compose file runs.
+**Overturn** — revoke the token, or edit the allowed scopes in `check_token`.
+
+### D-141 — The organisation purge reads its tables from the live schema, cancels the subscription, keeps invoices, the audit trail and the request as proof (#1533) · decided 2026-12-09
+**Decided (agent, 2026-12-09)** — #1533. Tenant isolation and erasure design, recorded
+under D-089 so the owner can overturn it.
+
+**Questions** — (1) where the purge takes its table list from; (2) what it keeps; (3) what
+happens to a member who belongs to another organisation; (4) the audit trail.
+
+**Options and choice**
+1. The isolation registry (`internal/security/isolation/tables.go`), as the issue says,
+   **or** the live schema. The registry names 11 control-chain tables; `risks`, `assets`,
+   `evidences` and about 75 other tenant tables are not in it. A purge that follows it
+   erases almost nothing and still passes the issue's criteria. **Chose the live schema**:
+   every base table with a `tenant_id` or `organization_id` column, read from
+   `information_schema` at each purge, so a new table cannot be forgotten. The registry
+   becomes a subset a test checks (criterion 6). Tables with no tenant column are listed in
+   `ChildTables`, `AccountTables` or `GlobalTables` (`backend/internal/infrastructure/orgdeletion/purger.go`),
+   and `TestTablePurger_EveryTableIsClassified_Postgres` fails on a table in none of them.
+2. Keep `invoices` only (accounting retention, Code de commerce L123-22 and OHADA AUDCIF
+   art. 24; amounts and provider ids, the provider's hosted invoice link cleared), and the
+   `org_deletion_requests` rows, anonymised (reason, typed name, export path and user ids
+   cleared). The completed request carries the proof: rows erased per table, files removed,
+   timestamp.
+   **The audit trail is kept (owner, 2026-12-09: "la purge efface le journal d'audit, il ne
+   devrait pas l'effacer").** `audit_events`, `audit_chain_seals`, `audit_logs` and
+   `auth_audit_logs` are not erased, nor `audit_retention_policies`, so the audit retention
+   worker keeps pruning `audit_events` past the organisation's window. Nothing prunes
+   `audit_logs` or `auth_audit_logs` today. Kept rows keep the ids of accounts the purge
+   erased. Everything else goes.
+   **The subscription is cancelled, not kept (owner, 2026-12-09: "Faut annuler l'abonnement
+   mais pas supprimer les factures").** At the lockout, a Stripe subscription is ended at
+   Stripe (`DELETE /v1/subscriptions/{id}`, `pkg/billing/gateways.go`) and marked canceled, so
+   billing stops when the grace window ends; the row is then erased with the organisation. A
+   provider error fails the purge, which the next sweep retries. Notchpay and CinetPay take
+   one-off payments and manual subscriptions are invoiced by hand: nothing recurs there.
+   Today no code records a Stripe subscription id (no webhook writes
+   `provider_subscription_id`), so in practice no call reaches Stripe until one does.
+3. A person with an active membership in another active organisation keeps their account.
+   Their `default_org_id`, `tenant_id` and account-level stamps (`mfa_secrets`,
+   `mfa_backup_codes`, `user_oauth_providers`) move to that organisation. Everyone else's
+   account is deleted with its own rows, a revoked membership elsewhere included. The
+   classification is read again inside the erasure transaction.
+4. Since the audit trail is kept, the purge never needs the append-only override
+   (`openrisk.audit_maintenance`, migration 0055) and does not set it. The kept trail
+   holds personal data (actor ids, IP addresses, user agents, before/after snapshots). It
+   leaves `audit_events` through the retention window only, and never leaves `audit_logs`
+   or `auth_audit_logs`. An organisation that set no window keeps its trail indefinitely:
+   nobody is left in it to set one. **Owner, 2026-12-09: "garder le journal tel quel"** —
+   no default window and no pseudonymisation at the purge; the trail is kept as it is.
+   Options weighed: keep as is (chosen); give an erased organisation a default window and
+   extend pruning to `audit_logs` and `auth_audit_logs`; pseudonymise the trail at the
+   purge. The owner can overturn it here.
+5. Access tokens are stateless and live 15 minutes, so a token minted just before the
+   lockout could write a row for the organisation after its erasure, and that row would
+   survive. The first sweep that finds a request due only locks the organisation out
+   (memberships and pending invitations revoked, refresh lineages, personal access tokens and
+   vendor questionnaire links deleted, scanner agents revoked, the organisation deactivated,
+   which sign-in now refuses) and stamps `locked_at`. A locked request can no longer be
+   cancelled (409 `purge_underway`); the erasure runs at a later sweep, at least `LockoutSettle` (token lifetime
+   plus 5 minutes) after it. With the 6-hour sweep, an erasure lands about 6 hours after the
+   grace window ends.
+6. On `risks`, `assets` and `mitigations`, which carry both columns, a row is the
+   organisation's through `tenant_id`; `organization_id` only claims a row whose `tenant_id`
+   is empty. A row where the two name different organisations stops the purge for a person
+   to resolve.
+
+**Reason** — a false completion of an erasure request is the defect #1533 exists to fix. A
+list kept by hand drifts the day a table is added; the schema cannot. The issue's links to
+D-131 and to ADR 0014 point at nothing relevant (D-131 is about approver references; no ADR
+0014 exists on `develop`), so this entry is the design record.
+
+**Not covered** — backups, Redis caches keyed by the tenant (they expire), and recording the
+Stripe subscription id at checkout (no webhook exists yet).
+### D-140 — Operator credential for manual plan changes (#1037) · decided 2026-12-08
+**Decided (agent, 2026-12-08)** — **b: a separate operator key.** `POST /billing/change-plan`
+requires, besides a valid login, the header `X-OpenRisk-Operator-Key` whose SHA-256 matches
+`OPENRISK_OPERATOR_KEY_HASH` (constant-time compare). Unset hash or wrong key: 403 for everyone.
+
+**Question** — a tenant `admin`/`root` could call `change-plan` and grant itself a paid plan
+without paying (#1037). What identifies the operator who may apply a plan by hand?
+
+**Options**
+- **a — a `platform_operator` flag on the user.** Needs a schema change and a way to set the
+  flag; a compromised or mis-provisioned user row (or a tenant root promoting itself through
+  any future user-edit path) becomes a platform-wide credential.
+- **b — a separate operator key**, held only by whoever runs the instance, never stored in
+  the database, no migration, closed by default (unset = nobody).
+
+**Reason** — the operator of an instance is not a tenant user; the credential must live
+outside tenant data so no tenant role, however high, can reach it. b needs no migration and
+works identically for self-hosted and hosted.
+
+**Sub-decisions**
+- The route stays on the authenticated group: a valid login (JWT, MFA guard, rate limit, CSRF)
+  AND the key are both required. The JWT user id is recorded as the accountable person.
+- The operator may set `free` through it (ending an Enterprise agreement); tenant users go
+  through `POST /billing/cancel`.
+- Unknown plan or unknown tenant: 404, nothing written. The plan is parsed strictly (no
+  default-to-Free). Tenant comes from the body, by design, since the operator acts on any tenant.
+- Every change writes an `audit_events` row in the target tenant (actor type `operator`,
+  previous and new plan), in the same transaction as the plan change.
+- Nothing presents a paid plan as purchasable (D-136); the key does not create a payment path.
+
+**Overturn by** — adding a platform-operator role in a later release, keeping the key as fallback.
+
+### D-139 — A running scanner agent renews its own token through a staged rotation (#1594) · decided 2026-12-08
+**Decided (agent: tech-lead, 2026-12-08)** — #1594, addendum to ADR 0015.
+
+**Question** — the agent token (`SCANNER_AGENT`, 7 days) is minted once, at enrolment. No
+endpoint renews it. The agent never reads `rotate_after`, and register sets it equal to the
+expiry anyway. Re-enrolment needs a 24 h registration token the host no longer has. The agent
+reads any 401 as revocation and exits. systemd restarts it, it resumes from the state file,
+and it dies again. So every agent stops for good 7 days after enrolment. The owner's goal: a
+running agent renews its credential before it expires, with no user action, and a revoked
+agent is still refused. How should rotation work, and how do we survive a response lost
+between the server and the agent's disk?
+
+**Options**
+- (A) Immediate swap. Rotation replaces `token_hash` at once, keeps `previous_token_hash`,
+  and accepts the previous token for a fixed grace window.
+- (B) Staged rotation. Rotation writes only `pending_token_hash`. The current token stays
+  valid until the pending one is first presented, and that first use promotes it.
+- (C) Re-enrolment with a long-lived registration token kept on the host.
+- (D) A longer agent TTL, or a token that never expires.
+
+**Choice** — **B.** The new token replaces the old one only when the server has seen the
+agent use it.
+- **Endpoint.** `POST /api/v1/scanner/agent/token/rotate` is mounted on `app` next to the
+  other agent routes, outside the `/api/v1` user middleware.
+  - It authenticates with `authenticateAgent(c, ScopeStream)`. A legacy untyped token is
+    accepted here while #1593 keeps the dual-accept, and it is exchanged for a typed one.
+  - It is rate-limited per agent after authentication, through `heartbeatLimiter`. The key is
+    `scanner-agent-rotate:<agent id>`, the limit 6 per hour, and a refusal is a 429 with
+    `Retry-After`.
+  - The response is `200 {token, expires_at, rotate_after, rotate_in_seconds}` with
+    `Cache-Control: no-store`. The push secret is unchanged. The token is never logged.
+  - `POST /api/v1/scanner/agents/register` returns the same four fields, which fixes
+    `rotate_after`.
+- **Schedule.** `scanner.AgentTokenRotateAfter = AgentTokenTTL / 2`, so 3.5 days. That
+  leaves 3.5 days of retries before expiry.
+- **Column.** `domain.ScannerAgent.PendingTokenHash string` maps to
+  `gorm:"size:64;not null;default:'';index"` and `json:"-"`. GORM AutoMigrate adds it
+  (`schema.go`), and no SQL migration is needed.
+- **Use case.** `application/scanner/rotate_agent_token.go` defines
+  `RotateAgentTokenUseCase.Execute(ctx, agent *domain.ScannerAgent)`.
+  - The agent passed in is the authenticated row. The tenant and subject come from that row,
+    never from the request.
+  - It mints with `MintAgentToken(keys, agent.TenantID, agent.ID)`, then calls
+    `StagePendingToken`.
+  - The use case is one statement, so it needs no transaction.
+- **Repository additions**, declared on `domain.ScannerAgentRepository`:
+  - `StagePendingToken(ctx, id, tenantID uuid.UUID, currentHash, pendingHash string) error`
+    sets `pending_token_hash` (and `updated_at`). Its WHERE clause is
+    `id=? AND tenant_id=? AND token_hash=? AND token_hash<>'' AND status<>'revoked'`. Zero
+    rows return `ErrNotFound`, which the handler answers with 401.
+  - `PromotePendingToken(ctx, id, tenantID uuid.UUID, hash string, at time.Time) error` sets
+    `token_hash=hash`, `pending_token_hash=''` and `token_rotated_at=at`. Its WHERE clause is
+    `id=? AND tenant_id=? AND pending_token_hash=? AND pending_token_hash<>'' AND
+    status<>'revoked'`. Zero rows return `ErrNotFound`.
+- **Repository changes.**
+  - `GetByTokenHash` matches `(token_hash=? OR pending_token_hash=?) AND status<>'revoked'`.
+    It stays `tenantguard.CrossTenant`, with the same justification as today.
+  - `Revoke` also clears `pending_token_hash`.
+  - `Reenroll` also writes `pending_token_hash=''`.
+- **`authenticateAgent`** performs the promotion. It looks the agent up and checks the
+  tenant/sub binding as today.
+  - If `agent.TokenHash == h`, the request proceeds.
+  - Otherwise, if `agent.PendingTokenHash == h`, it calls `PromotePendingToken`. On
+    `ErrNotFound` it repeats the lookup once and accepts only if `TokenHash == h` (a
+    concurrent request promoted first). Anything else is a 401.
+  - After a promotion it sets `agent.TokenHash = h` in memory. Liveness writes and the SSE
+    `agentStillValid` check then stay keyed to the current token, unchanged.
+- **The resulting semantics.**
+  - The old token works until the new one is first used, and never past its own `exp`.
+  - A rotate retried with the old token overwrites the pending hash, which kills the earlier
+    pending token.
+  - An open stream on the old token is closed at the next keepalive after the promotion, and
+    the agent reconnects with the new token.
+- **Revocation fan-out (found while deciding, fixed in the same PR).**
+  - `RevokeAgentUseCase` publishes `agent.revoked` on the tenant channel with no `AgentIDs`.
+    The agent acts on it without `forMe`. Revoking one agent therefore makes every agent of
+    the tenant exit today.
+  - Fix: the event carries `AgentIDs: [agentID]`. The agent ignores an `agent.revoked` that
+    does not name it explicitly (an empty list is not "me" for this event). Even when the
+    event names it, the event only closes the stream, and the reconnect decides.
+- **Agent state.** `State` gains `rotate_after` (RFC 3339, local clock) and `revoked` (bool).
+  The file is written atomically: a temporary file in the same directory, 0600, fsync, then
+  rename. Token use is serialised under a mutex. The token is persisted *before* it is used
+  for the first time.
+- **Agent rotation loop.**
+  - On every heartbeat tick (30 s), if `now ≥ rotate_after`, the agent rotates.
+  - On a 200 it computes `rotate_after = local now + rotate_in_seconds`, so it is immune to
+    clock skew. It persists the new token, swaps it in memory, and sends an immediate
+    heartbeat with the new token to promote it.
+  - A state file from before this decision has no `rotate_after`. The agent derives it from
+    the JWT `iat`/`exp`, decoded without verification on the client only, as the halfway
+    point. If decoding fails, it rotates at once.
+- **Agent failure table.**
+  - A 401 on any request whose token is no longer the current one: retry at once with the
+    current token, with no rotation.
+  - A 401 with the current token: a single-flight call to rotate with the current token.
+    - A 200 recovers.
+    - A 401 is terminal, and the next item says what follows.
+    - A 429, a 5xx or a network error is transient. The agent keeps its token and backs off
+      from 1 minute doubling to 1 hour, and nothing exits.
+  - Terminal:
+    - If `-token`/`OPENRISK_TOKEN` is set, the agent re-registers. `findReenrollable` keeps
+      the agent id if the row is not revoked.
+    - Otherwise it writes `revoked: true` and logs "revoked or expired (offline > 7 days):
+      re-enrol with -token <registration token>". It exits with code 78.
+  - At start-up, a `revoked: true` state with no `-token` exits 78 with no network call.
+  - The printed systemd unit gains `RestartPreventExitStatus=78`.
+  - A push or inventory 401 goes through the same path and is re-sent once after recovery.
+    The HMAC is unchanged, and a 401 means the server processed nothing.
+- **Agents already deployed (1.0.0)** have no rotation code, and no server change can save
+  them.
+  - `AgentVersion` becomes `1.1.0`.
+  - The release note and `agent/README.md` say three things:
+    - replace the binary within 7 days of the last enrolment, and the state is kept;
+    - an agent that has already stopped needs a fresh registration token: run the new binary
+      once with `-token`;
+    - for a 1.0.0 binary, delete `state.json` first.
+  - A follow-up issue shows each agent's credential expiry and its version (below 1.1.0) in
+    the agent list.
+
+**Reason**
+- B never leaves the agent without a valid token. If the agent crashes or loses the response
+  before writing to disk, it keeps the old token, which is still current, and rotates again.
+  If it crashes after writing, the new token promotes itself on first use. No timing guess is
+  involved.
+- A needs a grace window. Too short, and a lost response kills the agent. Too long, and two
+  tokens stay live for a fixed time whatever happens. A crash before the write that outlasts
+  the window leaves the agent with a dead token.
+- B keeps every existing guard unchanged: one `token_hash` is current, the liveness writes and
+  the stream check stay keyed to it, and `Revoke` stays one unconditional statement.
+- Rotation authenticates exactly like heartbeat. The new credential's tenant and subject come
+  from the row that authenticated. A revoked agent matches no row, so it cannot rotate, and
+  its pending token is erased with it.
+- C puts a long-lived enrolment credential on every scanned host, which is wider than the
+  token it would renew. D gives up the bounded lifetime that is the point of an expiring
+  token.
+- The push secret is not rotated. It lives in the same file as the token, so rotating it
+  removes no exposure, and it would need a second staged credential.
+- Accepted cost: a stolen agent token can now be renewed until the agent is revoked, where
+  before it lasted at most 7 days. Any self-renewal has this property. The theft also shows
+  itself: the thief's promotion makes the real agent's next request fail rotation, so the real
+  agent stops and its unit fails.
+- Rejected: revoking an agent when a superseded token is presented. That is reuse detection,
+  as for OAuth refresh tokens. A push still in flight with the old token after the promotion
+  would trigger it falsely. It is a possible later hardening, not v1.
+
+**Overturn by** — a new decision before the #1594 PR merges. After the merge, agents at
+1.1.0 depend on the endpoint and the staged semantics. Removing either needs another agent
+release first.
+
+**Amended (agent, 2026-12-08) after security review.**
+- A bearer token alone could renew itself forever: one captured in proxy or access logs
+  would let a thief rotate and displace the real agent. The rotate request now carries a
+  JSON body `{agent_id, timestamp}` (RFC 3339) signed with the push secret, sent as
+  `X-OpenRisk-Signature = HMAC-SHA256(push_secret, body)`, as for a push. After
+  `authenticateAgent`, the handler asks `RotateAgentTokenUseCase.VerifyProof` (the HMAC, an
+  `agent_id` equal to the authenticated row's, a timestamp within 5 minutes of the server
+  clock). Any failure is a 401 and nothing is staged. The rate limit counts after the proof,
+  so a thief holding only the bearer token cannot burn the real agent's 6 rotations an hour.
+- A host clock more than 5 minutes off cannot rotate. Only a correctly signed request gets
+  the distinguishable answer `401 {"error":"clock_skew"}`; the agent treats it as transient
+  (backoff, a log line asking to fix the clock) and never as revocation. The 30 s heartbeat
+  and the old token keep working meanwhile.
+- The agent backs off, as for a failed rotation, when re-enrolment with `-token` fails
+  transiently, so a 401 no longer repeats rotation and registration on every tick.
+- An agent started with `-token`/`OPENRISK_TOKEN` re-enrols itself after revocation while
+  that registration token is within its 24 h life: revoking within 24 h of install also
+  means removing the token from the unit.
+
+### D-138 — Scanner credentials get their own token types, and only the scanner endpoints accept them (#1052) · decided 2026-12-08
+**Decided (agent: tech-lead, 2026-12-08)** — #1052, ADR 0015.
+
+**Question** — the scanner registration token (24 h, shipped inside the agent download) and
+the agent token (7 days, stored on the scanned host) are minted by `GenerateAccessToken`.
+They are ordinary access tokens with an empty `Type`, and `Protected` gives them a session on
+every `/api/v1` route that has no `RequirePermission`. The live audit on the issue got
+`GET /export/pdf` and `GET /stats/risk-matrix` to answer 200. The reverse also holds:
+`ValidateScannerToken` applies the wildcard `HasPermission`, so a user token holding `*` or
+`scanner:*` passes it. How should the two kinds of token be told apart, and what happens to
+the tokens agents already hold?
+
+**Options**
+- (A) A dedicated `Type` for scanner tokens. `ValidateAccessToken`/`Protected` refuse it,
+  and `ValidateScannerToken` requires it.
+- (B) A dedicated audience (`openrisk-scanner`) with its own validator.
+- (C) Keep the tokens as they are and add `RequirePermission` to the 84 unguarded routes.
+
+For the tokens already issued:
+- (i) a hard cut-over;
+- (ii) the scanner endpoints accept the legacy untyped shape until it expires, while
+  session-granting validators refuse it at once.
+
+**Choice** — **A with two types, plus (ii).**
+- `pkg/auth` gains `TokenTypeScannerRegistration = "SCANNER_REGISTRATION"` and
+  `TokenTypeScannerAgent = "SCANNER_AGENT"`. `MintRegistrationToken` and `MintAgentToken`
+  mint them through `GenerateTypedToken`.
+- `ValidateScannerToken` requires the type that matches the scope. It matches the scope
+  exactly (no `*`, no `scanner:*`), refuses `org_roles`, a `sid` and a nil tenant or subject,
+  and maps each type to exactly one scope set.
+- Untyped tokens shaped like the legacy scanner tokens are refused at once, with no window,
+  by `ValidateAccessToken`, by `Protected` (the check is repeated there, as in #944) and by
+  `MFAEnrollmentMiddleware`. The legacy shape is: empty `Type`, no `sid`, no `org_roles`, and
+  permissions that are exactly the minted scope set.
+- The scanner endpoints alone keep accepting that legacy shape. It expires by TTL within
+  7 days of the deploy (24 h for registration tokens), and the branch is deleted in the next
+  release.
+
+**Reason**
+- A type is the mechanism #944 already built: every validator switches on it, and the
+  `ValidateToken` caller ratchet and the every-gated-route test already enforce it. Each new
+  route is covered on the day it is added, without anyone remembering a guard.
+- B adds a second discriminator for the same question. It also needs audience checking
+  turned on for every token, and nothing verifies `aud` today.
+- C leaves the next unguarded route open. It also misses `MFAEnrollmentMiddleware` and
+  `OptionalAuth`, which accept any access token.
+- Two types instead of one mean the type alone says what the credential is. A registration
+  token can never act as an agent token, even if a scope check regresses.
+- A hard cut-over would 401 every enrolled agent on deploy day. The agent reads a 401 as
+  revocation and exits for good. Recovery would mean a re-enrolment per host for a defect the
+  customer did not cause.
+- The window costs nothing in exposure. The legacy shape is refused everywhere except the
+  endpoints it was minted for, and only the server could mint it, which it no longer does.
+
+**Found while deciding, not fixed here** — the agent never rotates its token, and no
+endpoint lets it. `rotate_after` is returned and never read, and a 401 is treated as
+revocation. Every agent therefore stops for good 7 days after enrolment, whatever this
+decision says. This needs its own issue.
+
+**Overturn by** — choosing B or a hard cut-over before the #1052 PR merges. After the merge,
+a new decision is needed, because agents will hold typed tokens.
+
+### D-137 — Who pays for the production hosting of 18 January · raised and decided 2026-12-08
+**Decided (owner, 2026-12-08)** — **A: the owner pays a VPS personally** for the hosted
+launch (one server, PostgreSQL with backups, off-site backup storage, domain and TLS), moved
+to the legal entity once it exists (D-136). Option B (free credits) is not pursued.
+
+**Rationale (owner)** — keeps a hosted launch on 18 January at a cost the owner carries.
+
+**Consequence recorded by po-openrisk** — provisioning is #1591, ready before the freeze on
+4 January; the owner buys the VPS, domain and storage, agents never enter payment details
+or create the provider account. The provider and region are recorded on #1591 because data
+location matters for the pilots' jurisdictions.
+
+**Overturn by** — moving to another provider through the restore runbook of #1591.
+
+**Raised by** — `/decide` on 2026-12-08, left open by D-136. Spends money: owner only.
+
+**Context** — the hosted service opens on 18 January without revenue (D-136). It needs a
+server, PostgreSQL with backups, off-site backup storage and a domain with TLS, and its
+restore must be timed before the freeze on 4 January (#488, #320).
+
+**Options**
+- **A — the owner pays a small VPS budget personally** (one server plus off-site backups,
+  sized for the pilots), moved to the entity when it exists.
+- **B — use free credits** of a cloud provider (startup or open-source programmes); time to
+  approval is uncertain.
+- **C — no hosted service on 18 January**: the launch is the open-source v1.1.0 and
+  self-hosted pilots; hosting opens with the entity.
+
+**Recommendation** — **A**, with B applied for in parallel: it is the only option that keeps
+a hosted launch on 18 January.
+
+**Cost of delay** — High. The stack must exist before 4 January for #1589 and #488 to run
+against it.
+
+**Blocks** — the hosted production stack on #815, #488 on production, #1589 timing.
+
+### D-136 — Invoicing entity and hosting budget for the hosted paid GA (D-125 b) · raised and decided 2026-12-08
+**Decided (owner, 2026-12-08)** — **C for the paid part: no legal entity exists, and none is
+created before the launch.** The entity is created after the launch, once the product has
+traction. Until then nothing is invoiced.
+
+**Rationale (owner)** — no fixed costs before the product proves itself.
+
+**Consequence recorded by po-openrisk** — 18 January is a **hosted launch without
+invoicing**: the hosted service opens for the pilots and early users free of charge. D-125 (b)
+stands for the date and the hosted service; its "paid" part waits for the entity. No public
+surface may offer a paid plan, take a payment or show a price as purchasable before the entity
+exists (rule 12); `PRICING.md` and the billing routes stay inert for payment (#1037 stays a
+launch fix). The privacy policy and terms name the owner as the person responsible until the
+entity exists (legal-counsel to confirm). The hosting budget is not settled by this answer:
+raised as **D-137**.
+
+**Overturn by** — creating the entity; invoicing then starts from the next billing cycle.
+
+**Raised by** — `/decide` on 2026-12-08: split from D-135, which settled the pentest only.
+Spends money and is a legal commitment: owner only.
+
+**Context** — a paid GA on 18 January needs a legal entity that issues invoices (and its
+country, which sets VAT and data-protection duties) and a production hosting budget with
+backups and a tested restore (#488, #320).
+
+**Options**
+- **A — use an existing entity of the owner** and a hosting budget sized for the pilots;
+  invoices start on 18 January.
+- **B — create the entity first**; the hosted service opens on 18 January, invoicing starts
+  when the entity exists.
+- **C — move the paid part of the GA** to when both exist; the hosted service runs free for
+  the pilots until then.
+
+**Recommendation** — **B** if no entity exists today: it keeps the date for the product and
+avoids invoicing without a valid entity.
+
+**Cost of delay** — High. Hosting must be provisioned and its restore timed before the freeze
+on 4 January.
+
+**Blocks** — #1504 as a paid GA, #1090, the hosted production stack on #815.
+
+### D-135 — Spend the hosted paid GA of 18 January needs (D-125 b) · raised and decided 2026-12-08
+**Decided (owner, 2026-12-08)** — **neither A, B nor C as written: the launch penetration
+test is run by the owner and by a second tester the owner names, not by a firm.** An
+independent firm tests later, once the product has traction and revenue.
+
+**Rationale (owner)** — no spend before revenue; the firm test comes when the product's
+importance justifies it.
+
+**What this changes in D-051** — D-051 said "an external penetration test" before production
+data. From 2026-12-08 the gate before production data is the internal and peer test of
+#1589 (scope of D-051 unchanged, staging and synthetic data only, written authorisation for
+the second tester, no critical or high finding open). The independent test is #1590, with
+its trigger.
+
+**Consequence recorded by po-openrisk** — no public surface may call the launch test
+independent, external or third-party (rule 12); `SECURITY.md` and the claim matrix say
+"internal and peer test" with its date (#1589 criterion 5). A supervised buyer that asks for
+an independent report is a trigger of #1590.
+
+**Not decided here** — the invoicing entity and the hosting budget, raised as **D-136**.
+
+**Overturn by** — the owner commissioning a firm at any time (#1590).
+
+**Raised by** — `/decide` on 2026-12-08, as the consequence of D-125 (b). Spends money:
+owner only.
+
+**Context** — D-051 requires an external penetration test before any production data; its
+scope is fixed (auth and sessions, tenant isolation, file and import endpoints, Helm and
+self-host) but no quote was collected. A paid GA also needs a legal entity that invoices,
+and production hosting with backups (#488, #320). Six weeks remain; a pentest is usually
+booked two to four weeks ahead and runs one to two weeks, plus fix time.
+
+**Options**
+- **A — commission the pentest this week** (collect two quotes, book the earliest slot),
+  confirm the invoicing entity and the hosting budget; GA on 18 January if the report has
+  no open critical or high finding.
+- **B — keep 18 January for the GA, take customers on synthetic data only until the
+  pentest report** (D-051 holds; invoices start after the report).
+- **C — move the hosted GA** to the first date the pentest report allows.
+
+**Recommendation** — **A**, with **B** as the fallback if no slot is available before
+4 January: D-051 is a promise already made to the pilots and cannot be skipped.
+
+**Cost of delay** — Very high. Every week without a booked pentest pushes the date at which
+production data may enter the platform.
+
+**Blocks** — taking production data on the hosted service; #1504 as a GA release; #1090.
+
+### D-134 — Code signing for OpenRisk Desktop installers (#1582) · decided 2026-12-08
+**Decided (owner, 2026-12-08)** — **B for now: no purchase.** Signing (Apple Developer
+Program, Windows signing) is bought later, once the product has revenue.
+
+**Question** — buy code signing so the desktop preview installs without SmartScreen and
+Gatekeeper warnings, or ship unsigned?
+
+**Options** — A: Apple Developer Program (99 USD/year) and Azure Trusted Signing (about
+10 USD/month) or an OV certificate, signed preview on Windows, macOS and Linux. B: no
+purchase, unsigned Linux and Windows preview, no macOS build.
+
+**Consequence** — the 18 January desktop release, if any, is an **unsigned preview** for
+Linux and Windows only, stated in the release notes; no macOS build is published (#1584
+criterion 2, rule 12). The auto-update signature of #1584 does not depend on this purchase.
+
+**Overturn by** — the owner buying signing; #1584 then signs from the next release.
+
+### D-127 — Wave-P0 gates that do not block an open-source launch · raised 2026-11-24, decided 2026-12-08
+**Decided (owner, 2026-12-08)** — **A, as recommended**: #340, #351, #346 and #232 do not
+block 18 January and keep `priority:P1-high` (the wave-family P0 was already retired by
+D-128, so no label changes). Each carries a comment naming this decision.
+
+**Rationale (owner)** — the date does not move (option B was "keep them P0 and move the
+date").
+
+**Note** — the recommendation assumed D-125 (a). With D-125 (b) these four are hosted
+hardening gates that the owner chose to ship without; they stay on the board right after
+the launch, and no public claim covers them (rule 12).
+
+**Overturn by** — relabelling the four issues; cheap.
+
+**Raised by** — `/plan-milestone`. The meaning of the wave-family `priority:P0` (D-003,
+"blocks the launch") changes by owner decision only.
+
+**Context** — #340 (enterprise-scale benchmarks: 10 tenants, 500k evidence records),
+#351 (real mobile and WebKit E2E), #346 (alert rules fired on a real Prometheus stack)
+and #232 (WCAG 2.1 gate, subsumed by #339) carry `priority:P0`. Under D-125 (a) they gate
+the hosted GA, not the open-source v1.1.0. Wave 7 holds 134 issues; only the launch keepers
+left it.
+
+**Options**
+- **A — move the four to `priority:P1`**, comment "hosted-GA gate, D-125/D-127" on each,
+  keep Wave 7 as the post-launch polish bucket.
+- **B — keep them P0 and move the date.**
+
+**Recommendation** — **A.** No `tier:` label changes in either option.
+
+**Cost of delay** — Medium. The board keeps ordering work that does not ship on 18 January.
+
+**Blocks** — the label change on #340, #351, #346, #232 (not applied).
+
+### D-126 — Signing key of the sealed audit pack (#489) · raised 2026-11-24, decided 2026-12-08
+**Decided (owner, 2026-12-08)** — **A, as recommended**: a per-instance Ed25519 key generated
+at install, the public key published by the instance, a standalone offline verifier, Go
+standard library only (`crypto/ed25519`). Two stages: export plus a SHA-256 manifest first,
+signature second. If stage 2 misses 9 January, the release ships with the manifest only and
+the claim matrix says so (rule 12).
+
+**Rationale** — no spend, no new dependency, and a third party can verify a pack without
+reaching our infrastructure.
+
+**Overturn by** — before #489 stage 2 merges; after that, a key-format migration and an ADR.
+
+**Raised by** — tech-lead sequencing review. Crypto design: agents may decide it under
+D-089 with an ADR; it is listed here so the owner can overturn it.
+
+**Context** — #489 (sealed audit pack) is on the launch critical path and asks for a
+detached signature. The repository has no signing-key infrastructure: no Ed25519 or ECDSA
+signer outside `internal/auth/token.go`. Undecided: whose key signs, how a self-hoster
+generates and rotates it, how a third party verifies a pack offline.
+
+**Options**
+- **A — per-instance Ed25519 key generated at install**, public key published by the
+  instance, standalone offline verifier script. Go standard library only (`crypto/ed25519`).
+- **B — operator-supplied key** only.
+- **C — hosted signing service.** Costs money; escalation required.
+
+**Recommendation** — **A**, shipped in two stages: export plus a SHA-256 manifest first,
+signature second. If stage 2 misses 9 January, v1.1.0 ships with the manifest only and the
+claim matrix says so (rule 12).
+
+**Cost of delay** — High. #489 is on the critical path; it must be refined by 28 November.
+
+**Blocks** — #489 stage 2.
+
+### D-125 — What 18 January 2027 is · raised 2026-11-24, decided 2026-12-08
+**Decided (owner, 2026-12-08)** — **(b): 18 January 2027 is the hosted, paid GA**, against
+the recommendation (a).
+
+**Rationale (owner)** — the launch is a commercial one, not only an open-source release.
+
+**Consequence recorded by po-openrisk** — D-051 says an external penetration test happens
+before any production data enters the platform; a paid hosted GA takes production data. The
+pentest, the legal entity that invoices, and the hosting spend are therefore launch
+prerequisites. They spend money and are raised as **D-135** under Open. #1504 (v1.1.0 stable)
+and #1090 (announce kit) are planned against a hosted GA.
+
+**Overturn by** — choosing (a) before the announcement; nothing public depends on it yet.
+
+**Raised by** — `/plan-milestone`. The GA date is the owner's (D-054 asked for it and
+never received it).
+
+**Context** — D-054 proposed 18 January as the GA. A paid hosted GA needs the external
+penetration test of D-051, which has not been quoted yet, and a legal entity to invoice.
+
+**Options**
+- **(a) 18 January = open-source v1.1.0 stable + Design Partner pilots on synthetic data
+  (D-051).** Hosted paid GA in Q2 2027, after the pentest.
+- **(b) 18 January = hosted paid GA.**
+
+**Recommendation** — **(a).**
+
+**Cost of delay** — Medium. The pilots (#494) and the announce kit (#1090) are organised
+around a date.
+
+**Blocks** — #1504 (v1.1.0 stable cut), #1090.
+
+### D-124 — Launch scope: reverse D-054 to option A · raised 2026-11-24, decided 2026-12-08
+**Decided (owner, 2026-12-08)** — **C: keep every release train in scope**, against the
+recommendation A. D-054 stands. Nothing moves out of `v1.0 — Launch` and no train is cut.
+
+**Rationale (owner)** — the launch keeps its full promise; the board orders the work, the
+owner accepts that trains may be partly done on 18 January.
+
+**Consequence recorded by po-openrisk** — the measured load (about 92 PR-equivalents
+against 90–110 of capacity, before the buffer weeks) does not fit; under rule 12 anything
+unfinished on 18 January is not announced as shipped. The critical path #1450 → #489 →
+#488/#233 keeps first place on the board (#815).
+
+**Overturn by** — `gh issue edit <n> --milestone "<train>"` on the issues A would cut.
+
+**Raised by** — `/plan-milestone` for `v1.0 — Launch` (milestone #21), po-openrisk with
+tech-lead on sequencing. Reversing an owner decision is the owner's call.
+
+**Context** — D-054 kept every release train in scope for January, against the
+recommendation (A). On 2026-11-24, 7.5 weeks remain. 498 issues are open; about 240 are
+created and 120 closed per month. Most of the Evidence Fabric engine already merged
+(#553, #554, #555 slices 1–2, #811, #809, #487). The milestone holds 51 issues (about
+92 PR-equivalents) against an estimated 90–110 of launch capacity.
+
+**Options**
+- **A — Trust + canonical-model GRC slice + Evidence Fabric.** Releases 1.3, 1.5, 1.6 and
+  the vision issues come after the launch. Cut from the launch, kept in Release 1.4:
+  #556 and the pack-upgrade chain #1484/#1487–#1489 (L+, plus licence clearance of ISO and
+  SOC 2 text, #1479), #1451, #1456.
+- **C — keep every train** (D-054 as decided). Does not fit; none of the trains finishes.
+
+**Recommendation** — **A.** It is the path tech-lead measured as fitting:
+#1450 → #489 → #488/#233 on the release candidate, about 2–2.5 sprints.
+
+**Cost of delay** — High. Every week raises the risk that v1.1.0 ships without the install
+and audit proofs a pilot tests first.
+
+**Blocks** — nothing already applied is lost if overturned: issues moved into #21 go back
+to their train with `gh issue edit <n> --milestone "<train>"`.
+
+### D-133 — Remove the legacy SSE endpoints in the next release, not "1.2.0" (#527) · decided 2026-12-02
+**Decided (agent, 2026-12-02)** — #527.
+
+**Question** — #347 announced the removal of `/mitigations/events`, `/scanner/events` and
+`/reports/{id}/progress` "in 1.2.0" in `docs/API_REFERENCE.md`, while the endpoints put
+`Sunset: Wed, 02 Dec 2026` on the wire. The date has come, but the next planned release is
+1.1.0 stable (D-125), not 1.2.0. Remove now, or wait for a 1.2.0?
+
+**Options** — (a) remove now, so the first release after the sunset date drops them;
+(b) keep them until a 1.2.0 is cut.
+
+**Choice** — (a). RFC 8594 makes the `Sunset` header the machine-readable promise, and it
+named a date, not a version; "1.2.0" was the release expected on that date. Only
+pre-releases (1.1.0-rc.4 to rc.9) ever served the endpoints, and no stable release
+did. No consumer was reported on #347, and none exists in the repository.
+`/mitigations/events` is the only route that took an access token in a URL; keeping
+it past its own sunset keeps that exposure for nothing. The scan and report successors
+are polling. Push for those would come from `scan.*` and `report.*` realtime events, not
+from restoring the routes.
+
+**Overturn by** — reverting the #527 PR before 1.1.0 is tagged.
+
+### D-131 — Ownership of body-addressed references and parent-addressed reads (#1520) · decided 2026-11-27
+**Decided (agent, 2026-11-27)** — #1520, closes RR-02 and RR-12 of the D-130 register.
+
+**Questions** — (1) does the workflow approver check also cover `PUT`; (2) what a
+deactivated approver and a foreign or unknown approver answer; (3) which answer a
+malformed id gets next to a foreign or unknown one; (4) which approval `entity_id`
+types are validated.
+
+**Options and choice**
+1. `POST /governance/workflows` only, **or** `POST` and `PUT /governance/workflows/:id`.
+   **Chose both**: a caller could otherwise create a clean workflow and then `PUT` a
+   foreign approver, and RR-12 would not be closed. `PUT` checks only when the call
+   supplies `steps`, so renaming a workflow does not fail on a member who left.
+2. Approver with no member row in the caller's tenant: **404** (`user not found`, the
+   same for a foreign and an unknown id). A deactivated member: **validation error**,
+   as in delegations (`delegation_usecases.go`). The audit-log read route differs on
+   purpose: a deactivated or removed member keeps 200 there, because auditors need the
+   history that member left.
+3. A value that is not a UUID (`risk_ids`, `approver_user_ids`, `framework_id`, a typed
+   `entity_id`) is a **validation error**. A well-formed id that is foreign or unknown is
+   **404**, with an identical status and body, so neither is an existence oracle.
+4. Validate `risk_acceptance` (risks) and `compliance_control` (controls), both through
+   the tenant-scoped finder. `security_exception`, `policy`, `access_request` and `vendor`
+   stay **opaque labels**: no owning table or domain entity exists for them and no code
+   reads `ApprovalRequest.EntityID` to join anything. An empty `entity_id` stays
+   accepted. Adding an owning table later means adding the type to `checkEntity`.
+
+**Reason** — a dangling foreign reference is one unscoped join from a leak (the
+`category_id` leak fixed in #1319 worked that way). The check goes where the id enters,
+before any write, so a refused request stores nothing. The use cases fail closed when a
+lookup is not wired, instead of skipping the check.
+
+**Not done here** — risk ids stored on incidents before this change, the postmortem
+`firstRiskID` path that reads one, and `asset_ids` on `POST /incidents`.
+
+### D-130 — Sign-off on the launch security test report and its residual-risk register · decided 2026-11-27
+**Decided (owner, 2026-11-27)** — option **B+**: the register is signed for v1.0 on
+condition that these close before the launch:
+- RR-SCA-1, the reachable Go standard-library advisories (#1207, bump to go1.26.11);
+- RR-03, the 17 `/rbac` routes the suite cannot reach (#1518);
+- RR-12, foreign body-addressed references stored as is (#1520);
+- #1521, every route that takes an id probed by the cross-tenant suite (RR-01, RR-04,
+  RR-05, RR-06, RR-08, RR-09 and RR-SCOPE-1 brought to zero). The owner asked for
+  every route to be tested. RR-04 and RR-09 are routes broken for every caller. Their
+  repair is tracked in #1169 and #1519, and #1521's AC1 requires it (there, or in
+  #1521 itself), so #1521 cannot close while they remain.
+
+Every other row is accepted until its issue lands, or for the reason it states.
+
+**Context** — `docs/security/SECURITY_TEST_REPORT.md`, at base `ae28a16f`, records:
+- the live cross-tenant suite: 505 routes; 272 probed on Postgres; 176 route exemptions
+  (66 with no id to name, 110 untested against a register row) plus 4 groups exempted
+  as a whole; 57 auto-exempt;
+- gosec, govulncheck, npm audit, and a ZAP baseline on a live stack.
+
+Eight findings were fixed in #1319 (F1 to F8). F1, F2, F3 and F6 are cross-tenant leaks
+with private advisories (GHSA-m6gp-q4m7-27c6, GHSA-3x9h-57v5-w5q3, GHSA-39cg-g3rv-985p).
+The register has 19 rows.
+
+**Options** — A: sign as is. B: sign on condition that RR-SCA-1, RR-03 and RR-12 close.
+B+: B plus #1521. C: refuse.
+
+**Reason** — RR-SCA-1 is a reachable crash and a one-line bump. RR-03 and #1521 cover
+the routes the suite cannot see yet, and an unseen route is where the eight findings
+came from. RR-12 has the shape of F2.
+
+**Blocks** — closing #229 waits for the four conditions.
+
+**Status (agent, 2026-11-27)** — RR-03 closed by #1518: registration now writes the
+`tenants` row and the root's `user_tenants` row (Admin) in its transaction, and the 17
+`/rbac` routes are in the live suite (15 probes, `POST /rbac/roles` exempt as having
+no id to name, `DELETE /rbac/tenants/:tenant_id` exempt under the new RR-15: the
+handlers ignore the path id). Three conditions remain: RR-SCA-1 (#1207), RR-12
+(#1520) and #1521. The decision text above is unchanged. The counts in Context are the
+report's at base `ae28a16f`; the report holds the current ones.
+
+### D-129 — Cross-tenant suite pass criterion, test-only limits, and Immutable request strings · decided 2026-11-26
+**Decided (agent, 2026-11-26)** — #1319, design by tech-lead.
+
+**Questions** — (1) what counts as a pass for a cross-tenant probe; (2) may the suite
+relax production settings to run; (3) how to close the fasthttp aliasing class found
+by the suite.
+
+**Options and choice**
+1. Status only (404/403), **or** status plus a positive control (B's token must
+   succeed on the same request), oracle equality (B's id answers as a random UUID),
+   unchanged-object check, canary echo check and a clean tenant-guard log.
+   **Chose the second**: a status-only probe passes vacuously when the route is
+   broken for everyone. A 400 or 422 passes only when the probe allows it, with a
+   register row.
+2. Run on production limits, **or** raise the per-IP and per-tenant per-minute limits
+   to 100000 and disable the auth limiters for the suite job only. **Chose the
+   second**: about 1.5k requests from one IP would be throttled. The tenant guard
+   stays on `enforce` and the MFA policy is the production one: nothing the suite
+   tests is relaxed.
+3. Copy with `strings.Clone` at each site that keeps a request string, **or** set
+   `Immutable: true` on the Fiber app. **Chose `Immutable`**: the suite caught one
+   such site (the scoring-config store) and once saw a foreign canary echo. Finding
+   every other site by reading is not reliable. The cost is a few allocations per
+   request. **Not measured:** no before/after benchmark of the hot path was taken.
+   If one is ever needed, the per-request cost can be bought back by reverting to
+   `strings.Clone` at sites found by reading, at the risk this decision avoids.
+
+**Reason** — the launch gate needs evidence that cannot pass on its own, and a fix
+for a class of bug, not one instance of it.
+
+### D-128 — One label family: the wave labels are retired · decided 2026-11-24
+**Decided (owner, 2026-11-24)** — supersedes D-003 ("keep both"). Implemented by #1508.
+
+**Context** — D-003 made every issue carry two label families, the wave family and the
+CLAUDE.md table. On 2026-11-24, 207 open issues carried a wave priority (109 of them
+with no taxonomy priority), 13 carried `type:hardening`, 46 carried only a wave `area:`,
+and five open issues were `priority:P0` and `priority:P1-high` at once (#229, #232,
+#233, #340, #346). Nobody could say which one counted.
+
+**Options**
+- **A — keep both** (D-003 as decided).
+- **B — one family, the CLAUDE.md table**, migrate every issue, retire the wave labels.
+
+**Choice** — **B.** Mapping applied to every issue, open and closed:
+- `priority:P1` → `P1-high`, `P2` → `P2-medium`, `P3` → `P3-low`.
+- `priority:P0` → `P1-high`. The wave P0 meant "blocks the launch"; `P0-critical` means
+  "production broken or exposed — work now" and would have sent GTM chores (#491–#494)
+  and WCAG gates (#339) to the top of every brief.
+- When an issue already carried a taxonomy label, it is kept and the wave label dropped.
+- `type:hardening` is dropped when another `type:` is present; otherwise one type was
+  chosen per issue (15 issues).
+- A wave `area:` is dropped when a taxonomy `area:` is present; otherwise the area of
+  the issue's main layer was chosen (59 issues, mostly epics in `tier:5-deferred`;
+  refinement may correct them).
+
+The retired labels stay in the repository (AGENT_RULES 7.2), described
+`RETIRED (D-128) — use …`. `scripts/ready/check.mjs` accepts only table values, and
+`scripts/board/derive.mjs` no longer reads the bare `priority:P[0-3]`. The original
+labels of the 387 changed issues are posted on #1508.
+
+### D-123 — Crosswalk unique index also holds the two control ids · decided 2026-11-20
+**Decided (agent, 2026-11-20)** — for #1483, under D-089. ADR 0013 D4 to amend (the ADR is on PR #1482).
+**Question** — ADR 0013 D4 puts a partial unique index `(tenant_id, pack_key, pack_item_key) WHERE pack_key <> ''` on
+`control_crosswalks`. Nothing prevents one tenant from importing a catalogue into two of its frameworks, which gives two
+links the same `pack_item_key`; the second import would be refused.
+**Options** — (a) keep the ADR index and skip a link whose `pack_item_key` already exists: the second framework silently
+loses its links. (b) Extend the index to `(tenant_id, pack_key, pack_item_key, source_control_id, target_control_id)
+WHERE pack_key <> ''`: still leads on `tenant_id`, still covers deleted rows, one row per control pair. (c) Forbid two
+frameworks with the same `catalog_key` per tenant: changes existing behaviour, and a unique constraint could fail on
+tenants that already hold duplicates, which is not expand-only.
+**Choice** — B, index `ux_control_crosswalks_pack_item` in migration 0091.
+**Reason** — (a) loses data without a word; (c) changes behaviour and can fail a migration. (b) keeps the guarantees the
+index exists for (tenant-first, deleted rows included) and refuses only a true duplicate of the same pair.
+**Link tombstone** — a soft-deleted link blocks re-creation only when it carries provenance (`pack_key = 'crosswalks'`, same
+`pack_item_key`, same control pair). A deleted manual link does not, as for controls; a live link of any origin still blocks
+a duplicate. The manual creation path is unchanged.
+
+### D-122 — Pack base hash: 64 hex characters, the hash-rule version is part of the hashed input · decided 2026-11-20
+**Decided (agent, 2026-11-20)** — for #1483, under D-089. ADR 0013 D4 wording to amend (the ADR is on PR #1482, not on develop yet).
+**Question** — ADR 0013 D4 says `pack_base_hash char(64)` is "SHA-256 of the canonical JSON of `pack_base`, prefixed by a
+hash-rule version". A prefix cannot fit in 64 hex characters, and #1483 criterion 1 requires 64 hex characters.
+**Options** — (A) widen the column and store `v1:<hex>`; (B) keep `char(64)` and put the rule version in the hashed input.
+**Choice** — B. The stored value is the lowercase hex SHA-256 of `"openrisk-pack-base/v1\n" + canonicalJSON(pack_base)`.
+Canonical JSON is `encoding/json` over the decoded document: object keys sorted, no insignificant whitespace, no HTML
+escaping (`pkg/compliance/provenance.go`, `PackBaseHashRule`, `HashPackBase`). The hash is always taken from a decoded
+document, never from the bytes Postgres `jsonb` returns, because `jsonb` reorders keys and adds spaces.
+**Reason** — the column stays the shape the ADR and the migration fix; a future rule `v2` recomputes from the stored
+`pack_base`, which every row carries in full, so no information is lost by keeping the version out of the stored value.
+**Also recorded** — (1) the catalogue content versions live in the hand-written `pkg/compliance/catalog_content.go`, applied
+by `register`, because three catalogue files are generated by `cmd/catalogsync` and a field written there would vanish at
+regeneration. (2) The crosswalk unique index is decided in D-123.
+
+### D-121 — Content packs (#1477): manifest, edition vs content version, provenance, upgrade merge rules, ISO 27001 editions · decided 2026-11-20
+**Decided (agent: tech-lead, 2026-11-20)** — for #1477, under D-089. The rules are ADR 0013. No code, no migration, nothing irreversible, nothing that spends money.
+**Question** — What is a content pack, how is its version identified against the standard's edition, what is recorded on imported rows, what does an upgrade do to added, changed, removed and tenant-edited content, and are ISO 27001:2013 and :2022 one pack or two?
+**Options** — Format: (A) Go `Catalog` extended, (B) YAML/JSON pack files, (C) a new `Pack` type wrapping `Catalog`. Upgrade: (D) upstream overwrites, (E) never update existing rows (today), (F) field-level three-way merge against a stored base snapshot, conflicts left as the tenant has them. Editions: (G) one pack, two versions; (H) two packs, edition in the key.
+**Choice** — A, F, H.
+1. The pack is `pkg/compliance.Catalog`, extended; the manifest is its fields. Eight content kinds: requirements and controls required, mappings, risks, questionnaires, evidence expectations, assessment templates optional and imported per tenant with `tenant_id NOT NULL`; report templates optional and pack-resident (no row). Evidence expectations attach to the tenant's imported control (answers #1480 question 3).
+2. `Catalog.Version` stays the edition (#1478's `catalog_version`). A new semver `Catalog.ContentVersion` is our content revision, stored as `compliance_frameworks.catalog_content_version`; a separate `CrosswalksVersion` is stored as `compliance_frameworks.catalog_crosswalks_version`, and a crosswalks-only bump makes an upgrade available. ADR 0008's catalogue `source_version` is the content version (pointer added in ADR 0008).
+3. Every pack-written row carries `pack_key`, `pack_item_key`, `pack_version`, `pack_base` (snapshot of pack-managed fields), `pack_base_hash`, `pack_retired_in`, `pack_reverted_by`, expand-only, under a partial unique index leading on `tenant_id`, written only by the pack use case and absent from every input DTO. Legacy rows are matched by reference code on first upgrade, deleted ones included, never backfilled at boot, never overwritten when they differ, and a legacy row the tenant deleted stays deleted.
+4. Upgrade: added inserted; changed upstream applied where the tenant did not edit; tenant edits kept; same field changed on both sides is an open conflict left as the tenant has it; removed upstream is retired, never deleted, status and evidence untouched; tenant-deleted rows are not re-created, while rows a revert soft-deleted (marked `pack_reverted_by`, also on the split `controls` row, which a revert touches only when no chain row hangs off it) are restored on re-apply; the undone upgrade carries `reverted_by_upgrade_id`. Preview before apply, persisted report (counts on the upgrade, lines in append-only items), one transaction for the whole apply with the framework and its crosswalk-paired frameworks locked in id order and conditional row writes, revert of the latest non-reverted upgrade from stored before-images, same versions re-import writes nothing. Permissions: `compliance:frameworks:create` to apply, plus the caller's own key for every other module written (`risks:create`, `vendors:manage`, `compliance:controls:delete` for a revert); a missing key skips that kind, which stays pending in `compliance_frameworks.catalog_pending_kinds` until a permitted caller applies it; revert and resolution check the module's update or delete key.
+5. `Review` gains `ContentVersion`; content past the reviewed version shows `unreviewed` (D-120).
+6. ISO 27001:2013 and :2022 are two packs: edition moves are #325 migrations along crosswalks, never upgrades.
+**Reason** — B adds a dependency or loses the typed catalogue tests; C renames every caller for nothing. D destroys tenant work (#556 criterion 4); E leaves known-wrong citations in audit files; F is the only option where a tenant keeps its wording and still receives an upstream citation fix on the same row. G would turn an upgrade into an edition migration keyed on reference codes that the 2022 edition renumbered, and `CrosswalksBetween` refuses a self-crosswalk, so edition-to-edition mappings (#325) need two keys. Score Engine and SmartScore are untouched; no new dependency.
+**Overturn** — amend ADR 0013 before the first follow-up ("pack content version, changelog and per-row provenance", to open) merges; after that, any change to D4 columns is a new expand-only migration.
+
+### D-120 — Catalogues without a review sign-off: review them, or show "not reviewed" at import · decided 2026-11-18
+**Decided (agent: po-openrisk, 2026-11-18)** — for #1190, under D-089.
+**Question** — 17 catalogues are `Available: true`, and the contract in `backend/pkg/compliance/catalog.go` says
+that flag means a compliance-competent reviewer verified the content. No record of any review exists in the
+repository. Do we review all of them first, or ship an honest visible state?
+**Options** — (A) review every catalogue before anything else; (B) keep them importable, record a review status
+per catalogue, show "not reviewed" at import; (C) flip `Available` to false for every unreviewed catalogue.
+**Choice** — B.
+1. `Catalog` gets a `Review` block with `Status` (`unreviewed` | `structure_reviewed` | `reviewed`), and for any
+   status other than `unreviewed`: date, reviewer, source documents, URL, and written gaps. `Available` keeps one
+   meaning: importable. Its doc comment is rewritten so it no longer promises a review.
+2. All 17 catalogues start `unreviewed`. No sign-off is written without a committed review record (#1469),
+   because inventing a reviewer or date breaks Rule 12.
+3. A test fails when `Available: true` and `Status` is empty, or when a non-`unreviewed` status lacks a field.
+4. The picker shows the status and asks one confirmation for non-`reviewed` catalogues (#1468).
+**Reason** — A is not an agent's call to make: it needs a human legal reviewer and cannot be scheduled.
+C removes 13 catalogues from tenants who rely on them, breaks crosswalk coverage and contradicts claim C-005,
+for no gain in honesty that a visible state does not give. B is reversible and spends nothing.
+**Overturn** — change a status in the catalogue file; or set `Available: false` for one key.
+
+### D-119 — Control status engine (#555): vocabulary, precedence, freshness windows, budget, cache, triggers, score readers · decided 2026-11-18
+**Decided (agent, 2026-11-18)** — tech-lead design gate of #555, D-089, on top of ADR 0008 D4/D6, D-108 Q4/Q6, D-113 and D-118. The rules are ADR 0012. Nothing irreversible and nothing that spends money. The one new table is additive and expand-only. The owner may overturn any point.
+
+1. **Vocabulary.** Options: #555's four values, or four plus `not_applicable`. **Chosen: five**, `pass` · `fail` · `insufficient_evidence` · `exception_active` · `not_applicable`. Reason: an out-of-scope control otherwise reads `insufficient_evidence` forever, and ADR 0003 already excludes `not_applicable` from both sums.
+2. **Precedence.** Not live in the tenant: ErrNotFound. `not_applicable` first. Underlying status: any in-scope test whose latest result is `fail` (any age) gives `fail`. Otherwise, if at least one test exists and every one is a supported fresh pass, `pass`. Otherwise `insufficient_evidence`. An exception `ActiveAt(now)` turns a non-pass into `exception_active`. It never turns into `pass`, and it never hides a `pass`. An expired, revoked or not-started exception is not credited. The underlying status is always returned. Options rejected: an active exception overriding a pass (hides the truth); a stale fail decaying to unknown (loses a known failure).
+3. **What a pass needs.** The latest result, by D-118's order, must be `pass` and fresh. A `user_entered` result, which is every HTTP result today, must also carry at least one fresh covering evidence on that same result. Covering means accepted, unexpired, and for a file, hashed (D-118 point 8). Options: any pass counts, or a pass needs evidence. **Chosen: needs evidence when a person typed it.** Reason: #555's auditor persona, "computed, not asserted". Control-level (transitional) evidence feeds freshness and sources and never makes a pass. Stated consequence: legacy split controls read `insufficient_evidence` until they have a test.
+4. **Freshness window.** Options: per control, per test, a tenant default, or a platform default. **Chosen:** the test's `cadence` for its latest result and for the evidence on that result, with `P90D` when the test has no cadence. Control-level evidence gets `P365D`. The grace is a tenth of the window. `observed_at` later than now + 5 min is not fresh. There is no tenant override in this slice: it needs a settings field, UI and its own tenant-isolation review, and the defaults are constants in one file. The percentage is fresh signals over counted signals. Rejected evidence is excluded from both, and there is 0 % with 0 counted.
+5. **Budget (criterion 5).** **Kept as written:** one control computed in at most 5 queries, and p95 under 150 ms. The number of queries is asserted in CI by a GORM callback counter, on SQLite and on Postgres when `DATABASE_URL` is set. The p95 comes from a Postgres test over the dev seed plus a heavy fixture control (5 implementations × 4 tests × 50 results, 40 evidences, 3 exceptions, 10 risk edges), 200 runs, p50/p95 printed. It asserts the number only with `OPENRISK_PERF=1`, so it cannot become a flaky CI gate, and the run is pasted on the issue. The recompute count is asserted in CI: one evidence write covering 2 of 100 controls recomputes exactly those 2.
+6. **Cache.** Options: no cache, a cache read by the endpoint, or a cache written by the engine and not read by users. **Chosen: the last.** The endpoint computes live in one read-only snapshot. `control_status_evaluations` has the primary key `(tenant_id, control_id)` and `tenant_id uuid NOT NULL`. It is registered in `security/isolation/tables.go`, has no route and no DTO, and is declared both in a new expand-only SQL migration (0089; #1456, still needs-refinement, takes the next free number) and in the GORM model, with the same checks, so a DB_HOST boot builds the same table. There is no backfill: the worker fills it cold.
+7. **Trigger.** Options: a synchronous recompute in the writer, a post-commit hook, the realtime outbox, or a stale mark in the writer's transaction. **Chosen: the stale mark.** Reason: one `UPDATE` per write, and it cannot be separated from its commit. A deleting write marks before it removes the edges it resolves through. The worker claims stale rows, due rows (`next_change_at <= now`) and cold controls through `tenantguard.CrossTenant` with a stated reason, the `ListExpiring` precedent. It clears `stale` on claim, recomputes through the tenant-scoped loader with the row's own `tenant_id`, and upserts guarded by `evaluated_at`. The claim leases the rows it takes (`next_change_at` = claim instant + 5 minutes, so a crash is retried and two replicas do not share a row) and creates a placeholder row for a control with no row (`evaluated_at` = epoch means never computed), so a write during the computation has a row to mark; a write committing while that insert is uncommitted finds none (cache only, milliseconds wide). A mark locks its rows in `control_id` order, and the boot reconciler is a known unmarked writer, tracked in a follow-up.
+8. **Score readers (D-108 Q6).** **Chosen: a separate issue, #1465** (`status:needs-refinement`). Reason: re-pointing moves `ResidualRisk` and SmartScore, which #555's Scope OUT freezes. Point 3 would also drop every legacy tenant's coverage on upgrade without a transition rule, and that rule is a formula decision needing its own ADR. D-108 Q4's reconciliation of `compliance_controls.status` with `declared_status` moves there too.
+9. **Route.** `GET /compliance/internal-controls/:controlId/status` with `compliance:controls:read`. The use case checks again, and a missing tenant is 401 through `Caller.authorize`. An exact isolation registry entry is added. There is no POST: a read is already a recompute. Criterion 6's "triggers a recompute" is proven by a tenant-B write leaving tenant A's row untouched.
+
+**Reversible** — the route is one line. The table has no reader outside the engine and can be dropped. The windows and the pass rule are constants and one function.
+
+### D-118 — Control test results API (#1416): routes, executed_by, observed_at, evidence on a result, evidence integrity in coverage · decided 2026-11-17
+**Decided (agent, 2026-11-17)**, for #1416 (#553 slice S5), D-089, on top of D-108, D-115, D-116 and D-117. Nothing irreversible, nothing that spends money, no migration (the tables are 0086's). The owner may overturn any of them.
+
+1. **Routes.** D-108 Q10 as written, plus one read for "last tested": `POST /compliance/tests/:testId/results` (201), `GET /compliance/tests/:testId/results` (newest first), `GET /compliance/tests/:testId/results/latest`, `POST /compliance/tests/:testId/results/:resultId/evidence` (201 when the edge is created; 200 with the stored edge, not the new one, when the pair already exists, and no second audit entry). A `GET .../results/:resultId` and `GET .../results/:resultId/evidence` are added only if AC1's read-back needs them. No PATCH, PUT or DELETE under results (D-108 "Also decided"). `results/latest` is registered before any `results/:resultId` route. Permissions are D-108 Q9's: read `compliance:controls:read`, record `compliance:controls:update`, attach `compliance:evidences:create`; the use cases check again. Every read and write resolves the parent chain (test, implementation, control) live in the tenant (D-117 point 2). **Latest with no result:** 404 with the stable code `control_test.no_result`, distinct from the 404 of an unknown test, so a client tells "never run" from "no such test". Options were 200 with a null body (an untyped top-level null in the generated client) or 204 (no body to read the code from).
+2. **Order.** The results list and "latest" order by `observed_at DESC, recorded_at DESC, id DESC`: "last tested" is when the test ran against the world, ADR 0008 D4's freshness rule, not when it was typed in. A canonical `ControlTest` projection, when one carries `results`, keeps D6's order (`recorded_at` ascending, newest last), which `ControlTest.Validate` checks. No `DISTINCT ON`; `ORDER BY ... LIMIT 1`, so the SQLite suite runs too.
+3. **`executed_by`.** The body is flat: `outcome`, `observed_at`, `note`, optional `executed_by` (a user id). Omitted, it is the caller. Another user is accepted only as a member of the caller's tenant (`OwnerValidator`), else ErrValidation. The kinds `system` and `vendor_contact` are not settable over HTTP. `provenance.actor` is always the session user, so a result recorded on behalf of someone else still says who typed it.
+4. **`observed_at`.** Required (ErrValidation when missing, D4). Normalised to UTC (A8). More than 5 minutes after the server clock is ErrValidation: a test cannot have run in the future, and the margin absorbs client clock skew. No lower bound: recording an old run is legitimate, and D4 judges freshness on `observed_at`, so it cannot make a control look tested today.
+5. **Note.** Optional, capped at 10000 runes in the use case (`checkLongText`, as D-117 point 7).
+6. **Attaching evidence.** The evidence must resolve `WHERE id = ? AND tenant_id = ? AND deleted_at IS NULL`, and the result must be a result of this test in this tenant (`control_test_results WHERE tenant_id = ? AND test_id = ? AND id = ?`); any miss, including another tenant's evidence or another test's result, is ErrNotFound (404). Review status and expiry are not checked at write: the coverage probe decides what counts, at the instant it is asked. The edge is `ControlTest --evidenced_by--> Evidence`, qualifier = the result id (D-108 Q15, A9), one row per (result, artifact).
+7. **Envelope and ids.** As D-117 point 6: id, tenant, source (`openrisk_user`), confidence (0.70) and provenance (`manual_entry` by the session user) are set by the server, and the DTOs have no field for them. A manual result's `source_id` is its own id (unique `(tenant_id, test_id, source, source_id)`); the edge's `source_id` is the edge's own id, the `appliesToEdge` pattern. The edge is idempotent on D5's key, not on `source_id`. Audit: each write appends its `audit_events` row on its transaction, `entity_type` `control_test_result` and `entity_id` the result id for both the record and the attach (the attach entry names the evidence and the edge, as `link_requirement` audits on its from-side owner), and the handler calls `markJournaled` (D-116 point 8).
+8. **Evidence integrity in coverage** (carried by the owner from the devsecops review of #1414). Question: `evidence_required` (D-108 Q16, D-116 point 6) counts live, accepted, unexpired evidence; tampered files (detected only at download, D-115) and legacy files never hashed (pre-#554, no backfill by D-115) both still count. Options: (a) persist an integrity verdict written by the download path on a hash mismatch and exclude it; (b) require `content_hash <> ''` for file-backed evidence in the probe; neither alone covers both cases. **Chosen: both, split by where each belongs.**
+   - **(b) lands in #1416, in the control-chain probe only.** `hasLiveEvidence` adds `AND (ev.file_ref = '' OR ev.content_hash <> '')`, which is exactly "not `unhashed`" in `Evidence.DeriveIntegrity`: a link or a statement still counts, a file counts only with a hash. This amends D-108 Q16 and D-116 point 6, which said the probe is the predicate `GetControlByID` uses: the probe is now stricter. Reason: this is the slice that gives user-created controls their first `evidenced_by` path, so from here a file with no integrity anchor would let a person claim `implemented` on proof nobody can verify, which is ADR 0008 D4's "an absent signal never reads as a good one". The probe gates a declared-status transition only; it feeds no score and no dashboard, so no number moves (criterion 11 of #553 holds) and an already implemented control is never blocked on re-save. The refusal keeps the code `evidence_required`. As implemented, the body's `error` stays that code (every `internal_control.*` answer carries its code there and the existing tests assert it), so the sentence "a file must carry an integrity hash" lives in `docs/openapi.yaml` (create, update and the attach route), not in the response text. The same probe also counts a test-level `evidenced_by` edge only when its qualifier is a result of that test, in the tenant, with outcome `pass`: evidence attached to a `fail` or `inconclusive` result does not unlock `implemented`, and a test-level edge with no qualifier counts for nothing (none can be written: D5 requires the qualifier and the mirror and reconciler write control-level edges only). Added after the devsecops review of #1416. The remedy for a legacy file is to upload it again, which hashes it; a backfill stays refused (D-115). The legacy predicates (`gorm_compliance_repository.go`, `coveringPredicate`, `gorm_posture_repository.go`) are not changed here: the posture one feeds the ADR 0003 residual, a score reader that moves only with #555 (D-108 Q4).
+   - **(a) is #1456** (`status:needs-refinement`): an additive verdict column (migration 0089 plus its `prepare.go` mirror), written by `Service.Download` on a mismatch with the tenant in the WHERE, excluded by the probe, by `Evidence.Covers` and by `coveringPredicate`, and exposed as `integrity: failed`. Reason it is not in #1416: it is a migration, a write on the evidence read path and a change to four shared coverage predicates, in the evidence module, none of it in #1416's results scope or its ~1,100-line estimate; and detection still waits for a download, so its sweep question (#380) needs refinement first. Until #1456 ships, a file whose hash mismatch was already detected still counts in the probe; that residual is stated, not hidden.
+
+**Reversible** — routes and permissions are one line each in `main.go`; point 8's probe clause is one line in `hasLiveEvidence` and can be dropped without touching a stored row.
+
+### D-117 — Control implementations and test definitions API (#1415): routes, delete cascade, applies_to targets, audit · decided 2026-11-16
+**Decided (agent, 2026-11-16)**, for #1415 (#553 slice S4), D-089, on top of D-108 and D-116. Nothing irreversible, nothing that spends money, no migration (the tables are 0086's). The owner may overturn any of them.
+
+1. **Routes.** D-108 Q10 as written: `GET|POST /compliance/internal-controls/:controlId/implementations`, `GET|PATCH|DELETE /compliance/implementations/:implementationId`, `GET|POST /compliance/implementations/:implementationId/tests`, `GET|PATCH|DELETE /compliance/tests/:testId`. Permissions are D-108 Q9's, no new key: `compliance:controls:{read,create,update,delete}` by verb, the use cases check again.
+2. **Delete cascade.** Options: hard delete, soft delete of the row only, or soft delete with a cascade. **Chosen, consistent with D-116 point 5:** deleting an implementation is a soft delete (`UPDATE deleted_at` with `tenant_id` in the WHERE) that also soft-deletes its live tests in the same transaction, one `audit_events` entry per row. Its `applies_to` edges are kept (A10.3: an edge is live when both ends are, and every reader joins on the live asset). Deleting a **control** is S3's use case and is not changed, so it does not cascade; instead every implementation and test read and write resolves its parent chain (test, implementation, control) live in the tenant, and a child of a deleted control reads as ErrNotFound. Reason: a test row must not outlive its implementation as a live record for #1416 and #1417 to join on, and S3's delete must not be edited in this slice.
+3. **Replacing targets.** `PATCH` with `applies_to` REPLACES the set; it must not be empty (an update never leaves an implementation without a target, D-108 Q12). Every stored `applies_to` edge the replacement does not want is hard-deleted (A10.3), **including an edge to a soft-deleted asset** that readers no longer see, so a restored asset cannot bring a dropped link back; the repository reads those edges straight from `canonical_edges` with the tenant, and the audit entry's before set lists them. Added ones are resolved in the tenant first; the one `audit_events` entry of the write carries the before and after target sets and `applies_to` in `changed_fields`, which is the journal A10.3 asks for. The row, the edge changes and the entry are one transaction and the implementation row is locked (`FOR UPDATE` on Postgres) so two edits serialise. Creating an implementation locks its control row and creating a test locks its implementation row the same way, so a concurrent delete cannot leave an undeleted orphan child. The cascaded test entries of an implementation delete carry the full test snapshot as their before image.
+4. **Targets are assets only in v1.** The body takes `applies_to: [{type?, id}]`; `type` may be omitted or `Asset`, anything else (System, Service: no model, #1217) is ErrValidation. At most 100 targets, duplicates collapse. The edge triple `applies_to` ControlImplementation to Asset is already in the D5 vocabulary. The shared resolver gains `Asset` (`assets`, soft-deletable, `tenant_id`) and `ControlImplementation`: `WHERE id = ? AND tenant_id = ? AND deleted_at IS NULL`, absent, deleted and foreign all ErrNotFound (404, never 403).
+5. **implemented_by and tested_by are fields** (A10.4): `control_id` and `implementation_id`, immutable after creation, never edge rows.
+6. **Envelope.** As D-116 point 10: id, tenant, source (`openrisk_user`), confidence (0.70) and provenance (`manual_entry` by the session user) are set by the server; the body DTOs have no field for them, so a body that carries them changes nothing. `observed_at` stays null (an implementation until it is confirmed, a test definition always, D4). The `applies_to` edges carry the same envelope.
+7. **Free text caps in the use cases**, not in `canonical`: description, checks, procedure, pass_criteria 10000 runes; collector 255 and cadence 32 because those columns are `varchar(255)` and `varchar(32)` and a longer value must be a 400 and not a database error.
+8. **Audit.** As D-116 point 8: each write appends its row on the write's transaction, `entity_type` `control_implementation` or `control_test`, and the handler calls `markJournaled`.
+9. **Results and evidence** are #1416, gaps #1417; neither is created or read here, and the test view has no `results`. An automated test can be defined (a collector name), no collector runs (#554).
+
+**Reversible** — routes and permissions are one line each in `main.go`; the cascade is one UPDATE in the repository and can be replaced by a read-through only without touching a stored row.
+
+### D-116 — Internal control library and requirement links API (#1414): routes, permissions, split controls, evidence, audit · decided 2026-11-16
+**Decided (agent, 2026-11-16)**, for #1414 (#553 slice S3), D-089. Ten points the design and its security review left open. Nothing irreversible, nothing that spends money, no migration. The owner may overturn any of them.
+
+1. **Route prefix.** Options: D-108 Q10's `/compliance/internal-controls`, or #1428's unprefixed `/controls/...`. **Chosen: `/compliance/internal-controls[/:controlId]`**, with `/compliance/internal-controls/:controlId/requirements[/:requirementId]` for links and `GET /compliance/controls/:controlId/internal-controls` on the requirement side (`:controlId` there is the legacy requirement id). #1428's `/controls/:id/exceptions` is left as is: renaming a shipped route is out of scope. Reason: Q10 was decided first and the compliance prefix is where a client already looks.
+2. **Link and unlink permission.** Options: `create`/`delete` of controls, or `update`. **Chosen: `compliance:controls:update`**, the control-mappings precedent (`main.go`): a link edits what a control addresses, it neither creates nor deletes a control.
+3. **Split controls.** Options: hide them, or treat them as controls. **Chosen: they are controls.** The library lists them and a requirement read shows them next to user-created ones; every item exposes its envelope (`source`, `confidence`, `provenance`, actor `system`/`control_split`) so a reader tells them apart. Reason: hiding them would make a requirement read return no control for every legacy row, and AC2 needs one answer.
+4. **Unlinking a split control's own edge.** Options: a durable tombstone, or refuse. **Chosen: refuse with ErrConflict (409, `internal_control.split_link_is_managed`)** for the pair (requirement, `ControlIDFor(requirement)`), because `Reconcile` re-inserts it at boot and the unlink would silently revert. The control is resolved in the caller's tenant first, so the 409 is answered only for a control the tenant owns; a foreign or absent control is 404. Every other link is freely unlinkable (hard delete of the edge, `tenant_id` in the WHERE). A tombstone is a new table and a reconciler change; it can replace the refusal later behind the same route.
+5. **Deleting a control.** **Chosen:** a split control is refused with ErrConflict (`internal_control.split_control_is_managed`), its lifecycle follows its legacy requirement (D-108 Q8). A user-created control is soft-deleted (`UPDATE deleted_at` with `tenant_id` in the WHERE, never `Delete(&ControlRow{})`, which is a hard delete). Its edges are kept and readers filter on the liveness of both ends (A10.3, D-112).
+6. **`evidence_required` (D-108 Q16).** **Chosen as written:** moving `declared_status` INTO `implemented`, creation with `implemented` included, needs at least one live, accepted, unexpired evidence reachable by an `evidenced_by` edge from the control, or from a live test of a live implementation of it (both tables exist, so both paths are read, with the tenant, in the write's transaction). Re-saving an implemented control is never blocked. The refusal is ErrValidation, code `evidence_required`. **Consequence, stated plainly:** in this slice nothing writes an `evidenced_by` edge from a user-created control, so such a control cannot be created as `implemented`, nor moved into it, until #1416. That is the rule applied honestly, not a defect. A split control with a carried evidence link can.
+7. **`applicability_review_pending`.** **Chosen:** never body-writable (the DTOs have no field for it). On an edit, when the stored control has the flag and the write supplies a non-empty `applicability_justification`, or makes the control `applicable`, the server clears it in the same write (A10.1). A pending control accepts an empty justification until then. The comment in `canonical/control.go` now says the split sets it and the server clears it; no request sets it.
+8. **Audit.** **Chosen: the #1428 pattern applies cleanly.** Each write appends its `audit_events` row on the write's transaction (`AppendTx`) and the handler calls `markJournaled`, so the audit-mutations middleware adds no second entry. A link that was already there changes nothing, writes no entry, and is recorded by the middleware as the HTTP request it was.
+9. **Free text.** `description`, `objective` and `applicability_justification` are capped at 10000 runes in the create and update use cases (ErrValidation, `<field> is too long`), not in `canonical.Control.Validate`, which would make the legacy split skip a requirement with a long description.
+10. **Ids and body.** **Chosen:** `uuid.New()` on the server for a user control (never `ControlIDFor`, which is the split's public id); the body is decoded into DTOs, so `id`, `tenant_id`, `source`, `confidence`, `provenance` and `applicability_review_pending` in a body are ignored (AC4). The actor of a user write is `{user, <session user>}` with method `manual_entry`, never the split's `{system, control_split}`; confidence is `canonical.DefaultConfidence` (0.70).
+
+**Reversible** — routes and permissions are one line each in `main.go`; the refusals in 4 and 5 can be lifted by a tombstone or a lifecycle rule without touching a stored row.
+
+### D-115 — Evidence record integrity (#554): hash, verify-on-read, collection method, assurance table · decided 2026-11-16
+**Decided (agent, 2026-11-16)** — under D-089, for #554, after D-114. Nothing irreversible; no money; the migration only adds columns. The owner may overturn any point.
+
+**Round 1 (reviewers: devsecops, compliance-officer, code-reviewer)** amended points 6, 9, 10 and 12 and added 16-18 below.
+
+**Choices**
+1. **Cross-tenant (AC8).** Get, download, update and delete of another tenant's evidence answer `ErrNotFound` (404, never 403). The tenant-wide list returns an empty set. The control-scoped list answers 404 through the control lookup.
+2. **Unverified (AC9).** An empty `content_hash` means unverified. Download sets `X-Evidence-Integrity: verified|unverified` (`verified` only after the re-hash matched). Get and List expose a derived read-only `integrity`: `hashed`, `unhashed` (a file with no hash), `none` (a link or statement, no file). **Residual risk, accepted:** a database edit that blanks the hash reads as unverified, not as a failure. Closing it needs immutable storage: #380 (WORM).
+3. **Audit event.** `EntityType "evidence"`, new `AuditActionIntegrityAlert = "integrity_alert"` (15 characters, fits `varchar(24)`), summary `evidence.integrity_alert: ...`. It carries tenant, actor, evidence id and the first 12 characters of the expected and observed hashes, never content.
+4. **Audit port.** A narrow `IntegrityAudit` port on the evidence `Service` through `WithIntegrityAudit` (`NewService` unchanged), backed in `main.go` by the audit chain `Append`. If `Append` fails it is logged (zerolog, no secret, no content) and the integrity error is still returned.
+5. **Actor.** `Download(ctx, tenantID, actorID, id)`; the handler passes the authenticated user.
+6. **Method default and trust.** `collection_method`, collector identity and signature are client-asserted over HTTP, so a human session may only use `manual_upload` or `attestation`. `automated_collector` and `api_pull` sent over HTTP answer `ErrValidation` ("reserved for a server-side collector"). Omitted, the method is `manual_upload` on the HTTP path (a `source` label never implies an automated method); `attestation` only when explicit. The domain keeps the rule that an automated method needs `collector_ref` (AC7) for a future server-side ingest; the service distinguishes the two paths with an unexported `CreateInput.serverCollected` flag the handler cannot set, and no ingest entry point exists yet. `CollectionMethodForSource` is kept unchanged for the migration and `prepare.go` backfill of legacy rows, where every `EvidenceSource` value maps.
+7. **Two axes.** The collection method is distinct from the canonical source class. ADR 0008 D7's source mapping is untouched (A11).
+8. **Base values only.** The table holds the BASE (unreviewed) confidence and assurance. The review uplift stays in the canonical envelope confidence and is outside AC6.
+9. **Table.** Assurance `high > substantial > moderate > low > minimal`. One pure function (`domain.methodProfiles`, `AssuranceFor(method, signaturePresent, signatureVerified)`), derived on read, no stored column. The base per method is reached ONLY with a verified signature, which does not exist yet; a signature present but unverified sits one level below base; no signature sits two levels below (floor `minimal`). `high` is therefore unreachable today, and over HTTP the maximum is `moderate` (a signed attestation).
+
+| Method | Base (verified signature) | Signature present, unverified | No signature | Base confidence (canonical class default) |
+|---|---|---|---|---|
+| automated_collector | high | substantial | moderate | 0.80 (automated_scanner) |
+| api_pull | high | substantial | moderate | 0.60 (connector_import) |
+| attestation | substantial | moderate | low | 0.50 (third_party_attestation) |
+| manual_upload | moderate | low | minimal | 0.70 (user_entered) |
+
+   AC3 (unsigned lower than signed) holds for all four methods: the fifth bottom level `minimal` (decided by the orchestrator under D-089) keeps `manual_upload` from colliding at the floor.
+
+   `manual_upload` assurance is strictly lower than `automated_collector`. On confidence, `manual_upload` (0.70) is lower than `automated_collector` (0.80) and each value is within its class ceiling. `api_pull` (0.60) and `attestation` (0.50) sit below `manual_upload` because their class defaults do, which is the canonical rule and not changed here.
+10. **Collector.** `collector_kind` in `user | connector | job`; `collector_ref` 1-128 characters `^[A-Za-z0-9._:@/-]+$`, an identifier, never a credential. Over HTTP the collector is forced to kind `user`, ref the authenticated user id, whatever the client posted. A kind without a ref is rejected. Connector and job kinds exist for the future server-side path only.
+11. **Observation.** `observed_from` and `observed_to` are optional and both default to `collected_at`, stored explicitly. `observed_from <= observed_to <= collected_at`, checked on Create and on Update (again when `collected_at` moves). Both are editable; `content_hash` and `hash_algorithm` are never in the repository Update column list. Legacy backfill: both = `collected_at`. Canonical `observed_at` stays `collected_at`.
+12. **Signature.** Optional, base64, at most 8 KiB decoded; `signature_algorithm` at most 32 characters and required with a signature. The JSON carries `signature_present` (bool) and `signature_verified` (always false for now), never the signature bytes. Stored, never verified.
+13. **Whole blob.** Download reads the whole blob (at most 3 MiB for an upload; a legacy blob may exceed it) and verifies the full hash BEFORE any byte is sent; the storage handle is closed.
+14. **Down migration** drops only the nine new columns. `prepare.go` mirrors the backfill (gated on the column being absent, idempotent, Postgres only, `tenantguard.CrossTenant`).
+15. **Error.** `NewEvidenceIntegrityError`: wraps `ErrConflict`, HTTP 409, stable code `evidence_integrity_mismatch`; FR and EN strings in `frontend/src/locales`. Hash: SHA-256 hex over the exact bytes saved, computed server-side before Save, `hash_algorithm` `sha256`; a client-sent hash is ignored.
+16. **Assurance is not eIDAS.** The assurance scale is internal to OpenRisk. It is NOT an eIDAS (Regulation (EU) 910/2014) level of assurance, nor a qualified signature or seal level, and must not be presented as one.
+17. **What each axis measures.** `assurance` measures provenance: how the proof was collected and whether it is signed. `confidence` is the inherited canonical source-class default of the content (the class the method is nearest to). They are independent, which is why `api_pull` can have higher assurance and lower confidence than `manual_upload`.
+18. **Update.** `Update` can change `source_detail` and the observation period but never `source`, `collection_method` (its own axis), the collector, the signature, `content_hash` or `hash_algorithm`. **Audit visibility:** `integrity_alert` is in `audit_events` and readable by a tenant admin or root through `GET /governance/audit-events?action=integrity_alert` (tenant-scoped). Download also buffers at most 64 MiB; above that it fails with an internal error and serves nothing. The alert is appended with a context detached from the request cancellation (5 s timeout).
+
+**Not done, by scope** — chain of custody (#1450), UI (#1451), WORM (#380), freshness against cadence (#379; so no `TestEvidence_Expired`), signature verification, backfill of legacy hashes (a hash of today's bytes would certify whatever is on disk now).
+**Reversible** — yes: columns are additive; the tables are constants in one file.
+
+### D-114 — Evidence Fabric: who owns the storage layer, #554 or #380 · decided 2026-11-16
+**Decided (po-openrisk, 2026-11-16)** — under D-089, for #554.
+**Question** — #554 (evidence record) and #380 (tamper-evident vault) both claim hashing, chain of custody and integrity verification. One must own the storage layer.
+**Options** — A: #380 owns storage, #554 waits for it. B: #554 owns hash-at-ingest, verify-on-read and custody on the existing `pkg/storage.Storage` port; #380 is narrowed to immutable (WORM) backends, versioning and retention. C: merge the two.
+**Choice** — B. ADR 0008 already assigns hash, observation period and custody to #554; #380 has no acceptance criteria that can be tested as written; the blockers of #554 (#541, #553, #813) are closed, so it can start now. A would hold the Evidence Fabric behind an unrefined issue; C makes an L-sized issue that cannot ship narrow.
+**Consequence** — #554 (record, hash, verify), #1450 (append-only custody, chained into the audit trail), #1451 (UI). #380 stays `needs-refinement` and is re-scoped to WORM backends, versioning, retention, after #554 merges. Freshness against a control's cadence stays with #379. Signature verification (key management) is a later crypto decision.
+**Reversible** — yes; no data or money involved.
+
+### D-113 — Control exceptions (#1428): how long one may run, and whether one can be backdated · decided 2026-11-16
+**Decided (agent, 2026-11-16)**, for #1428. The issue forbids an open-ended exception but gives no maximum, and says nothing of a start in the past.
+
+**Question** — what is the maximum length of a control exception, and can its start be backdated?
+
+**Options**
+- Length: no bound / 1 year / 3 years / a per-tenant setting.
+- Start: allow backdating / refuse it.
+
+**Choice** — `expires_at` at most 366 days after the caller's instant, fixed for every tenant (`domain.ControlExceptionMaxHorizon`, code `control_exception.expires_at_too_far`). `starts_at` not earlier than 5 minutes before the caller's instant (`domain.ControlExceptionStartSkew`, code `control_exception.starts_at_in_past`).
+
+**Reason** — with no bound, a date of 9999-12-31 is an exception that never ends, which is what the issue forbids. One year makes the exception a decision that is reviewed and renewed; three years leaves a waiver unreviewed through a full audit cycle. A per-tenant setting adds a configuration surface, and a tenant could raise it to "forever"; it can be added later without breaking this default. A backdated start would let an exception cover a period already past, and once #555 reads `ActiveAt` it would rewrite the control's history. The 5 minutes only absorb clock skew between client and server.
+
+**Reversible** — both are constants plus a test row each; a per-tenant horizon, if asked for, replaces the constant behind the same code.
+
+### D-112 — Mirroring the legacy requirement, evidence-link and risk-mapping writes onto the control chain (#1413) · decided 2026-11-13
+**Decided (agent, 2026-11-13)** — follow-up to D-108, slice S2 of #553. The orchestrator's design
+gate for #1413, seven questions. Nothing irreversible, nothing that spends money, no column dropped
+or renamed. The owner may overturn any point.
+
+Context: until S2 the chain is written only by `controlchain.Reconcile` at boot. S2 makes the
+legacy repositories also write it, one way, inside their own transaction, so a requirement, link or
+mapping created after the migration has its control and edge without waiting for the next boot.
+Code: `controlchain/mirror.go`, called from `GormComplianceRepository.CreateControl`,
+`GormEvidenceRepository.Link/Unlink/Delete` and `GormRiskControlMappingRepository.Create/Delete`.
+No reader reads the chain yet (#555), no route exists (#1414).
+
+1. **R1 — One resolver for every end of every mirrored edge.** Options: a check per write site, or
+   one function keyed by entity type. **Chosen: `controlchain.Resolve(ctx, tx, tenant, type, id)`**,
+   a registry from `canonical.EntityType` to table, running `WHERE id = ? AND tenant_id = ?` plus
+   `deleted_at IS NULL` where the table has the column. An absent, foreign or deleted target is
+   `domain.ErrNotFound`, so a foreign id is not confirmed to exist (404, never 403). Both ends of
+   every edge go through it, and there is no second gate path. This is the single resolver D-108 Q1
+   promised, and `TestEdgeWrite_TargetInOtherTenant_404` is one table-driven test over it.
+2. **R2 — The control id is global.** `controls.id` is the only primary key and the split id is a pure
+   function of the requirement id. Options: trust the id, or resolve the control back with the tenant
+   after the insert. **Chosen: insert with `ON CONFLICT DO NOTHING`, then resolve with the tenant.** A
+   control of that id owned by another tenant answers ErrNotFound and the transaction rolls back, so
+   neither the requirement nor an edge persists. Reason: `DO NOTHING` alone would have silently
+   attached an edge to another tenant's control.
+3. **R3 — A link or mapping whose requirement has no split control yet** (a legacy row the reconciler
+   could not split, or a write racing the first boot reconcile). Options: fail the legacy write,
+   skip silently, or create the split. **Chosen: create the split lazily from the tenant-filtered
+   requirement row** (same `SplitControl`, method `manual_entry`). If the requirement itself cannot be
+   split (the canonical Control refuses it: a blank name, say), the edge is skipped, the legacy write
+   succeeds, a warning carries ids only (never a note or a name) and
+   `openrisk_control_chain_mirror_skipped_total{reason}` is incremented. On requirement CREATE a
+   refusal rolls back (ErrValidation), because there the chain is the thing being written. Reason: a
+   legacy request must not start failing for a reason the user cannot see (AC5), and the reconciler
+   lists the same rows as unplaceable. A lazily created split has no `addressed_by` edge; the next
+   boot reconcile adds it.
+4. **R4 — An edge the chain refuses because of its note** (a credential URL pasted into it). Options:
+   fail, strip the note, or skip. **Chosen: skip, exactly as Reconcile does for the same input**
+   (reason `edge_invalid`). The legacy row keeps its note as before. Reason: the boot reconciler and
+   the mirror must converge on the same key set; stripping the note would invent content.
+   `TestLink_CredentialNoteKeepsTheLegacyWriteAndWritesNoEdge` runs Reconcile after the mirror and
+   finds the same refusal.
+5. **R5 — Provenance method.** **Chosen: `manual_entry` for every control and edge the mirror writes**;
+   the reconciler keeps `migration`. `controlchain.Edge` gained a `method` parameter. Reason: D3
+   says how a record reached OpenRisk, and a person typed these; `migration` would claim a copy.
+   Source, confidence 0.70 and actor `{system, control_split}` are unchanged.
+6. **R6 — A mitigated_by edge outlives the mapping whose id it carries as `source_id`** (two live
+   mappings of one risk and control are one edge; the first one's id is the source_id). **Chosen:
+   leave it.** The reconciler is insert-only too, and the edge key does not contain the source_id.
+   Deleting a mapping removes the edge only when no other live mapping of the same (risk, control)
+   pair remains (the count excludes the deleted row by id and by `deleted_at`). Recorded, not fixed.
+7. **R7 — A soft-deleted control** is not a live target: the resolver filters `deleted_at IS NULL` on
+   `controls`, `compliance_controls`, `risks` and `evidences`. A requirement's soft delete does not
+   delete its control (out of scope: no status or lifecycle sync before #555).
+
+**Consequences found while building it**
+- Hand-built fixtures that link evidence to, or map a risk to, an id that is not in its table now get
+  ErrNotFound. Two tests that forged a cross-tenant legacy link now assert that the link is refused.
+- A mirror transaction committing a row Reconcile planned to insert, after Reconcile took its
+  REPEATABLE READ snapshot, makes PostgreSQL refuse Reconcile's `ON CONFLICT DO NOTHING` with
+  SQLSTATE 40001, which would have stopped the boot. `Reconcile` now retries, up to three times, on a
+  fresh snapshot under the same advisory lock. `TestMirrorCommitDuringReconcile_DoesNotBreakIt`
+  reproduces it on PostgreSQL.
+- Known, not fixed: an unlink or delete committing between Reconcile's snapshot and its commit can
+  leave one edge for a link that is gone. It needs a person clicking in the same second as a boot,
+  and no reader uses the chain yet. A chain-versus-legacy check belongs to #555, when a reader is
+  re-pointed.
+- Known, not fixed: two mapping deletes of the same (risk, control) pair committing at the same time
+  under READ COMMITTED can each count the other mapping as live, and neither removes the edge. It
+  needs two people deleting the two mappings of one pair in the same second, and no reader uses the
+  chain yet. The fix (a per-pair `pg_advisory_xact_lock`, or `FOR UPDATE` on the pair's mappings)
+  belongs with the same #555 chain-versus-legacy check.
+- Conditions on later slices (devsecops, 2026-11-16): every chain reader in #555 re-resolves both ends
+  of an edge through `controlchain.Resolve` (a soft-deleted requirement or risk keeps its control and
+  edges); the control API in #1414 never accepts a client-chosen control id, since `controls.id` is
+  global and `ControlIDFor` is public, so a chosen id could pre-squat another tenant's split control.
+- Unlink with the nil tenant now returns ErrForbidden; it used to succeed on zero rows. Evidence
+  delete and mapping delete already answered ErrNotFound.
+
+### D-111 — Tenant guard design: what is scoped, how a query proves its tenant, how the allowlist is written · decided 2026-11-13
+**Decided (agent: backend-go, 2026-11-13, under D-089; implements D-055 option C)** — the GORM
+callback of #808 is `internal/infrastructure/tenantguard`. It fails any SELECT, UPDATE or DELETE
+on a tenant-scoped table whose explicit WHERE has no `tenant_id` or `organization_id`. It is
+installed on every test database through `internal/testsupport/testdb` (Enforce), in staging
+(`TENANT_GUARD=enforce`) and in the CI boot (`TENANT_GUARD=enforce`); production leaves it off
+until the owner decides otherwise. Each choice below is recorded with its alternative so the
+owner can overturn it.
+
+- **What is scoped.** A table whose parsed schema has `tenant_id` or `organization_id`, minus an
+  exemption map. `users` is exempt: identities are deployment-global, `users.tenant_id` is a dead
+  Phase-5 column nobody reads, membership is `organization_members`. Alternative: scope `users`
+  and rewrite 16 measured sites; rejected, it protects a column that carries no meaning.
+- **How a query proves its tenant.** Only the explicit WHERE counts. The primary-key condition
+  GORM adds for `First(&x)`, `Save` and `Delete(&x)` does not, because id-only is exactly the
+  defect class. Alternative: inspect the final SQL; rejected, it would read the implicit pk
+  condition as a pass.
+- **Preloads.** A preload inherits its parent's pass through the statement context; the parent
+  must have passed. Alternative: demand a tenant filter on every preload; rejected, it would
+  force a redundant filter on rows already gated by their parent.
+- **Raw SQL.** Checked lexically (first keyword, table names, a tenant predicate after WHERE).
+  Alternative: ignore raw SQL; rejected, the heaviest queries are raw. Limit: an OR inside one
+  string is not parsed.
+- **Nil tenant.** A tenant filter bound to `uuid.Nil` is a violation (`nil-tenant`), never
+  allowlisted. Code that must answer "empty" for a nil tenant does so before querying. Alternative:
+  accept `tenant_id = nil` as "reads nothing"; rejected, it is the fallback-to-nil defect class.
+- **Allowlist.** `tenantguard.CrossTenant(db, reason)` / `CrossTenantContext(ctx, reason)`. The
+  reason must be a string literal of at least 15 characters on one line, checked by
+  `allowlist_test.go` over the module. `grep -rn 'tenantguard.CrossTenant' backend` is the list.
+  Alternative: a central file of allowed call sites; rejected, it drifts away from the code.
+- **Tests.** `testdb.Open(t, ...)` replaces `gorm.Open` in every test; `testdb/coverage_test.go`
+  fails on any raw `gorm.Open`. Statements issued from a `*_test.go` file (fixtures, assertions)
+  are exempt; a query issued by production code that a test calls is checked. Alternative: a
+  process-wide hook; not possible, GORM callbacks are per `*gorm.DB`.
+- **Writes.** `tenantwrite.UpdateInTenant` / `UpdateInOrganization` replace `Save` on a scoped
+  model. `tx.Where("tenant_id = ?", t).Save(&x)` falls back to INSERT ... ON CONFLICT UPDATE ALL
+  in GORM v1.31 when its UPDATE matches 0 rows, which would overwrite another tenant's row with
+  the same id. The helper also refuses a zero primary key (which would match every row of the
+  tenant) and a model stamped with another tenant. `TestSave_OnlyTheClosedListMayCallGormSave`
+  fails on any `.Save(` on a GORM chain outside a closed list of six sites, each with a reason.
+- **Modes.** `TENANT_GUARD` = `off` (default, production), `report`, `enforce`; a typo is a fatal
+  boot error. Alternative: enforce in production now; deferred, coverage is about 44% and a
+  refused query in production is an outage, so staging finds the rest first.
+- **Split.** `/teams` and `/users` behind use cases (criterion 2) moved to #1419, so each PR fits
+  one review round.
+
+**Honest limits** — it only sees queries that run; it catches a missing filter, not a wrong one
+(#807 class). Raw SQL is checked lexically after comments are removed and string literals
+blanked: a predicate in a CTE or a comma join, a `MERGE`, or a join glue between two tenant
+columns passes; the SELECT part of an `INSERT ... SELECT` is checked like a read. In builder and
+raw SQL alike, a right-hand side the guard does not read is accepted (`tenant_id IN (SELECT tenant_id ...)`,
+`= (SELECT ...)`, `= COALESCE(tenant_id, ?)`, a column against another column); only a tenant
+column against itself is refused. A scoped table reached only by `Joins` from an unscoped base
+table is not checked. The `.Save(` ratchet is syntactic: it does not see a method value
+(`f := db.Save; f(x)`) nor a call inside a package-level function literal. `.Or()` precedence is approximated (no production query uses it). A
+preload, and a statement reusing the parent's context while it runs (an `AfterFind` hook
+included), inherits the parent's pass. INSERT ... VALUES and upserts are not checked. A table no
+model gives is read from the catalog. A `Table(...)` expression that is not a name (a subquery, a
+list) is refused whatever the schema; any other unreadable form is refused when no model gives
+the table. Postgres RLS is
+evaluated, not implemented: `docs/adr/0011-postgres-row-level-security.md`.
+
+### D-106 — #327 signup slices: remove unmodified starter risks, count the funnel on-instance, verify email without blocking · decided 2026-11-13
+**Decided (owner, 2026-11-13)**, three answers to the questions of #327:
+- A — « Supprimer les risques d'exemple en un clic mais seulement ceux qui n'ont pas été modifiés, avec une confirmation. »
+- B — « Mesurer le parcours de la landing page jusqu'à l'inscription : un simple compteur agrégé, sans outil externe, conforme à docs/TELEMETRY.md. »
+- C — « Vérifier l'email après l'inscription : oui, une vérification qui ne bloque pas l'accès, envoyée par le transport email déjà en place, sans nouveau fournisseur. »
+
+**What changes** — three children of #327, which stays a tracking parent: #1436 (A), #1437 (B), #1438 (C).
+
+**Interpretations by `po-openrisk` (overturnable)**
+1. "Unmodified" (A): no reliable edited flag exists. `risk_histories` cannot tell, `Risk.AfterSave` writes an `UPDATE` row on every save including creation. The signal is `updated_at = created_at`, plus no mitigation and no linked asset. A system write that bumps `updated_at` makes a row count as modified and keeps it: safe side. Criterion 9 of #1436 proves the signal on the real adoption path or stops.
+2. "Landing page" (B): no landing page exists in this repository (`ROADMAP.md`: not built). The funnel starts at the `/register` view; a landing step is a follow-up once one exists.
+3. "Conforme à TELEMETRY.md" (B): the doc governs what leaves the instance. A Prometheus counter that is never transmitted is read as not "sent" telemetry; it honours `OPENRISK_TELEMETRY=off`, stores nothing per visitor, and the doc gets a section. A strict opt-in reading would measure nothing, a visitor having no admin to consent.
+4. "Ne bloque pas" (C): no feature is gated on verification. Existing accounts are neither marked verified nor shown a banner; SSO accounts are out of scope.
+
+**Unchanged** — D-008 (8 minutes), D-010/D-011 (Aha), D-012 (starter rows are real rows), D-078, no paid or new provider (money stays owner-only).
+
+### D-110 — Risk bulk actions: legacy route sunset date, and assign_to left out of the governed routes · decided 2026-11-13
+**Decided (agent, 2026-11-13)** — #599.
+
+**Question** — #599 moves the risk register onto the governed bulk engine (one route per
+action, preview, fingerprint). Criterion 5 asks for the legacy body-driven
+`POST /risks/bulk` to be removed or deprecated with a date. Separately, `assign_to` is one
+of #581's five actions; should it move too?
+
+**Options**
+- Sunset: (a) remove the legacy route now; (b) deprecate with a date.
+- assign_to: (a) port it as is; (b) port it with a tenant-membership check; (c) leave it on
+  the deprecated route and track it in its own issue.
+
+**Choice** — Sunset (b): `Deprecation: true` and `Sunset: Wed, 31 Mar 2027` on every
+response, with a `Link` to the governed routes. A delete there still needs `risks:delete`
+(#1423). assign_to (c).
+
+**Reason** — Removing the route now would break any API client in the field without notice.
+The UI already uses the governed route, and four and a half months is enough for an API
+client to migrate. For assign_to, the single-row assignment validates that the assignee is
+an active member of the tenant through the ownership manager. The bulk path sets the legacy
+`assigned_to` column with no such check. Porting it as is would give a governed route a
+weaker guarantee than the row route. Porting it properly means building on the ownership
+manager, which is its own piece of work (#1426).
+### D-109 — Realtime outbox: where the sequence comes from inside a business transaction, and what happens to an event that never goes out · decided 2026-11-12
+**Decided (agent: tech-lead, 2026-11-12, under D-089)** — ADR 0010, #344. Tenant isolation and
+structural design, so an agent decides it and records it here. The owner can overturn it.
+
+**Confirmed (owner, 2026-11-13)** — option (2c) is kept. The cap of 20 attempts (about 1 h) stays,
+but only on one condition: "la limite de 20 tentatives suppose qu'un opérateur soit alerté en cas
+d'abandon. il faut alors qu'on alerte".
+- **Alerts:** `RealtimeOutboxEventAbandoned` is critical and fires on any abandon. Two earlier
+  signals come with it, `RealtimeOutboxBacklogStale` and `RealtimeOutboxMetricsAbsent`. All three
+  are in `deployment/monitoring/alerts.yml`, with the promtool test
+  `realtime_outbox_alerts.test.yml`. They ship in the same PR as the cap (#1422).
+- **Criterion 3 of #344:** amended to match. It now says "retried with backoff until it succeeds or
+  is abandoned after 20 attempts, and an abandon alerts an operator".
+- **Effect on claims:** the product claims "an announcement is delivered, or its abandonment is
+  alerted". It never claims "no announcement is lost".
+
+**Question** — #344 writes `realtime_events` inside the pilot use case's transaction, and a relay
+publishes it afterwards. Two choices have real alternatives. (1) How is the per-tenant `sequence`
+reserved inside a caller's transaction without a race on a tenant's first event, without holding a
+process mutex for the whole business transaction, and so that sqlite tests still pass? (2) Delivery
+is ordered per tenant and there is no dead-letter queue. What happens to a row that cannot be
+delivered?
+
+**Options**
+- (1a) A counter table `realtime_event_sequences`, one row per tenant, reserved by an upsert.
+  **Chosen.** (1b) `pg_advisory_xact_lock(hashtext(tenant))` then `MAX+1`. (1c) Keep
+  `SELECT … FOR UPDATE` on the head row.
+- (2a) Retry forever. (2b) Mark the row published. (2c) Stop after 20 attempts (backoff 1 s, doubling,
+  capped at 5 min, about one hour in total): the row gets `abandoned_at`, stays replayable, and its
+  tenant moves on. **Chosen.**
+
+**Why** — (1a) is the only option that works the same way on Postgres and sqlite. It closes the
+race on a tenant's first event through the primary key. It keeps sequences in commit order, and
+sequences no longer restart after a full purge. The relay can also lock a tenant through the same
+row, which gives strict per-tenant order without a second lock. (1b) works only on Postgres, couples
+tenants whose hashes collide, and still resets after a purge. (1c) locks nothing for a tenant's first
+event. (2a) lets one row stop a tenant's stream for good, which devsecops raised as MEDIUM on the
+notice outbox. (2b) writes a false record. With (2c), an abandoned event is still in the log, clients
+resync through gap detection, and `realtime_outbox_abandoned_total` counts each one.
+
+### D-108 — How the ADR 0008 control chain is persisted, migrated and split (#553) · decided 2026-11-12
+**Decided (agent, 2026-11-12)** — tech-lead design gate of #553. Sixteen design questions from the
+brief, answered below. Every answer is checked against ADR 0008 D5–D7. The persistence readings
+the ADR left open, and the one field it lacked, are recorded as amendment A10 of the ADR. No
+column is dropped or renamed. Nothing irreversible and nothing that spends money, so none of this is
+escalated. The owner may overturn any point.
+
+**The questions and the choices**
+
+1. **Table shape.** Options: one generic edge table, or one join table per verb. **Chosen: one
+   `canonical_edges` table** for the verbs that are stored as rows (`addressed_by`, `applies_to`,
+   `evidenced_by` from a test and from a control, `mitigated_by`, `raised_by`, `indicates`). Reasons:
+   the edge envelope (D5) is the same for every verb; the tenant check on the target
+   (`WHERE id = ? AND tenant_id = ?`) is then written once, in one resolver keyed by entity type,
+   and `TestEdgeWrite_TargetInOtherTenant_404` is one table-driven test over that resolver; the
+   unique key is literally D5's `(tenant_id, from, verb, to, qualifier)`. Per-verb tables would allow
+   foreign keys, but they would also copy the tenant gate seven times, and a copied gate is the
+   defect class this codebase has shipped most. `implemented_by` and `tested_by` are **not** rows:
+   they are the `control_id` and `implementation_id` columns, as D6 says ("mirrors the edge, so the
+   cardinality is a field"). `maps_to` stays in `control_crosswalks` (out of scope).
+2. **Where the backfill runs.** `PrepareForAutoMigrate` runs before the new tables exist, so it
+   cannot insert into them. Options: create the tables in Go before AutoMigrate (a third copy of
+   the DDL), or run after AutoMigrate. **Chosen: `controlchain.Reconcile`, called from `main.go`
+   between `AutoMigrate` and `RunMigrations`, on every boot, with or without `DATABASE_URL`.** It is
+   insert-only and convergent: it creates the split for each requirement that has none, and carries
+   each legacy link that has no edge. It never updates or deletes a row, so a late replay changes
+   nothing that exists (the #1001 lesson). It runs in one transaction under
+   `pg_advisory_xact_lock`, so two replicas booting together cannot both insert. It prints the counts
+   of criterion 7 and fails the boot when they do not reconcile (the 0084 `RAISE` rule). Criterion 8's
+   last sentence is met in substance (the backfill runs on DB_HOST boots), not by its letter.
+3. **`ControlIDFor` in SQL or Go.** Postgres has no SHA-1 without an extension. Options:
+   `CREATE EXTENSION "uuid-ossp"` and a SQL backfill, or Go. **Chosen: Go only**
+   (`canonical.ControlIDFor`, already pinned by `split_test.go`). One implementation, not two that
+   must agree, and no extension for operators of managed or hardened Postgres to grant.
+   `migrations/0086` holds the DDL only and says why.
+4. **Dual-write of status, or cutover.** `compliance_controls.status` is read by ADR 0003's
+   residual, SmartScore factor 4, the tenant score and gap analysis. **Chosen: no status sync in
+   either direction in #553.** The split copies `status` into `declared_status` once. From then on
+   `compliance_controls.status` stays the authority every score reads, and `Control.declared_status`
+   is the canonical claim, written only through the new routes. #555 moves the score readers to
+   the computed status and owns the reconciliation of the two. Syncing either way would either move
+   a residual on a new-route write (criterion 11) or overwrite a control that already answers
+   several requirements from one of them.
+5. **Home of the GORM models.** **Chosen: `backend/internal/infrastructure/controlchain`** (row
+   types, repositories, row↔canonical mappers, the reconciler, the legacy mirror). Use cases in
+   `backend/internal/application/controlchain`, one per file, interfaces declared there.
+   `internal/domain` gains no GORM file: the 30 existing ones are drift, not precedent.
+6. **Legacy write routes.** **Chosen: a one-way mirror, legacy → new, in the same transaction,
+   inside the legacy repositories.** Creating a requirement (by hand or by catalogue import)
+   creates its split control and `addressed_by` edge. Linking or unlinking evidence, and deleting
+   evidence, writes or removes the transitional `Control --evidenced_by--> Evidence` edge. Creating
+   or deleting a risk mapping writes or removes `Risk --mitigated_by--> Control` (removed only when
+   no other live mapping of the same pair remains). Use cases and handlers do not change. **Reader
+   re-pointing (Scope IN of #553) is deferred:** the score readers move in #555 with the computed
+   status, the display readers with the UI issue. Re-pointing them now changes either a score
+   (criterion 11) or a response shape the current UI reads, for no user-visible gain.
+7. **Unplaceable rows.** A legacy row is unplaceable when either end does not resolve in the row's
+   own tenant (missing, or present only in another tenant). It is listed by id, never carried. No
+   link is placed on a test result by the migration, because no result exists yet: every carried
+   link is the transitional control-level edge.
+8. **Soft-deleted rows.** A soft-deleted `compliance_controls` row gets its split control with the
+   same `deleted_at`, so criterion 7's "every row" holds and a deleted requirement never surfaces as
+   a live control. An evidence link whose evidence is soft-deleted is carried. Edges carry no
+   `deleted_at`: an edge is live when both its ends are. A soft-deleted risk mapping is not carried
+   and is counted. Live duplicate mappings of one (risk, control) pair become one edge, and the
+   collapsed row ids are listed. After the split, deleting a requirement through the legacy route
+   leaves its control alone: the control may answer other requirements.
+9. **Permissions.** **Chosen: reuse, no new key.** Controls, implementations, tests and recording a
+   result: `compliance:controls:{read,create,update,delete}` (recording a result is `update`).
+   Evidence on a result: `compliance:evidences:create`. Linking a gap to a risk: `risks:update`
+   (the precedent of `/risks/:id/control-mappings`). Reading from a risk: `risks:read`. No
+   catalogue or preset edit.
+10. **Route prefix.** `/compliance/controls/:controlId` is the Requirement and keeps its meaning.
+    **Chosen:** `/compliance/internal-controls[/:id]`, `/compliance/internal-controls/:id/implementations`,
+    `/compliance/implementations/:id[/tests]`, `/compliance/tests/:id[/results[/:resultId/evidence]]`,
+    `/compliance/tests/:id/control-gaps`, `/compliance/control-gaps/:id/risks`, the requirement side
+    `/compliance/controls/:controlId/internal-controls`, and `/risks/:id/control-gaps`. `gaps` alone
+    is avoided: `/compliance/gap-analysis` already means the computed list. Every route is mounted in
+    `main.go`, where the isolation gate reads, and gets an exact registry entry.
+11. **Source of the split control.** D7 names it for the Requirement only. **Chosen:**
+    `openrisk_user`, `source_id` = the control's own id, confidence 0.70, provenance method
+    `migration` (reconciler) or `manual_entry` (runtime mirror), actor `system` `control_split`
+    (`compliance_controls` records no author). The status it copies was a person's claim; nothing
+    about it was derived or observed. ADR A10.
+12. **An implementation needs `applies_to`.** Enforced in the create use case (at least one asset id,
+    else `ErrValidation`) and written with its edges in one repository transaction. Each asset is
+    resolved `WHERE id = ? AND tenant_id = ? AND deleted_at IS NULL`; a miss is 404. An update that
+    would leave the set empty is refused.
+13. **Gap identity.** **Chosen: D2's identity rule,** `(tenant_id, source = openrisk_derived,
+    source_id = test id)`, a plain unique index, no partial index. One gap per test for its life.
+    A failing result on a `remediated` gap reopens it; `accepted` and `false_positive` keep their
+    human verdict. Each failing result adds a `raised_by` edge qualified by its `result_id`, which
+    keeps the history. `pass` and `inconclusive` change no gap (closing on a pass is #555's status
+    work). Severity is `medium` at raise, with `provenance.rule` saying so, because neither the test
+    nor the control carries one. ADR A10.
+14. **`tenant_id` on results.** **Chosen: persisted** on `control_test_results` (ABSOLUTE RULE 2),
+    copied from the test row resolved under the caller's tenant, never from a body. The canonical
+    sub-record stays without it. ADR A10.
+15. **`evidenced_by` key.** The `canonical_edges` unique key with `qualifier uuid NOT NULL`, the nil
+    uuid standing for "no qualifier", exactly as `canonical.EdgeKey` does. One artifact backs two
+    results of one test as two rows. `evidence_control_links`' pair index is untouched.
+16. **`evidence_required`.** Moving `Control.declared_status` **into** `implemented` requires at least
+    one live, accepted, unexpired `evidences` row reachable from the control: by a transitional
+    control-level `evidenced_by`, or by a test-level `evidenced_by` on one of its live tests. The
+    predicate is the one `GetControlByID` uses today. Re-saving an implemented control is never
+    blocked.
+
+**Also decided**
+- A `not_applicable` row is split to `applicability = not_applicable`, `declared_status =
+  not_implemented`, an empty justification and a read-only `applicability_review_pending = true`.
+  Validation accepts the empty justification only while that flag is set, and no write can set it.
+  This adds one field to D6's `Control`: ADR A10.
+- Results and their evidence edges are append-only: no route updates or deletes either. A wrong
+  attachment is corrected by recording a new result.
+- Deleting a control with live implementations, or an implementation with live tests, answers
+  `ErrConflict`.
+- Criterion 9's "every new table is registered in `internal/security/isolation`": that package
+  is route-keyed and has no table list. #553 adds one (`tables.go`): the six tables, each with a
+  Postgres test that `tenant_id` is `uuid NOT NULL` and leads an index.
+- #553 is split into six issues of about 1,500 changed lines or less. #553 keeps the first
+  (schema, reconciler, criteria 7 and 8). The PO opens the other five.
+
+**Reason** — The single edge table and the Go-only id keep the two checks this design depends on
+(the tenant gate on the target, the deterministic id) in one place each. Leaving the score readers
+alone keeps criterion 11 true by construction instead of by test luck. The insert-only reconciler is
+the only backfill shape that is correct on a DB_HOST boot and on a late SQL replay.
+**Overturn cost** — Per-verb tables later: one data copy per verb, no API change. Reader
+re-pointing earlier: pulled into any slice after the mirror ships.
+
+**Amended (agent, 2026-11-12)** — Q2, the boot policy. Question: when Reconcile's counts do not
+reconcile, stop the boot or boot with an alert? Options: (a) stop, as decided above; (b) roll back,
+log at error level and boot; (c) as (b), with a real alert. **Choice: (c) for
+`controlchain.ErrNotReconciled`, (a) for database errors.** A log line nobody reads is silence, so
+the refusal sets the `openrisk_control_chain_reconcile_refused` gauge to 1, and the
+`ControlChainReconcileRefused` alert (`deployment/monitoring/alerts.yml`, severity critical; run
+once through `promtool check rules` and `promtool test rules` on #553, output in the issue) fires on it. The backend has no
+Sentry client and the repository ships no Loki, so Prometheus is the alert path that exists; an
+install without the monitoring stack gets the error log only. Reason: the transaction rolls back, so nothing is written either way; the legacy tables
+stay the source of truth and no reader uses the chain yet (Q6). Stopping takes every tenant down on
+every boot until a code fix and protects no data. The 0084 `RAISE` precedent guards a drop, which
+loses data; this guards an insert-only copy, which does not. A database error still stops the boot:
+the SQL layer that runs next would fail on it. Implemented by `controlchain.ReconcileAtBoot`, tested
+by `TestReconcileAtBoot_NotReconciledLetsTheBootGoOn`, `_SuccessClearsTheAlert` and
+`_DatabaseErrorStopsTheBoot`. Two review findings follow from it: Reconcile reads under REPEATABLE
+READ on PostgreSQL, so a write during a rolling deploy cannot raise a false alert; and a
+`compliance_controls` row with the nil tenant is listed (`RequirementsUnplaceable`) and not split,
+fail closed like the links. **Revisit**
+when #1413 writes or reads the chain outside Reconcile: a missing chain then misstates coverage, and
+a per-tenant flag is the likely shape. (#1413 writes it, one way, and nothing reads it: see D-112.
+The revisit stands for #555, when a reader is re-pointed.)
+
+### D-107 — Guessing codes from a stolen session: which lock, and whose sign-in it can block · decided 2026-11-11
+**Decided (owner, 2026-11-11)** — "un compteur séparé pour ces deux actions." Option B. Wrong codes and
+wrong passwords on `POST /auth/mfa/disable` and `POST /auth/mfa/backup-codes/regenerate` count toward
+one per-account counter of their own, never toward the sign-in lock of #689. When it trips, both
+endpoints lock for a fixed period, the request that sets the lock is audited, and the owner gets one
+new FR/EN mail pointing to "sign out other devices". Sign-in is never affected, and the D-061 budget
+(5 per 15 min) stays. The owner did not set numbers, so the proposal stands: 10 failures in 24 h,
+24 h lock. Implemented by #1392, whose criteria are written for this option.
+
+**Question** — #1392. Someone holding a stolen session on an account that signs in
+through an identity provider (no local password) can guess authenticator codes on
+`POST /auth/mfa/disable` and, once #1393 merges, `POST /auth/mfa/backup-codes/regenerate`.
+Both share the per-account budget D-061 fixed (`mfa-disable:<user>`, 5 attempts per
+15 minutes). The budget never locks and never tells the owner: about 480 guesses a day,
+≈0.14 % a day, ≈40 % over a year. The sign-in challenge has a lock and an owner mail
+(#689: 10 failures per account in 15 min, 15-min lock, `SendMFALocked`). Adding a lock
+here changes who gets through an auth lock and what D-061 decided for this path, so it
+is the owner's call (same reasoning as D-064).
+
+**Options**
+- **A — share the #689 sign-in counter** (the issue's first draft). A failure on disable or
+  regenerate counts toward the sign-in lock. Two problems. It does not trip: 5 attempts per
+  15 min never reach 10 failures in a 15-min window, so the thresholds would have to change
+  too. When it does trip, the person holding the stolen session locks the real owner out of
+  signing in, a denial of service on the owner, while their own session keeps working. And
+  the `SendMFALocked` mail says "someone entered your password", which is false on an
+  account that has no password.
+- **B — a separate counter for in-session MFA actions, with its own lock and its own mail
+  (recommended).** Every failed proof (`wrong_code` or `wrong_password`) on the two endpoints
+  counts toward a per-account counter: 10 failures in 24 h from the first one lock both
+  endpoints for 24 h, fixed, never extended by refused attempts. The request that sets the
+  lock audits it and sends the owner one new mail, FR and EN, that says what happened (wrong
+  codes typed from a signed-in session) and what to do ("sign out other devices", which
+  already revokes every session, then tell the administrator). Sign-in is never affected.
+  The owner loses, at worst, the ability to turn MFA off or regenerate codes for a day.
+  Guessing falls to 10 a day: ≈0.003 % a day, ≈1 % a year, and the owner is mailed every
+  day the attacker tries. The existing 5-per-15-minute budget stays as it is. Cost: about
+  one M issue, no dependency, no migration (the store #689 uses is reused under new keys).
+- **C — a silent daily cap.** Same 10-a-day ceiling, no lock, no mail. Same odds as B,
+  but the owner never learns. Smaller (S), and it leaves the gap the finding is about:
+  nobody is told.
+- **D — accept the risk.** It needs a stolen session on a passwordless account, and the
+  session itself expires. No code. The 40 %-a-year figure stands for a session kept alive.
+
+**Recommendation** — B. It closes the gap without handing a session thief a way to lock
+the owner out of signing in, and the mail is the part that actually ends the attack,
+because it sends the owner to "sign out other devices". The numbers (10, 24 h) are a
+proposal; the owner may set others without changing the shape.
+
+**Cost of delay** — Low. P3: it needs a stolen session first, and #1392 stays in
+`status:needs-refinement` until this is decided. Nothing else waits on it. #1393 can
+merge without it.
 
 ### D-105 — Releases through a /release command the owner runs; staging and master take PRs the owner merges · decided 2026-11-06
 **Decided (owner, 2026-11-06)** — "Je veux un bot ou agent qui s'occupera des releases." Given the choice, the owner picked a local `/release` command over the Actions bot of #1256, with the tag set by the tool "after my OK", "PR obligatoire, vous mergez" for `staging` and `master`, and "faire partir la PR de version d'une finale depuis staging, puis de la reporter sur develop".
@@ -1354,6 +3162,8 @@ self-hosted customer is known to run a version older than migration 0052.
 **Blocks** — #813.
 
 ### D-055 — structural tenant guard: a GORM callback now, Postgres RLS after the launch · decided 2026-09-28
+*Implemented by #808; see D-111 and ADR 0011.*
+
 **Decided (owner)** — **C, matching the recommendation.** The GORM callback (A) is built
 inside #808 before the launch. Postgres Row-Level Security (B) comes after the launch, behind
 its own ADR. Neither covers #807 (P0, `status:ready`): a query that is filtered but acts on
@@ -2952,6 +4762,8 @@ obtained later, it returns as a new issue with a full citation.
 **Unblocked** — the framework catalogue can ship without a placeholder row.
 
 ### D-003 — Label taxonomies: keep both · 2026-08-28
+**Superseded by D-128 (2026-11-24)** — one family, the CLAUDE.md table; the rest of this
+entry is history.
 **Decided** — Option C. Both label families stay; every new issue carries both.
 **Rationale (owner)** — Recommendation was A (declare the wave family canonical);
 the owner chose C. Neither family is retired and no backlog migration happens.

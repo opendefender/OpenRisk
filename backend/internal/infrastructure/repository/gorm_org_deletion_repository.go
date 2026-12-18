@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/opendefender/openrisk/internal/domain"
+	"github.com/opendefender/openrisk/internal/infrastructure/tenantguard"
 	"gorm.io/gorm"
 )
 
@@ -42,31 +43,34 @@ func (r *GormOrgDeletionRepository) Create(ctx context.Context, req *domain.OrgD
 	return r.db.WithContext(ctx).Create(req).Error
 }
 
-// Cancel marks the tenant's pending request canceled.
+// Cancel marks the tenant's pending request canceled, unless the purge has
+// already locked the organisation out (#1533): the guard sits in the statement,
+// so a purge that locks between the read and this write still wins.
 func (r *GormOrgDeletionRepository) Cancel(ctx context.Context, tenant, by uuid.UUID, at time.Time) error {
-	return r.db.WithContext(ctx).Model(&domain.OrgDeletionRequest{}).
-		Where("organization_id = ? AND status = ?", tenant, domain.DeletionPending).
+	res := r.db.WithContext(ctx).Model(&domain.OrgDeletionRequest{}).
+		Where("organization_id = ? AND status = ? AND locked_at IS NULL", tenant, domain.DeletionPending).
 		Updates(map[string]interface{}{
 			"status":      domain.DeletionCanceled,
 			"canceled_by": by,
 			"canceled_at": at,
-		}).Error
+		})
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return domain.ErrOrgDeletionLocked
+	}
+	return nil
 }
 
 // ListDue returns pending requests whose grace window has elapsed. Cross-tenant by
 // design — the purge worker sweeps every tenant.
 func (r *GormOrgDeletionRepository) ListDue(ctx context.Context, now time.Time) ([]domain.OrgDeletionRequest, error) {
 	var out []domain.OrgDeletionRequest
-	err := r.db.WithContext(ctx).
+	err := tenantguard.CrossTenant(r.db.WithContext(ctx), "org deletion purge sweep across tenants; each row carries its tenant").
 		Where("status = ? AND scheduled_purge_at <= ?", domain.DeletionPending, now).
 		Find(&out).Error
 	return out, err
-}
-
-func (r *GormOrgDeletionRepository) MarkCompleted(ctx context.Context, id uuid.UUID, at time.Time) error {
-	return r.db.WithContext(ctx).Model(&domain.OrgDeletionRequest{}).
-		Where("id = ?", id).
-		Updates(map[string]interface{}{"status": domain.DeletionCompleted, "completed_at": at}).Error
 }
 
 // Name returns the organization's exact name (satisfies orgdeletion.OrgReader).

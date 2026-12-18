@@ -3,8 +3,8 @@
 //
 // React Query hooks for the scan engine. The jobs query self-polls while any
 // scan is in flight (queued/claimed/running) so the UI reflects agent pushes
-// and cloud completions without a browser SSE connection (EventSource can't send
-// the Bearer header the /scanner/events route requires).
+// and cloud completions without a browser SSE connection. The realtime hub has
+// no scan.* events yet, and the old per-feature scan stream was removed (#527).
 
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {

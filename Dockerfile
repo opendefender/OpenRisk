@@ -3,7 +3,7 @@
 # Stage 1: Build backend
 # Float to the latest 1.26.x patch so the binary's standard library carries Go
 # security fixes; go.mod's `go` line sets the floor.
-FROM golang:1.26-alpine AS backend-builder
+FROM golang:1.27-alpine AS backend-builder
 WORKDIR /app
 RUN apk add --no-cache git make
 
@@ -15,7 +15,7 @@ COPY backend/ ./
 RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -o openrisk ./cmd/server
 
 # Stage 2: Build frontend
-FROM node:20-alpine AS frontend-builder
+FROM node:26-alpine AS frontend-builder
 WORKDIR /app
 COPY frontend/package*.json ./
 RUN npm ci
@@ -25,7 +25,7 @@ RUN npm run build
 
 # Stage 3: Runtime
 # alpine:3.18 reached end of life in May 2025 and no longer gets fixes.
-FROM alpine:3.24
+FROM alpine:3.25
 RUN apk upgrade --no-cache && apk add --no-cache ca-certificates curl
 
 WORKDIR /app

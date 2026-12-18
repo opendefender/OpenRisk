@@ -28,6 +28,10 @@ func (f *fakeCrosswalkRepo) Create(_ context.Context, m *domain.ControlCrosswalk
 	return nil
 }
 
+func (f *fakeCrosswalkRepo) PackTombstoneExists(context.Context, uuid.UUID, uuid.UUID, uuid.UUID, string) (bool, error) {
+	return false, nil
+}
+
 func (f *fakeCrosswalkRepo) Exists(_ context.Context, tenantID, a, b uuid.UUID) (bool, error) {
 	for _, l := range f.links {
 		if l.TenantID != tenantID {
@@ -80,6 +84,12 @@ func (f *fakeEvidenceCounts) CountCoveringByFramework(_ context.Context, _, fram
 }
 
 func (f *fakeEvidenceCounts) Create(context.Context, *domain.Evidence) error { return nil }
+func (f *fakeEvidenceCounts) CreateVersion(context.Context, *domain.Evidence, *domain.Evidence, *uuid.UUID, time.Time) error {
+	return nil
+}
+func (f *fakeEvidenceCounts) ListVersions(context.Context, uuid.UUID, uuid.UUID) ([]domain.Evidence, error) {
+	return nil, nil
+}
 func (f *fakeEvidenceCounts) Update(context.Context, *domain.Evidence) error { return nil }
 func (f *fakeEvidenceCounts) GetByID(context.Context, uuid.UUID, uuid.UUID) (*domain.Evidence, error) {
 	return nil, nil
@@ -88,6 +98,7 @@ func (f *fakeEvidenceCounts) List(context.Context, uuid.UUID, domain.EvidenceFil
 	return nil, 0, nil
 }
 func (f *fakeEvidenceCounts) Delete(context.Context, uuid.UUID, uuid.UUID) error      { return nil }
+func (f *fakeEvidenceCounts) Restore(context.Context, uuid.UUID, uuid.UUID) error     { return nil }
 func (f *fakeEvidenceCounts) Link(context.Context, *domain.EvidenceControlLink) error { return nil }
 func (f *fakeEvidenceCounts) Unlink(context.Context, uuid.UUID, uuid.UUID, uuid.UUID) error {
 	return nil
@@ -104,7 +115,12 @@ func (f *fakeEvidenceCounts) ControlsWithCoverage(context.Context, uuid.UUID, uu
 func (f *fakeEvidenceCounts) ListExpiring(context.Context, time.Time, time.Duration, int) ([]domain.Evidence, error) {
 	return nil, nil
 }
-func (f *fakeEvidenceCounts) MarkReminded(context.Context, uuid.UUID, time.Time) error { return nil }
+func (f *fakeEvidenceCounts) MarkReminded(context.Context, uuid.UUID, uuid.UUID, time.Time) error {
+	return nil
+}
+func (f *fakeEvidenceCounts) ListSeals(context.Context, uuid.UUID, []uuid.UUID) ([]domain.EvidenceSeal, error) {
+	return nil, nil
+}
 
 // --- fixture ---------------------------------------------------------------
 
@@ -351,5 +367,29 @@ func TestInheritedCoverage_UnknownFrameworkIsNotFound(t *testing.T) {
 	}
 	if _, err := f.uc.Execute(context.Background(), uuid.New(), f.socID); err == nil {
 		t.Fatal("another tenant's framework must not be readable")
+	}
+}
+
+// The far-end control lookups are judged at the use case's own clock, the same
+// instant it hands to CountCoveringByFramework, never at the repository's wall
+// clock (#419).
+func TestInheritedCoverage_LooksUpControlsAtItsOwnClock(t *testing.T) {
+	f := setupCoverage(t)
+	frozen := time.Date(2026, 3, 1, 9, 0, 0, 0, time.UTC)
+	f.uc.WithClock(func() time.Time { return frozen })
+
+	f.link(f.iso[0], f.soc[0], domain.CoverageFull)
+	f.evidenceOn(f.iso[0], 1)
+
+	if _, err := f.uc.Execute(context.Background(), f.tenant, f.socID); err != nil {
+		t.Fatalf("execute: %v", err)
+	}
+	if len(f.repo.seenGetControlAsOf) == 0 {
+		t.Fatal("no control lookup was made")
+	}
+	for i, at := range f.repo.seenGetControlAsOf {
+		if !at.Equal(frozen) {
+			t.Fatalf("lookup %d judged at %v, want the injected clock %v", i, at, frozen)
+		}
 	}
 }

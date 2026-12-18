@@ -7,6 +7,8 @@ package scanner
 
 import (
 	"context"
+	"errors"
+	"net/http"
 	"strings"
 	"time"
 
@@ -35,7 +37,11 @@ type RegisterAgentResult struct {
 	Agent       *domain.ScannerAgent `json:"agent"`
 	Token       string               `json:"token"`        // scoped scanner JWT (7d)
 	PushSecret  string               `json:"push_secret"`  // HMAC key for signing pushes
-	RotateAfter time.Time            `json:"rotate_after"` // when to re-register for a fresh token
+	ExpiresAt   time.Time            `json:"expires_at"`   // when the token stops being accepted
+	RotateAfter time.Time            `json:"rotate_after"` // when the agent should rotate it (half the TTL)
+	// RotateInSeconds is RotateAfter relative to issue: the agent adds it to its
+	// own clock, so skew with the server has no effect (D-139).
+	RotateInSeconds int64 `json:"rotate_in_seconds"`
 }
 
 // RegisterAgentUseCase enrols (or re-enrols) an on-prem Agent: it mints the
@@ -46,6 +52,21 @@ type RegisterAgentUseCase struct {
 	repo    domain.ScannerAgentRepository
 	rsaKeys *authpkg.RSAKeys
 	cipher  *CredentialCipher
+	ttl     time.Duration
+}
+
+// WithTokenTTL overrides the agent token lifetime. Only a test sets it, to cross
+// the expiry without waiting seven days.
+func (uc *RegisterAgentUseCase) WithTokenTTL(ttl time.Duration) *RegisterAgentUseCase {
+	uc.ttl = ttl
+	return uc
+}
+
+func (uc *RegisterAgentUseCase) tokenTTL() time.Duration {
+	if uc.ttl > 0 {
+		return uc.ttl
+	}
+	return scanpkg.AgentTokenTTL
 }
 
 func NewRegisterAgentUseCase(repo domain.ScannerAgentRepository, rsaKeys *authpkg.RSAKeys, cipher *CredentialCipher) *RegisterAgentUseCase {
@@ -89,7 +110,8 @@ func (uc *RegisterAgentUseCase) Execute(ctx context.Context, in RegisterAgentInp
 	agent.TokenRotatedAt = now
 
 	// Mint the scoped token and per-agent HMAC push secret.
-	token, err := scanpkg.MintAgentToken(uc.rsaKeys, in.TenantID, agent.ID)
+	ttl := uc.tokenTTL()
+	token, err := scanpkg.MintAgentTokenWithTTL(uc.rsaKeys, in.TenantID, agent.ID, ttl)
 	if err != nil {
 		return nil, domain.NewInternalError("mint agent token: " + err.Error())
 	}
@@ -102,6 +124,8 @@ func (uc *RegisterAgentUseCase) Execute(ctx context.Context, in RegisterAgentInp
 		return nil, err
 	}
 	agent.TokenHash = scanpkg.HashToken(token)
+	// A re-enrolment supersedes any rotation that was staged (D-139).
+	agent.PendingTokenHash = ""
 	agent.PushSecretEnc = pushSecretEnc
 
 	if isNew {
@@ -109,19 +133,31 @@ func (uc *RegisterAgentUseCase) Execute(ctx context.Context, in RegisterAgentInp
 			return nil, domain.NewInternalError(err.Error())
 		}
 	} else {
-		if err := uc.repo.Update(ctx, agent); err != nil {
+		// Guarded on status<>'revoked': a revocation that committed after
+		// findReenrollable read the row wins, and the installer retries into a
+		// fresh agent row (#1402).
+		if err := uc.repo.Reenroll(ctx, agent); err != nil {
+			if errors.Is(err, domain.ErrConflict) {
+				return nil, &domain.AppError{
+					Err: domain.ErrConflict, Message: "agent was revoked during enrolment, register again",
+					Code: http.StatusConflict,
+				}
+			}
 			return nil, domain.NewInternalError(err.Error())
 		}
 	}
 
 	result := &RegisterAgentResult{
-		Agent:       agent,
-		Token:       token,
-		PushSecret:  pushSecret,
-		RotateAfter: now.Add(scanpkg.AgentTokenTTL),
+		Agent:           agent,
+		Token:           token,
+		PushSecret:      pushSecret,
+		ExpiresAt:       now.Add(ttl),
+		RotateAfter:     now.Add(ttl / 2),
+		RotateInSeconds: int64((ttl / 2) / time.Second),
 	}
 	// Strip secrets from the embedded agent copy (they live only in Token/PushSecret).
 	result.Agent.TokenHash = ""
+	result.Agent.PendingTokenHash = ""
 	result.Agent.PushSecretEnc = ""
 	return result, nil
 }

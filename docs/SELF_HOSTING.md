@@ -201,22 +201,94 @@ Everything lives in `deploy/selfhost/.env` (template: `.env.example`). Notable
 optional keys:
 
 - **Payments:** `STRIPE_SECRET_KEY`, `NOTCHPAY_PUBLIC_KEY`, `CINETPAY_API_KEY` +
-  `CINETPAY_SITE_ID`. Empty ⇒ Free plan + manual/sales upgrades (no fake URLs).
+  `CINETPAY_SITE_ID`. Empty ⇒ Free plan + manual upgrades by the operator (no fake
+  URLs). No paid plan is purchasable or invoiced from the product (D-136).
+- **Operator key:** `OPENRISK_OPERATOR_KEY_HASH`, the SHA-256 of the key that lets
+  *you*, the operator, apply a paid plan by hand. Empty ⇒ nobody can (default).
+  See below.
 - **Telemetry:** `OPENRISK_TELEMETRY=off` hard-disables telemetry (see
   [TELEMETRY.md](TELEMETRY.md)). Default: opt-in from the app.
 - **Public URL / CORS:** `APP_BASE_URL`, `CORS_ORIGINS`, `VITE_API_URL` when you
   put OpenRisk behind a real domain / reverse proxy.
+
+### Applying a plan by hand (operator)
+
+A paid plan is applied by hand, **only by the operator of the instance**. A tenant
+`admin` or `root` cannot: `POST /api/v1/billing/change-plan` answers 403 to them
+whatever they ask for. A customer leaves a plan with `POST /api/v1/billing/cancel`.
+
+1. Generate a key of at least 32 random bytes (the server refuses a key shorter
+   than 32 characters) and keep it in your password manager. Only its hash goes on
+   the server:
+
+   ```bash
+   KEY="$(openssl rand -hex 32)" && [ -n "$KEY" ] && \
+     printf %s "$KEY" | sha256sum | cut -d' ' -f1   # put this in OPENRISK_OPERATOR_KEY_HASH
+   ```
+
+   The guard matters: the hash of an empty key is refused, and the route stays
+   closed (a warning is logged at boot) if the value is not a valid SHA-256 digest.
+
+2. Set `OPENRISK_OPERATOR_KEY_HASH=<the hash>` in `deploy/selfhost/.env` and restart the
+   backend. Unset or empty, the route answers 403 to everybody.
+
+3. Call the API with a valid login (the bearer token of any user) **and** the key in
+   the `X-OpenRisk-Operator-Key` header. The target organisation is named in the body;
+   `plan` is `free`, `pro`, `business` or `enterprise`:
+
+   ```bash
+   curl -X POST https://your-host/api/v1/billing/change-plan \
+     -H "Authorization: Bearer $ACCESS_TOKEN" \
+     -H "X-OpenRisk-Operator-Key: $KEY" \
+     -H "Content-Type: application/json" \
+     -d '{"tenant_id": "<organisation uuid>", "plan": "enterprise", "region": "eu"}'
+   ```
+
+   An unknown organisation or plan answers 404 and writes nothing. Each change is
+   recorded in that organisation's audit trail (actor `operator`, previous and new
+   plan); the key is never logged.
 
 ## Upgrade
 
 ```bash
 cd OpenRisk
 git pull
-./scripts/backup.sh                 # always back up first
+./scripts/backup.sh                 # 1. always back up first
+./scripts/migrate-uploads.sh        # 2. BEFORE the backend container is recreated
 cd deploy/selfhost
 docker compose pull || true         # if using prebuilt images
-docker compose up -d --build        # rebuild + restart; migrations run on boot
+docker compose up -d --build        # 3. rebuild + restart; migrations run on boot
 ```
+
+Re-running `./scripts/install.sh` instead does the same: it runs
+`scripts/migrate-uploads.sh` itself, and stops if it fails, before it recreates
+anything.
+
+### Uploaded files (evidence and exports) — #1502
+
+Before #1502 the compose file kept only `/app/uploads/exports` on a volume.
+Every evidence file lived inside the backend container itself and was lost
+each time that container was recreated, which `docker compose up -d --build`
+does on every upgrade. The compose file now mounts one volume,
+`openrisk_uploads`, on the whole `/app/uploads`.
+
+`scripts/migrate-uploads.sh` moves an older install's files into that volume,
+once: the files still in the running (or stopped) backend container, and the
+exports of the former `openrisk_exports` volume, which land under `exports/`.
+It never overwrites a file already in the volume and never deletes anything;
+it writes the marker `.migrated-uploads-v1` last, so an interrupted run is
+simply run again. Once the marker is there it does nothing.
+
+**The order matters.** The migration reads the files out of the old backend
+container. If that container has already been recreated with the new compose
+file, the files it held are gone and no script can bring them back: restore the
+backup taken in step 1. A backup made by `scripts/backup.sh` from this release
+on holds them, even when it is taken before the migration. A backup made by an
+earlier release holds the exports only: evidence uploaded before this fix and
+not migrated cannot be recovered from it.
+
+The `openrisk_exports` volume is no longer mounted but is kept for this release
+(the migration reads it); a later release removes it.
 
 `OPENRISK_DEPLOYMENT` is required from this release on (D-081). The official
 `deploy/selfhost/docker-compose.yml` already sets it. If you run your own
@@ -254,8 +326,10 @@ things change on purpose:
   same for every user, so anyone could derive them. They are deleted. Codes
   made after the fix are kept. Each person whose codes were deleted gets one
   e-mail, in their language, once the backend is up: their authenticator app
-  still works, and new codes come from Settings › Security (turn two-factor
-  off, then set it up again). Nobody is mailed twice, even across restarts or
+  still works, and new codes come from the "Regenerate backup codes" button
+  in Settings › Security, which asks for a code from the authenticator app
+  and the password (#1032). This works for administrators too, who may not
+  turn two-factor off. Nobody is mailed twice, even across restarts or
   replicas.
 - Assets created before asset categories existed get the category their type
   names (`Server` becomes `server`, `SaaS` becomes `application`). A type with
@@ -303,6 +377,9 @@ one day for the sign-up alert). Every replica must have the same key.
 During a rolling upgrade, old and new replicas count per-address attempts
 separately until the rollout ends.
 
+Every production secret, what it protects and how to rotate it (including
+`MFA_ENCRYPTION_PREVIOUS_KEY`): [`docs/security/KEY_ROTATION.md`](security/KEY_ROTATION.md).
+
 The same upgrade removes the unkeyed hashes written before it (migration
 0079, decision D-074): in the sign-in audit trail they read
 `email_sha256=redacted` and the rest of each entry stays; expired password-reset
@@ -323,6 +400,21 @@ to enrol again. A values file that still sets `backend.env.MFA_ENCRYPTION_KEY`
 keeps working, and its value moves into the Secret on the next upgrade. Move it
 to the new place with **the same value**: once anyone has enrolled two-factor, a
 different key cannot decrypt their secrets and they are locked out of it.
+
+`SCANNER_CREDENTIAL_KEY` follows the same rule (#1200). It encrypts each
+organisation's cloud, scanner-agent, vulnerability-tool and Jira/ServiceNow
+credentials. In production the backend refuses to boot without it or with the
+public development value. Compose: re-running `./scripts/install.sh` fills it
+when `.env` lacks it. Helm: `secrets.inline.scannerCredentialKey`, stored in the
+`openrisk-secrets` Secret, required at render; a values file that sets
+`backend.env.SCANNER_CREDENTIAL_KEY` keeps working and its value moves into the
+Secret. If you never set one, set any new random secret: credentials encrypted
+with the development key are re-encrypted with yours at boot. That changes
+the live rows only: any backup taken while the key was unset still holds them
+under a public key, so rotate those credentials at their provider (cloud keys,
+vulnerability-tool and Jira/ServiceNow tokens) and re-register the scanner
+agents. Keep the value you already use otherwise: a different key cannot decrypt the stored
+credentials, and they have to be entered again.
 
 `DEVICE_COOKIE_KEY` is optional (Helm: `secrets.inline.deviceCookieKey` and
 `deviceCookiePreviousKey`; compose: `.env`). It signs the cookie that lets a browser
@@ -373,9 +465,71 @@ after a cost increase.
 ./scripts/restore.sh backups/openrisk-backup-<stamp>.tar.gz
 ```
 
-The tarball contains the Postgres dump, the `secrets/` (encryption keys) and the
-generated data exports. **Store it off-box** — it holds your keys. Restore
-overwrites the current database and secrets.
+The tarball contains the Postgres dump, the `secrets/` (encryption keys), the
+`.env`, `uploads.tgz` (every uploaded file: evidence and generated exports) and
+`uploads.sha256` (the SHA-256 of each of those files). `backup.sh` checks the
+archive against those hashes before it reports success. **Store it off-box** —
+it holds your keys.
+
+Restore overwrites the current database, secrets and `.env`, and replaces the
+uploaded files of the same name (files absent from the backup are left alone).
+It checks every restored file against `uploads.sha256` and prints how many it
+verified. A backup made before #1502 has an `exports.tgz` and no `uploads.tgz`:
+its exports are restored under `/app/uploads/exports`, and it holds no evidence
+file.
+
+Both scripts stop with a non-zero exit, naming the step, on any failure: a
+failed copy, a failed archive or a hash that does not match. Before #1502 they
+ignored a failed file copy and still printed success.
+
+### Nightly, encrypted, retained, pushed off-site (#1629)
+
+```bash
+sudo ./scripts/backup-schedule.sh install    # every day at 02:00 UTC; safe to re-run
+./scripts/backup-schedule.sh status
+./scripts/backup-status.sh                   # exit 0 if the last good backup is < 26 h old
+sudo ./scripts/backup-schedule.sh uninstall
+```
+
+`backup-schedule.sh install` writes the systemd timer `openrisk-backup.timer`
+(a run missed while the machine was off happens at the next boot), or, without
+systemd, the cron file `/etc/cron.d/openrisk-backup`. Installing one removes the
+other. The job runs `scripts/backup.sh` as the user who owns the clone, never as
+root, so that user must be in the `docker` group; the install refuses otherwise.
+It writes into `backups/` of the clone. Logs: `journalctl -u openrisk-backup.service`,
+or `backups/backup.log` with cron. Whoever can write the clone decides what the
+job runs: keep the clone writable by its owner only.
+
+The rest is set in `deploy/selfhost/backup.env` (copy
+`deploy/selfhost/backup.env.example`, then `chmod 600`: `backup.sh` refuses the
+file when others can write to it). Changing it needs no reinstall.
+
+| Setting | Effect |
+|---|---|
+| `BACKUP_AGE_RECIPIENT` | Encrypts the archive with [age](https://github.com/FiloSottile/age) (`apt install age`) for this public key: `backup.sh` writes `openrisk-backup-<stamp>.tar.gz.age` and no clear archive file. During the run the dump, `secrets/` and `.env` are staged in clear in `.backup-work.*` inside the clone (owner-only), removed at the end, or by the next run after a crash. Make the key pair on another machine (`age-keygen -o openrisk-backup.key`, then `age-keygen -y openrisk-backup.key` prints the public key) and keep the private key off this server. |
+| `BACKUP_PUSH_CMD` | Copies each archive off the machine, for example `rclone copy "$1" offsite:openrisk/`. Run by `sh -c` with the archive path as `$1`; a non-zero exit fails the backup. **Refused without `BACKUP_AGE_RECIPIENT`**: no archive leaves the machine in clear. |
+| `BACKUP_RETENTION_DAYS`, `BACKUP_KEEP_MIN` | After a successful backup, archives older than 30 days are deleted, except the 3 newest, kept whatever their age. A failed backup deletes nothing. |
+
+A backup succeeds only when the archive is written, verified and, if
+`BACKUP_PUSH_CMD` is set, pushed. Only then does `backup.sh` write
+`backups/.last-success` and prune. `scripts/backup-status.sh` reads that file and
+exits non-zero, printing the age, when it is older than 26 hours
+(`BACKUP_MAX_AGE_HOURS`) or missing: run it from your monitoring. A failed
+backup prints `[backup] FAILED: <step>` and exits non-zero.
+
+To restore an encrypted archive, decrypt it first, on a machine that holds the
+private key:
+
+```bash
+age -d -i openrisk-backup.key -o openrisk-backup.tar.gz openrisk-backup-<stamp>.tar.gz.age
+./scripts/restore.sh openrisk-backup.tar.gz
+```
+
+`.github/workflows/selfhost-install.yml` runs each of these paths on a fresh VM
+(`scripts/ci/selfhost-backup-proof.sh`), including a restore of a decrypted
+archive over a destroyed stack. Not provided: choosing and paying for the
+off-site storage (#1591), timed restore and RTO/RPO figures (#488),
+point-in-time recovery, and any scheduled backup in the Helm chart.
 
 ## ARM64 (AWS Graviton, Apple Silicon, Raspberry Pi)
 
@@ -397,7 +551,10 @@ A maintained chart lives in [`helm/openrisk`](../helm/openrisk) with
 `values-dev.yaml` / `values-staging.yaml` / `values-prod.yaml`. It schedules on
 ARM64 nodes when you provide ARM64 images (above). Provide the same secrets
 (`RSA_*`, `MFA_ENCRYPTION_KEY`, `SCANNER_CREDENTIAL_KEY`, `AUDIT_EXPORT_KEY`) and
-optional payment/telemetry env via the chart's `values` / a `Secret`.
+optional payment/telemetry env via the chart's `values` / a `Secret`. Set
+`AUDIT_EXPORT_KEY` as `secrets.inline.auditExportKey` (and rotation as
+`secrets.inline.mfaEncryptionPreviousKey`); the older `backend.env.<NAME>` form
+still works and is moved into the Secret.
 
 `backend.deployment` has no default and the render fails without it (D-081).
 The repository's values files set it to `self_hosted`; with your own values

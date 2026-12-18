@@ -35,7 +35,6 @@ Last updated: 2026-07-13.
 | PATCH | `/api/v1/risks/:id` | risk:update | |
 | DELETE | `/api/v1/risks/:id` | risk:delete | |
 | GET | `/api/v1/risks/:id/timeline` (+ `/score-changes`, `/status-changes`, `/trend`, `/since/:timestamp`, `/changes/:type`) | risk:read | History |
-| GET | `/api/v1/risks/:id/incidents` | | Incidents linked to a risk |
 
 ## Mitigations
 Mitigations are **risk-scoped**: create under a risk, not at `/mitigations`.
@@ -62,7 +61,6 @@ Tenant-scoped register. `:id` is the numeric incident id.
 | DELETE | `/api/v1/incidents/:id` | writer | |
 | GET | `/api/v1/incidents/:id/timeline` | | Timeline events |
 | POST/GET/PUT | `/api/v1/incidents/:id/actions[...]` | writer | Mitigation actions |
-| POST | `/api/v1/incidents/:id/risks/:riskId` | writer | Link a risk (legacy; uint↔uuid mismatch — see ROADMAP 14.1) |
 
 ## Compliance (M1–M4)
 See `docs/openapi.yaml` for schemas. Perms: `compliance:{frameworks,controls,evidences}:{read,create,update,delete}`.

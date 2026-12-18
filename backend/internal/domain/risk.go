@@ -366,6 +366,12 @@ type Risk struct {
 	MitigationsCount int      `gorm:"-" json:"mitigations_count"`
 	Assets           []*Asset `gorm:"many2many:risk_assets;" json:"assets,omitempty"`
 
+	// ScoreTrend is computed, NOT persisted: set by the list use case from the
+	// history snapshots (nil = no snapshot). Not serialised here — the list
+	// response carries it as `trend`, other endpoints do not claim a trend they
+	// did not compute.
+	ScoreTrend *RiskTrend `gorm:"-" json:"-"`
+
 	// Computed Fields (NOT persisted, populated by handlers/use cases)
 	// These help with API responses but are never stored in DB
 	RiskWithDetails *RiskDetail `gorm:"-" json:"-"`
@@ -442,6 +448,10 @@ func (r *Risk) BulkSnapshot() map[string]interface{} {
 	if r.AssignedTo != nil {
 		assignedTo = r.AssignedTo.String()
 	}
+	var ownerID interface{}
+	if r.OwnerID != nil {
+		ownerID = r.OwnerID.String()
+	}
 	// Copy the slice: the snapshot must not alias the live risk, or mutating the
 	// tags would retroactively rewrite the "before" the caller already took.
 	tags := make([]string, len(r.Tags))
@@ -452,12 +462,28 @@ func (r *Risk) BulkSnapshot() map[string]interface{} {
 		// a trail that showed one without the other would not explain the change.
 		"lifecycle_state": string(r.State()),
 		"assigned_to":     assignedTo,
+		"owner_id":        ownerID,
 		"tags":            tags,
 	}
 }
 
 // OwnershipBlock implements OwnedEntity.
 func (r *Risk) OwnershipBlock() *Ownership { return &r.Ownership }
+
+// HasLossFigures reports whether the tenant entered at least one loss amount
+// above zero for this risk: an SLE, a fine, a data-loss or other direct cost,
+// or the downtime pair. A zero is not a loss figure: the CRQ engine ignores it
+// and falls back to the reference model. This is the Go twin of the
+// "quantified" FILTER in GormRiskRepository.CountFinancialCoverage (financial
+// screen) and in the dashboard aggregate (dashboard_handler.go); a Postgres
+// test keeps the first equal to it (#1033). A risk with loss figures but no
+// ARO is quantified even though its ALE falls back to the reference value,
+// since the frequency is the only thing missing.
+func (r *Risk) HasLossFigures() bool {
+	pos := func(p *float64) bool { return p != nil && *p > 0 }
+	return pos(r.SLEXAF) || pos(r.FinesXAF) || pos(r.DataLossCostXAF) ||
+		pos(r.OtherDirectCostXAF) || (pos(r.DowntimeHours) && pos(r.HourlyDowntimeCostXAF))
+}
 
 // CountMitigations fills the computed count from the preloaded relation.
 // Called by the repository after every read that preloads Mitigations.

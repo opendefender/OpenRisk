@@ -12,9 +12,9 @@ import (
 	"github.com/google/uuid"
 )
 
-// SSEChannel returns the Redis pub/sub channel a tenant's clients subscribe to
-// for live scan events (preview ready, scan failed). The agent SSE stream and
-// the InfrastructurePage both listen here.
+// SSEChannel returns the Redis pub/sub channel live scan events (preview ready,
+// scan failed) are published on. Nothing subscribes since GET /scanner/events
+// was removed (#527); it is kept for a future scan.* event on the realtime hub.
 func SSEChannel(tenantID uuid.UUID) string {
 	return fmt.Sprintf("sse:scan:%s", tenantID)
 }

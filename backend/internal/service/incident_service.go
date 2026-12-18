@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/opendefender/openrisk/internal/domain"
 	"github.com/opendefender/openrisk/internal/infrastructure/database"
 	"gorm.io/datatypes"
@@ -69,7 +70,17 @@ func (s *IncidentService) CreateIncident(tenantID string, req domain.IncidentCre
 	// Validate severity
 	validSeverities := map[string]bool{"critical": true, "high": true, "medium": true, "low": true}
 	if !validSeverities[req.Severity] {
-		return nil, fmt.Errorf("invalid severity: %s", req.Severity)
+		return nil, domain.NewValidationErrorWithFields("invalid incident", []domain.FieldError{{
+			Field:   "severity",
+			Message: "severity is required and must be one of critical, high, medium, low",
+		}})
+	}
+
+	// #1520: every risk the incident names must be this tenant's. Checked before
+	// anything is written, so a refusal leaves no incident behind.
+	riskIDs, err := s.checkRiskIDs(tenantID, req.RiskIDs)
+	if err != nil {
+		return nil, err
 	}
 
 	// Convert assets to JSON
@@ -91,7 +102,7 @@ func (s *IncidentService) CreateIncident(tenantID string, req domain.IncidentCre
 		ReportedBy:     req.ReportedBy,
 		RiskID:         req.RiskID,
 		ImpactedAssets: assetsJSON,
-		RiskIDs:        domain.StringList(req.RiskIDs),
+		RiskIDs:        domain.StringList(riskIDs),
 		AssetIDs:       domain.StringList(req.AssetIDs),
 		Stakeholders:   domain.IncidentStakeholderList(req.Stakeholders),
 
@@ -133,6 +144,54 @@ func (s *IncidentService) CreateIncident(tenantID string, req domain.IncidentCre
 	return incident, nil
 }
 
+// checkRiskIDs verifies, with one tenant-scoped query, that each entry of
+// risk_ids is a risk of the tenant. An entry that is not a UUID is a validation
+// error; a well-formed id that is not the tenant's, foreign or unknown, is
+// not-found with the same message for both, so the answer is no existence
+// oracle (#1520). Duplicates are collapsed before the lookup.
+func (s *IncidentService) checkRiskIDs(tenantID string, riskIDs []string) ([]string, error) {
+	if len(riskIDs) == 0 {
+		return riskIDs, nil
+	}
+	tid, err := uuid.Parse(tenantID)
+	if err != nil || tid == uuid.Nil {
+		return nil, domain.NewUnauthorizedError("no tenant")
+	}
+	seen := map[uuid.UUID]struct{}{}
+	ids := make([]uuid.UUID, 0, len(riskIDs))
+	canonical := make([]string, 0, len(riskIDs))
+	for _, raw := range riskIDs {
+		id, perr := uuid.Parse(strings.TrimSpace(raw))
+		if perr != nil {
+			return nil, domain.NewValidationError("risk_ids must contain risk ids (UUIDs)")
+		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		ids = append(ids, id)
+		canonical = append(canonical, id.String())
+	}
+	var found []string
+	if err := s.db.Model(&domain.Risk{}).
+		Where("tenant_id = ? AND id IN ?", tid, ids).
+		Pluck("id", &found).Error; err != nil {
+		return nil, fmt.Errorf("failed to verify risk_ids: %w", err)
+	}
+	owned := make(map[uuid.UUID]struct{}, len(found))
+	for _, f := range found {
+		if id, perr := uuid.Parse(f); perr == nil {
+			owned[id] = struct{}{}
+		}
+	}
+	for _, id := range ids {
+		if _, ok := owned[id]; !ok {
+			return nil, domain.NewNotFoundError("risk", id.String())
+		}
+	}
+	return canonical, nil
+}
+
 // GetIncident retrieves an incident by ID
 func (s *IncidentService) GetIncident(tenantID string, incidentID uint) (*domain.Incident, error) {
 	var incident domain.Incident
@@ -142,6 +201,12 @@ func (s *IncidentService) GetIncident(tenantID string, incidentID uint) (*domain
 	// this endpoint used to 500. RiskID is returned as-is.
 	if err := s.db.Where("tenant_id = ? AND id = ?", tenantID, incidentID).
 		First(&incident).Error; err != nil {
+		// #1319: a missing or foreign id is the typed ErrNotFound, so the handler
+		// answers 404 instead of a 500 that confirms nothing but breaks the
+		// oracle-equality rule of the cross-tenant suite.
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, fmt.Errorf("incident not found: %w", domain.ErrNotFound)
+		}
 		return nil, fmt.Errorf("incident not found: %w", err)
 	}
 	return &incident, nil
@@ -209,7 +274,10 @@ func (s *IncidentService) UpdateIncident(tenantID string, incidentID uint, req d
 	if req.Severity != "" {
 		validSeverities := map[string]bool{"critical": true, "high": true, "medium": true, "low": true}
 		if !validSeverities[req.Severity] {
-			return nil, fmt.Errorf("invalid severity: %s", req.Severity)
+			return nil, domain.NewValidationErrorWithFields("invalid incident", []domain.FieldError{{
+				Field:   "severity",
+				Message: "severity is required and must be one of critical, high, medium, low",
+			}})
 		}
 	}
 
@@ -259,7 +327,7 @@ func (s *IncidentService) UpdateIncident(tenantID string, incidentID uint, req d
 		}
 	}
 
-	if err := s.db.Model(incident).Updates(updates).Error; err != nil {
+	if err := s.db.Model(incident).Where("tenant_id = ?", incident.TenantID).Updates(updates).Error; err != nil {
 		return nil, fmt.Errorf("failed to update incident: %w", err)
 	}
 
@@ -301,9 +369,15 @@ func (s *IncidentService) UpdateIncident(tenantID string, incidentID uint, req d
 
 // DeleteIncident soft deletes an incident
 func (s *IncidentService) DeleteIncident(tenantID string, incidentID uint) error {
-	if err := s.db.Where("tenant_id = ? AND id = ?", tenantID, incidentID).
-		Delete(&domain.Incident{}).Error; err != nil {
-		return fmt.Errorf("failed to delete incident: %w", err)
+	res := s.db.Where("tenant_id = ? AND id = ?", tenantID, incidentID).
+		Delete(&domain.Incident{})
+	if res.Error != nil {
+		return fmt.Errorf("failed to delete incident: %w", res.Error)
+	}
+	// #1319: deleting a row that is not this tenant's affects nothing and must
+	// say so, with the same answer as an id that never existed.
+	if res.RowsAffected == 0 {
+		return domain.ErrNotFound
 	}
 	return nil
 }
@@ -359,27 +433,6 @@ func (s *IncidentService) GetTimeline(tenantID string, incidentID uint) ([]domai
 		return nil, fmt.Errorf("failed to get timeline: %w", err)
 	}
 	return timeline, nil
-}
-
-// LinkRisk links an incident to a risk (tenant-scoped)
-func (s *IncidentService) LinkRisk(tenantID string, incidentID, riskID uint) error {
-	if err := s.ownsIncident(tenantID, incidentID); err != nil {
-		return err
-	}
-	if err := s.db.Model(&domain.Incident{}).
-		Where("id = ? AND tenant_id = ?", incidentID, tenantID).
-		Update("risk_id", riskID).Error; err != nil {
-		return fmt.Errorf("failed to link risk: %w", err)
-	}
-
-	// Add timeline entry
-	if err := s.AddTimelineEntry(incidentID, "risk_link",
-		fmt.Sprintf("Linked to risk ID %d", riskID),
-		fmt.Sprintf("%d", riskID), "system"); err != nil {
-		log.Printf("Warning: failed to add risk_link timeline entry for incident %d: %v", incidentID, err)
-	}
-
-	return nil
 }
 
 // CreateIncidentAction creates a mitigation action for incident (tenant-scoped)
@@ -493,6 +546,35 @@ func (s *IncidentService) GetIncidentStats(tenantID string) map[string]interface
 	return stats
 }
 
+// OpenIncidentCountsBySeverity counts the tenant's open incidents by severity,
+// for the organisation score (#1665). Open means open, in_progress (the status
+// the incident API writes for an incident under way) or investigating (older
+// rows), as the Action Center reads it (#902). A resolved or closed incident
+// counts for nothing. One tenant-scoped query; an empty or nil tenant is refused
+// rather than counted across every tenant.
+func (s *IncidentService) OpenIncidentCountsBySeverity(tenantID string) (map[string]int, error) {
+	if tenantID == "" || tenantID == uuid.Nil.String() {
+		return nil, domain.ErrForbidden
+	}
+	var rows []struct {
+		Severity string
+		Count    int
+	}
+	err := s.db.Model(&domain.Incident{}).
+		Where("tenant_id = ? AND status IN ?", tenantID, []string{"open", "in_progress", "investigating"}).
+		Select("severity, COUNT(*) AS count").
+		Group("severity").
+		Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]int, len(rows))
+	for _, r := range rows {
+		out[r.Severity] = r.Count
+	}
+	return out, nil
+}
+
 // IncidentTrendData is one month of the incident histogram.
 type IncidentTrendData struct {
 	Month    string
@@ -568,17 +650,6 @@ func (s *IncidentService) GetIncidentAnalytics(tenantID string, months int) (*In
 		out.Trend = append(out.Trend, IncidentTrendData{Month: r.Month, Total: r.Total, Critical: r.Critical, High: r.High})
 	}
 	return out, nil
-}
-
-// GetIncidentsForRisk retrieves all incidents linked to a risk
-func (s *IncidentService) GetIncidentsForRisk(tenantID string, riskID uint) ([]domain.Incident, error) {
-	var incidents []domain.Incident
-	if err := database.DB.Where("tenant_id = ? AND risk_id = ?", tenantID, riskID).
-		Order("created_at DESC").
-		Find(&incidents).Error; err != nil {
-		return nil, fmt.Errorf("failed to get incidents for risk: %w", err)
-	}
-	return incidents, nil
 }
 
 // GetIncidentMetrics retrieves comprehensive incident analytics metrics

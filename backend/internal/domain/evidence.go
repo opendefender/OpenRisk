@@ -163,6 +163,44 @@ type Evidence struct {
 	Source       EvidenceSource `gorm:"type:varchar(20);not null;default:'manual';index" json:"source"`
 	SourceDetail string         `gorm:"size:255;not null;default:''" json:"source_detail"`
 
+	// ---- Version chain (#1626) ----
+
+	// SupersedesID names the version this row replaced; nil on a first version.
+	// The unique index keeps a chain linear: a version is replaced at most once.
+	SupersedesID *uuid.UUID `gorm:"type:uuid;uniqueIndex:uq_evidences_supersedes_id" json:"supersedes_id"`
+	// SupersededAt is when a newer version replaced this one; nil while it is the
+	// current version. A superseded row keeps its file and hash untouched but no
+	// longer covers any control (see Covers). Written only by the repository's
+	// CreateVersion, never by Update.
+	SupersededAt *time.Time `gorm:"index:idx_evidences_superseded_at" json:"superseded_at"`
+
+	// ---- Record integrity (#554) ----
+
+	// ContentHash is the SHA-256 (lower-case hex) of the exact bytes saved,
+	// computed server-side at ingest and never accepted from a client. Empty on
+	// rows that predate #554 and on evidence that holds no file; Download serves
+	// such a file but flags it unverified. It is not in the repository's Update
+	// column list: nothing but Create ever writes it.
+	ContentHash   string `gorm:"type:varchar(64);not null;default:''" json:"content_hash"`
+	HashAlgorithm string `gorm:"type:varchar(16);not null;default:''" json:"hash_algorithm"`
+	// ObservedFrom..ObservedTo is the period the proof describes; the invariant
+	// is ObservedFrom <= ObservedTo <= CollectedAt. A point-in-time observation
+	// stores both equal to CollectedAt.
+	ObservedFrom *time.Time `json:"observed_from"`
+	ObservedTo   *time.Time `json:"observed_to"`
+	// CollectionMethod is how the proof reached the register. Its own axis,
+	// distinct from Source (see ADR 0008 A11).
+	CollectionMethod CollectionMethod `gorm:"type:varchar(24);not null;default:''" json:"collection_method"`
+	// CollectorKind and CollectorRef name who or what collected it. The ref is an
+	// identifier (a user id, a connector name, a job name), never a credential.
+	CollectorKind CollectorKind `gorm:"type:varchar(16);not null;default:''" json:"collector_kind"`
+	CollectorRef  string        `gorm:"size:128;not null;default:''" json:"collector_ref"`
+	// Signature is an optional base64 detached signature. Stored, never verified
+	// here, and kept out of the JSON (up to 8 KiB per row on a list page); the
+	// record shows its presence as SignaturePresent.
+	Signature          string `gorm:"type:text;not null;default:''" json:"-"`
+	SignatureAlgorithm string `gorm:"size:32;not null;default:''" json:"signature_algorithm"`
+
 	// Ownership — who answers for this proof, who must refresh it, who validates
 	// it. Same embedded block as Risk/Mitigation/Incident/RemediationPlan.
 	Ownership `gorm:"embedded"`
@@ -192,6 +230,18 @@ type Evidence struct {
 	Controls []EvidenceControlRef `gorm:"-" json:"controls,omitempty"`
 	// CollectedByEmail resolves the actor for display; empty when unresolvable.
 	CollectedByEmail string `gorm:"-" json:"collected_by_email,omitempty"`
+	// Integrity, the signature flags, Assurance and Confidence are derived on read from the
+	// stored fields (see evidence_integrity.go); there is no column for any.
+	Integrity EvidenceIntegrity `gorm:"-" json:"integrity"`
+	// SignatureVerified is always false until a verifier exists.
+	SignaturePresent  bool              `gorm:"-" json:"signature_present"`
+	SignatureVerified bool              `gorm:"-" json:"signature_verified"`
+	Assurance         EvidenceAssurance `gorm:"-" json:"assurance"`
+	Confidence        float64           `gorm:"-" json:"confidence"`
+	// Sealed is true while an audit relies on this artifact (D-148): see
+	// EvidenceSeal. SealedByAuditID names one sealing audit, nil when unsealed.
+	Sealed          bool       `gorm:"-" json:"sealed"`
+	SealedByAuditID *uuid.UUID `gorm:"-" json:"sealed_by_audit_id,omitempty"`
 }
 
 func (Evidence) TableName() string { return "evidences" }
@@ -245,9 +295,22 @@ func (e *Evidence) EffectiveStatus(now time.Time) EvidenceStatus {
 // difference between a document store and a GRC tool: a control whose only proof
 // went stale must fall back out of "implemented", not sit there claiming coverage
 // on the strength of a file that was uploaded once.
+//
+// A version replaced at or before now does not cover either (#1626): the
+// current version answers for the control, the old one stays on record only.
+// The SQL twins of this predicate read `superseded_at IS NULL OR superseded_at
+// > asOf`; TestEvidenceCoverage_PredicatesAgree pins every one of them to it.
 func (e *Evidence) Covers(now time.Time) bool {
+	if e.IsSupersededAt(now) {
+		return false
+	}
 	s := e.EffectiveStatus(now)
 	return s == EvidenceStatusValid || s == EvidenceStatusExpiring
+}
+
+// IsSupersededAt reports whether a newer version had replaced this one at now.
+func (e *Evidence) IsSupersededAt(now time.Time) bool {
+	return e.SupersededAt != nil && !e.SupersededAt.After(now)
 }
 
 // DaysUntil returns whole calendar days until expiry (negative once past), or nil
@@ -265,6 +328,7 @@ func (e *Evidence) DaysUntil(now time.Time) *int {
 func (e *Evidence) Decorate(now time.Time) {
 	e.Status = e.EffectiveStatus(now)
 	e.DaysUntilExpiry = e.DaysUntil(now)
+	e.DeriveIntegrity()
 	if e.ControlIDs == nil {
 		e.ControlIDs = []uuid.UUID{}
 	}
@@ -291,6 +355,20 @@ type EvidenceControlLink struct {
 
 func (EvidenceControlLink) TableName() string { return "evidence_control_links" }
 
+// EvidenceSeal is one reason an artifact is sealed (D-148): its link to
+// ControlID falls under AuditID, an audit of the same tenant that is
+// in_progress, or completed after the link was made. A program-wide audit (no
+// framework) covers every control.
+//
+// Derived on read, never stored, like EffectiveStatus: the seal holds while the
+// audit does, and nothing has to remember to lift it. A planned or cancelled
+// audit seals nothing.
+type EvidenceSeal struct {
+	EvidenceID uuid.UUID
+	ControlID  uuid.UUID
+	AuditID    uuid.UUID
+}
+
 // EvidenceFilter narrows a library listing. Zero value means "everything".
 type EvidenceFilter struct {
 	Type      EvidenceType
@@ -313,7 +391,14 @@ type EvidenceRepository interface {
 	Update(ctx context.Context, e *Evidence) error
 	GetByID(ctx context.Context, tenantID, id uuid.UUID) (*Evidence, error)
 	List(ctx context.Context, tenantID uuid.UUID, f EvidenceFilter) ([]Evidence, int64, error)
+	// Delete soft-deletes an artifact. Its control links stay in place, so that
+	// Restore can bring the artifact back with every mapping it had (#1178);
+	// every coverage read joins on the artifact being live.
 	Delete(ctx context.Context, tenantID, id uuid.UUID) error
+	// Restore undoes Delete: the artifact is live again with the links it had.
+	// Restoring an artifact that is already live is a no-op; an id that is
+	// absent or another tenant's is ErrNotFound.
+	Restore(ctx context.Context, tenantID, id uuid.UUID) error
 
 	// Link attaches an artifact to a control. Idempotent: re-linking the same
 	// pair is a no-op rather than a duplicate row.
@@ -338,5 +423,18 @@ type EvidenceRepository interface {
 	// have not been reminded since their last change — the worker's query.
 	ListExpiring(ctx context.Context, now time.Time, window time.Duration, limit int) ([]Evidence, error)
 	// MarkReminded stamps the reminder time.
-	MarkReminded(ctx context.Context, id uuid.UUID, at time.Time) error
+	MarkReminded(ctx context.Context, tenantID, id uuid.UUID, at time.Time) error
+
+	// CreateVersion records next as the version that replaces prev (#1626), in
+	// one transaction: prev gets superseded_at = at only if it is still current
+	// (otherwise ErrConflict and nothing is written), next is created with
+	// supersedes_id = prev.ID, and every control link of prev is copied to next.
+	// prev's row, links and file are otherwise left untouched.
+	CreateVersion(ctx context.Context, prev, next *Evidence, linkedBy *uuid.UUID, at time.Time) error
+	// ListVersions returns the live versions of the chain the given evidence
+	// belongs to, oldest first. Empty when the evidence is not the tenant's.
+	ListVersions(ctx context.Context, tenantID, id uuid.UUID) ([]Evidence, error)
+	// ListSeals returns every seal on a set of artifacts (D-148), at most one
+	// row per (evidence, control, audit). Empty when none is sealed.
+	ListSeals(ctx context.Context, tenantID uuid.UUID, evidenceIDs []uuid.UUID) ([]EvidenceSeal, error)
 }

@@ -143,6 +143,10 @@ Prices are purchasing-power adjusted by region. A trial of any paid plan runs
   lacks and explains the value with an upgrade CTA (`FeatureGate` /
   `UpsellLock`, `PlanCapNotice`). A wall that explains converts; a
   wall that hides frustrates.
-- Payment runs through **Stripe** (cards) or **Notchpay / CinetPay** (MTN MoMo,
-  Orange Money, Wave). With no gateway configured, paid plans still start as a
-  trial and Enterprise is sales-invoiced — nothing is faked.
+- Payment gateways (**Stripe** for cards, **Notchpay / CinetPay** for MTN MoMo,
+  Orange Money, Wave) exist in the code but are **not offered**: no legal entity
+  exists yet, so nothing is invoiced and no paid plan is purchasable (D-136). A paid
+  plan is applied **by hand, only by the operator of the instance**, with the operator
+  key (`POST /billing/change-plan`, see [SELF_HOSTING.md](SELF_HOSTING.md#applying-a-plan-by-hand-operator));
+  a tenant admin or root cannot, and gets 403. Every such change is written to the
+  audit trail. Nothing is faked.

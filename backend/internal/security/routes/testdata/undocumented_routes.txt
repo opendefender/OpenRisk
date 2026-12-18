@@ -81,24 +81,17 @@ GET /custom-fields/:id
 PATCH /custom-fields/:id
 GET /custom-fields/scope/:scope
 POST /custom-fields/templates/:id/apply
-GET /dashboard/complete
 GET /dashboard/metrics
 GET /dashboard/mitigation-progress
 GET /dashboard/mitigation-status
 GET /dashboard/risk-trends
 GET /dashboard/severity-distribution
-GET /dashboard/top-risks
 GET /entities
 GET /entities/:type/:id
 GET /entities/:type/:id/audit
 GET /entities/:type/:id/relations
 GET /entitlements
-GET /evidence
-POST /evidence
 DELETE /evidence/:evidenceId
-GET /evidence/:evidenceId
-PATCH /evidence/:evidenceId
-GET /evidence/:evidenceId/download
 POST /evidence/:evidenceId/links
 DELETE /evidence/:evidenceId/links/:controlId
 POST /evidence/:evidenceId/review
@@ -135,7 +128,6 @@ PUT /incidents/:id/actions/:actionId
 GET /incidents/:id/post-mortem
 PUT /incidents/:id/post-mortem
 POST /incidents/:id/post-mortem/publish
-POST /incidents/:id/risks/:riskId
 GET /incidents/:id/timeline
 GET /incidents/origins
 GET /incidents/stats
@@ -143,7 +135,6 @@ POST /integrations/:id/test
 POST /invitations/accept
 GET /invitations/preview
 GET /mitigations
-GET /mitigations/events
 DELETE /mitigations/:id
 GET /mitigations/:id
 PATCH /mitigations/:id/reorder-subactions
@@ -224,7 +215,6 @@ GET /reports/:reportId
 POST /reports/:reportId/comments
 GET /reports/:reportId/compare
 GET /reports/:reportId/download
-GET /reports/:reportId/progress
 POST /reports/:reportId/transition
 GET /reports/:reportId/verify
 GET /reports/:reportId/versions
@@ -236,7 +226,6 @@ PATCH /risk-categories/:id
 GET /risks/:id/control-mappings
 POST /risks/:id/control-mappings
 DELETE /risks/:id/control-mappings/:mappingId
-GET /risks/:id/incidents
 GET /risks/:id/mitigations
 POST /risks/:id/review
 GET /risks/:id/score-working
@@ -261,7 +250,6 @@ GET /scanner/configs
 POST /scanner/configs
 DELETE /scanner/configs/:id
 POST /scanner/configs/:id/registration-token
-GET /scanner/events
 POST /scanner/jobs/:id/ignore
 POST /scanner/jobs/:id/import
 GET /scanner/jobs/:id/preview
@@ -277,7 +265,6 @@ GET /score-engine/matrix
 GET /score-engine/metrics
 GET /score/history
 GET /score/model
-POST /score/preview
 GET /search
 GET /stats/mitigation-metrics
 GET /stats/risk-distribution

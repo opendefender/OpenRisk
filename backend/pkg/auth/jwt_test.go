@@ -111,7 +111,7 @@ func TestValidateAccessToken_Expired(t *testing.T) {
 // that treats the result as a session must see it refused.
 func TestValidateAccessToken_RejectsTypedTokens(t *testing.T) {
 	keys := testKeys(t)
-	for _, typ := range []string{TokenTypeMFARequired, TokenTypeMFAEnrollment, "refresh", "anything-else"} {
+	for _, typ := range []string{TokenTypeMFARequired, TokenTypeMFAEnrollment, TokenTypeScannerRegistration, TokenTypeScannerAgent, "refresh", "anything-else"} {
 		t.Run(typ, func(t *testing.T) {
 			tok, _, err := GenerateTypedToken(keys, uuid.New(), uuid.New(), nil, nil, nil, 5*time.Minute, typ)
 			if err != nil {
@@ -186,5 +186,83 @@ func TestGenerateSessionAccessToken_CarriesSID(t *testing.T) {
 	}
 	if claims.SID != "" {
 		t.Fatalf("an unbound token must carry no sid, got %q", claims.SID)
+	}
+}
+
+// #1052 — the untyped shape the scanner minters used before D-138 is a scanner
+// credential, never a session.
+func TestValidateAccessToken_LegacyScannerShape_Refused(t *testing.T) {
+	keys := testKeys(t)
+	for name, perms := range map[string][]string{
+		"register":           {ScannerScopeRegister},
+		"stream+push":        {ScannerScopeStream, ScannerScopePush},
+		"push+stream (swap)": {ScannerScopePush, ScannerScopeStream},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tok, _, err := GenerateAccessToken(keys, uuid.New(), uuid.New(), nil, perms, nil, time.Hour)
+			if err != nil {
+				t.Fatalf("generate: %v", err)
+			}
+			if claims, err := ValidateAccessToken(keys, tok, nil); err != ErrTokenInvalid || claims != nil {
+				t.Fatalf("got (%v, %v), want (nil, ErrTokenInvalid)", claims, err)
+			}
+		})
+	}
+}
+
+func TestIsLegacyScannerToken_DoesNotMatchUserTokens(t *testing.T) {
+	keys := testKeys(t)
+	tenant := uuid.New()
+	roles := map[uuid.UUID]string{tenant: "root"}
+	session := func(perms []string) string {
+		tok, _, err := GenerateSessionAccessToken(keys, uuid.New(), tenant, roles, perms, nil, time.Hour, uuid.New())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tok
+	}
+	untyped := func(roles map[uuid.UUID]string, perms []string) string {
+		tok, _, err := GenerateAccessToken(keys, uuid.New(), tenant, roles, perms, nil, time.Hour)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tok
+	}
+	sidAndScanner, _, err := GenerateSessionAccessToken(keys, uuid.New(), tenant, nil,
+		[]string{ScannerScopeRegister}, nil, time.Hour, uuid.New())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := map[string]string{
+		"session with *":                   session([]string{"*"}),
+		"session with scanner:read":        session([]string{"scanner:read"}),
+		"register plus risks:read":         untyped(nil, []string{ScannerScopeRegister, "risks:read"}),
+		"register plus org_roles":          untyped(roles, []string{ScannerScopeRegister}),
+		"register plus sid":                sidAndScanner,
+		"empty perms":                      untyped(nil, nil),
+		"register plus stream (mixed set)": untyped(nil, []string{ScannerScopeRegister, ScannerScopeStream}),
+		"stream alone":                     untyped(nil, []string{ScannerScopeStream}),
+		"wildcard scanner:*":               untyped(nil, []string{"scanner:*"}),
+	}
+	for name, tok := range cases {
+		t.Run(name, func(t *testing.T) {
+			claims, err := ValidateToken(keys, tok, nil)
+			if err != nil {
+				t.Fatalf("validate: %v", err)
+			}
+			if claims.IsLegacyScannerToken() {
+				t.Fatalf("%s matched the legacy scanner shape", name)
+			}
+		})
+	}
+	// Positive control, including a duplicate entry.
+	for _, perms := range [][]string{
+		{ScannerScopeRegister}, {ScannerScopeRegister, ScannerScopeRegister},
+		{ScannerScopeStream, ScannerScopePush}, {ScannerScopePush, ScannerScopeStream, ScannerScopePush},
+	} {
+		claims, err := ValidateToken(keys, untyped(nil, perms), nil)
+		if err != nil || !claims.IsLegacyScannerToken() {
+			t.Fatalf("perms %v: legacy=%v err=%v, want true", perms, err == nil && claims.IsLegacyScannerToken(), err)
+		}
 	}
 }

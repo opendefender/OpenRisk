@@ -1,0 +1,36 @@
+name: Board scripts tests
+
+# Tests scripts/board/ on the PR's own code. Kept apart from board.yml so the board
+# sync itself never shows as a check on a PR (#1662). Not a required check.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths:
+      - 'scripts/board/**'
+      - '.github/board.json'
+      - '.github/workflows/board.yml'
+      - '.github/workflows/board-tests.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A new push to the same PR cancels the older run; nothing else does.
+concurrency:
+  group: board-test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Board scripts tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+      - run: node --test scripts/board/*.test.mjs

@@ -167,13 +167,20 @@ func (a *Agent) pushInventory(b inventoryBody) error {
 	if err != nil {
 		return err
 	}
-	mac := hmac.New(sha256.New, []byte(a.State.PushSecret))
+	mac := hmac.New(sha256.New, []byte(a.snapshot().PushSecret))
 	mac.Write(body)
-	req, _ := http.NewRequest(http.MethodPost, a.Server+"/api/v1/scanner/agent/inventory", bytes.NewReader(body))
-	req.Header.Set("Authorization", "Bearer "+a.State.Token)
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-OpenRisk-Signature", hex.EncodeToString(mac.Sum(nil)))
-	resp, err := a.client().Do(req)
+	sig := hex.EncodeToString(mac.Sum(nil))
+	// A 401 renews the credentials and re-sends once with the same body and HMAC.
+	resp, err := a.authedDo(a.client(), func(tok string) (*http.Request, error) {
+		req, err := http.NewRequest(http.MethodPost, a.Server+"/api/v1/scanner/agent/inventory", bytes.NewReader(body))
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Authorization", "Bearer "+tok)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-OpenRisk-Signature", sig)
+		return req, nil
+	})
 	if err != nil {
 		return err
 	}

@@ -316,7 +316,7 @@ describe('VulnerabilitiesPage', () => {
       "Aucune version corrigée de 7-Zip 23.01 (x64) n'est encore publiée.",
     );
     expect(nvd).toHaveTextContent('Correspondance par produit NVD (CPE), à confirmer.');
-    expect(screen.getAllByText('Agent OpenRisk').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Agent OpenDefender Risk').length).toBeGreaterThan(0);
   });
 
   it('puts the status back when the server refuses', async () => {

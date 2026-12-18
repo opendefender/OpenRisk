@@ -33,6 +33,16 @@ import (
 // - Create audit entries on mutations
 type GormRiskRepository struct {
 	db *gorm.DB
+	// clock is the "now" the register views are evaluated at. time.Now except
+	// in tests.
+	clock func() time.Time
+}
+
+func (r *GormRiskRepository) now() time.Time {
+	if r.clock != nil {
+		return r.clock().UTC()
+	}
+	return time.Now().UTC()
 }
 
 // RunRiskTx runs fn inside one transaction with a risk repository bound to it,
@@ -86,17 +96,24 @@ func (r *GormRiskRepository) Create(ctx context.Context, risk *domain.Risk) erro
 // GetByID retrieves a risk by ID scoped to a tenant.
 // Returns (nil, nil) if not found (use case handles 404).
 func (r *GormRiskRepository) GetByID(ctx context.Context, id uuid.UUID, tenantID uuid.UUID) (*domain.Risk, error) {
+	// A nil tenant reads nobody's data. Answered here, before any query, so the
+	// tenant guard never sees a statement bound to uuid.Nil (#808).
+	if tenantID == uuid.Nil {
+		return nil, nil
+	}
 	var risk domain.Risk
 	err := r.db.WithContext(ctx).
 		Where("id = ? AND tenant_id = ?", id, tenantID).
 		// Scoped: a plan of another tenant pointing at this risk must not ride
 		// along with it (GHSA-2w75-9qj8-fwwp).
 		Preload("Mitigations", "tenant_id = ?", tenantID).
-		Preload("Assets").
+		// Scoped: a risk_assets row written before the write-side check must
+		// not bring another tenant's asset along (#1319).
+		Preload("Assets", "assets.tenant_id = ?", tenantID).
 		// The controlled category is what the "Catégorie" column renders. Without
 		// this the column shipped dead: the row carried category_id but no name,
 		// so a classified risk read as unclassified.
-		Preload("Category").
+		Preload("Category", "tenant_id = ?", tenantID).
 		First(&risk).Error
 
 	if err != nil {
@@ -112,38 +129,41 @@ func (r *GormRiskRepository) GetByID(ctx context.Context, id uuid.UUID, tenantID
 // List retrieves risks with filtering, pagination, and sorting scoped to a tenant.
 func (r *GormRiskRepository) List(ctx context.Context, tenantID uuid.UUID, query domain.RiskQuery) (*domain.PaginatedResult[domain.Risk], error) {
 	query.Sanitize()
+	// A nil tenant reads nobody's data. Answered here, before any query, so the
+	// tenant guard never sees a statement bound to uuid.Nil (#808).
+	if tenantID == uuid.Nil {
+		return &domain.PaginatedResult[domain.Risk]{Data: []domain.Risk{}, Page: query.Page, Limit: query.Limit}, nil
+	}
 
 	db := r.db.WithContext(ctx).
 		Model(&domain.Risk{}).
 		Where("tenant_id = ?", tenantID)
 
 	// Apply filters
-	if query.Search != "" {
-		// Full-text search (tsvector on name+description) OR'd with a prefix-ish
-		// ILIKE. The tsvector alone is lexeme-exact: typing "log" matched nothing
-		// while "Log4Shell" sat in the register, which made the register's search
-		// box look broken. The ILIKE arm only ever ADDS rows, so full-text ranking
-		// behaviour for real words is unchanged. Both arms are bound parameters.
-		like := "%" + query.Search + "%"
-		db = db.Where(
-			"(to_tsvector(?, name || ' ' || COALESCE(description, '')) @@ plainto_tsquery(?, ?) OR name ILIKE ? OR title ILIKE ? OR COALESCE(description, '') ILIKE ?)",
-			query.SearchLanguage,
-			query.SearchLanguage,
-			query.Search,
-			like,
-			like,
-			like,
-		)
+	db = applyRiskSearch(db, query.Search, query.SearchLanguage)
+
+	// Register view (#913) — its definition lives in domain.RiskView, shared with
+	// the summary counts so a tab and its table cannot disagree.
+	if query.View != "" {
+		db = applyRiskView(db, query.View.Predicate(r.now()), query.InvolvedUser)
 	}
 
 	// Status filter (supports multiple statuses)
 	if len(query.Status) > 0 {
-		db = db.Where("status IN ?", query.Status)
+		cond, args := statusSelectorCondition(domain.SelectStatuses(query.Status))
+		db = db.Where(cond, args...)
 	}
 
 	// Criticality filter
+	// Compared lower-cased on both sides: the column carries a legacy upper-case
+	// vocabulary, and the band pills count with LOWER(criticality). A case-
+	// sensitive filter dropped a HIGH row the pill had counted.
 	if len(query.Criticality) > 0 {
-		db = db.Where("criticality IN ?", query.Criticality)
+		levels := make([]string, len(query.Criticality))
+		for i, l := range query.Criticality {
+			levels[i] = strings.ToLower(strings.TrimSpace(l))
+		}
+		db = db.Where("LOWER(criticality) IN ?", levels)
 	}
 
 	// Lifecycle phase filter (ISO 31000)
@@ -185,8 +205,8 @@ func (r *GormRiskRepository) List(ctx context.Context, tenantID uuid.UUID, query
 	// point of splitting them: a single filter can now mean "anything I answer
 	// for, work on, or must validate".
 	if query.InvolvedUser != nil {
-		u := *query.InvolvedUser
-		db = db.Where("(owner_id = ? OR assignee_id = ? OR reviewer_id = ? OR assigned_to = ?)", u, u, u, u)
+		cond, args := involvedCondition(*query.InvolvedUser)
+		db = db.Where(cond, args...)
 	}
 	if query.OwnedBy != nil {
 		db = db.Where("owner_id = ?", *query.OwnedBy)
@@ -253,19 +273,28 @@ func (r *GormRiskRepository) List(ctx context.Context, tenantID uuid.UUID, query
 	}
 
 	// Apply pagination and sorting
+	order := fmt.Sprintf("%s %s", query.SortBy, query.SortOrder)
+	if query.SortBy == "next_review_at" {
+		// NULLs last in both directions: a risk with no review date is not the
+		// "earliest" review, and ascending must not open on a page of blanks. The
+		// id tiebreak keeps pages stable when many reviews share a date.
+		order = fmt.Sprintf("next_review_at %s NULLS LAST, id ASC", query.SortOrder)
+	}
 	var risks []domain.Risk
 	err := db.
-		Order(fmt.Sprintf("%s %s", query.SortBy, query.SortOrder)).
+		Order(order).
 		Offset(query.Offset()).
 		Limit(query.Limit).
 		// Scoped: a plan of another tenant pointing at this risk must not ride
 		// along with it (GHSA-2w75-9qj8-fwwp).
 		Preload("Mitigations", "tenant_id = ?", tenantID).
-		Preload("Assets").
+		// Scoped: a risk_assets row written before the write-side check must
+		// not bring another tenant's asset along (#1319).
+		Preload("Assets", "assets.tenant_id = ?", tenantID).
 		// The controlled category is what the "Catégorie" column renders. Without
 		// this the column shipped dead: the row carried category_id but no name,
 		// so a classified risk read as unclassified.
-		Preload("Category").
+		Preload("Category", "tenant_id = ?", tenantID).
 		Find(&risks).Error
 
 	if err != nil {
@@ -288,7 +317,7 @@ func (r *GormRiskRepository) List(ctx context.Context, tenantID uuid.UUID, query
 
 // Update updates an existing risk.
 func (r *GormRiskRepository) Update(ctx context.Context, risk *domain.Risk) error {
-	return r.db.WithContext(ctx).Save(risk).Error
+	return updateInTenant(r.db.WithContext(ctx), risk.TenantID, risk)
 }
 
 // Delete soft-deletes a risk by ID scoped to a tenant.
@@ -397,6 +426,12 @@ func (r *GormRiskRepository) SearchByText(ctx context.Context, tenantID uuid.UUI
 // single SQL aggregate so the "N/M risks quantified" counter is a server fact,
 // not a client-side filter that can drift (spec §6). Concrete method (off the
 // RiskRepository port) so mocks stay valid.
+//
+// The SLE column is `slexaf`: GORM's name for the SLEXAF field, which carries no
+// column tag. It read `sle_xaf` until #1033, so the query failed and the
+// financial summary silently fell back to its in-memory count. The FILTER is
+// the SQL twin of domain.Risk.HasLossFigures (an amount counts when above
+// zero, as in the dashboard aggregate); a Postgres test keeps them equal.
 func (r *GormRiskRepository) CountFinancialCoverage(ctx context.Context, tenantID uuid.UUID) (total, quantified int, err error) {
 	type row struct {
 		Total      int64
@@ -407,11 +442,11 @@ func (r *GormRiskRepository) CountFinancialCoverage(ctx context.Context, tenantI
 		Model(&domain.Risk{}).
 		Select(`COUNT(*) AS total,
 			COUNT(*) FILTER (WHERE
-				sle_xaf IS NOT NULL
-				OR fines_xaf IS NOT NULL
-				OR data_loss_cost_xaf IS NOT NULL
-				OR other_direct_cost_xaf IS NOT NULL
-				OR (downtime_hours IS NOT NULL AND hourly_downtime_cost_xaf IS NOT NULL)
+				COALESCE(slexaf, 0) > 0
+				OR COALESCE(fines_xaf, 0) > 0
+				OR COALESCE(data_loss_cost_xaf, 0) > 0
+				OR COALESCE(other_direct_cost_xaf, 0) > 0
+				OR (COALESCE(downtime_hours, 0) > 0 AND COALESCE(hourly_downtime_cost_xaf, 0) > 0)
 			) AS quantified`).
 		Where("tenant_id = ?", tenantID).
 		Scan(&res).Error
@@ -460,6 +495,9 @@ func (r *GormRiskRepository) MonthlyRiskTrend(ctx context.Context, tenantID uuid
 	if months <= 0 {
 		months = 6
 	}
+	// The wall clock is correct here (#419): the only caller, the executive
+	// dashboard, owns no clock seam, so "this month" means the same month to
+	// both of them.
 	now := time.Now().UTC()
 	since := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC).AddDate(0, -(months - 1), 0)
 
@@ -632,7 +670,7 @@ func (r *GormRiskRepository) GetRisksByAssetID(ctx context.Context, assetID uuid
 	if err := r.db.WithContext(ctx).
 		Table("risks").
 		Select("id, tenant_id, probability, impact, score as current_score").
-		Where("id IN ?", riskIDs).
+		Where("tenant_id = ? AND id IN ?", tenantID, riskIDs).
 		Scan(&riskRows).Error; err != nil {
 		return nil, fmt.Errorf("failed to load risks for scoring: %w", err)
 	}
@@ -832,7 +870,7 @@ func (r *GormRiskRepository) BulkApply(
 			}
 			after := risk.BulkSnapshot()
 
-			if err := tx.Save(&risk).Error; err != nil {
+			if err := updateInTenant(tx, tenantID, &risk); err != nil {
 				return fmt.Errorf("failed to update risk %s: %w", id, err)
 			}
 

@@ -1,0 +1,112 @@
+// Copyright (c) 2026 OpenDefender Contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+// This program is free software: you can redistribute it and/or modify it under
+// the terms of the GNU Affero General Public License v3.0 (see LICENSE).
+
+package crosstenant
+
+// Register is the residual-risk register the exemptions and allowances point at.
+// The owner-facing table lives in docs/security/SECURITY_TEST_REPORT.md; the
+// ratchet checks that every id used here appears there once that report exists.
+var Register = map[string]string{
+	"RR-10": "Bulk dry-run (preview) endpoints answer 200 with a per-id outcome (found:0, id under missing) instead of 404: the same body for a foreign id and a random id, nothing read or changed.",
+	"RR-11": "Body-addressed ids (users, controls) are validated against the caller's organisation and refused with a typed validation error (400) rather than 404: the same answer for a foreign and a random id, so no existence oracle, and nothing is written.",
+	"RR-13": "Scoring configurations are per tenant and ids are chosen by the caller. A write, compute or classify that names an id another tenant uses creates (or, for compute and classify, falls back from) the caller's own copy or the built-in default; the other tenant's configuration is neither read nor changed (verified by its unchanged read). The response carries the supplied id, so the live suite cannot tell a fallback from a read of B's copy by the body; the unit tests TestScoringConfig_CrossTenant and TestScoringConfig_NotFound pin that.",
+	"RR-14": "Telemetry consent is a deployment-wide singleton (GormTelemetryRepository.GetOrCreate takes no tenant): an admin of any tenant sets it for every tenant. Already recorded for the GET in the isolation registry; the PUT is unchanged here and needs a decision on instance-level versus tenant-level consent.",
+	"RR-15": "Legacy /rbac/tenants/:tenant_id routes take the tenant from the session and ignore the path id (GET, PATCH, stats, users answer about the caller's OWN tenant for any id, foreign or random, so A gets 200 and the same body for both); DELETE would delete the caller's own tenant. Nothing of another tenant is read or changed, and the tenants row is not mutation-verified (KindTenant has no read path). The path parameter is decorative; tracked in #1526, to be closed by validating it against the session tenant (404 on mismatch).",
+	"RR-20": "Notification writes (mark read, delete) answer 200 for any id, foreign or random, instead of 404, because the row count is not checked. This is a correctness defect, not an isolation one: the statement is keyed by id, user and tenant together and nothing is changed (B's inbox is verified unchanged).",
+	"RR-21": "Saving an automation rule is inert: a foreign and a random action target both answer 201 and nothing of the other tenant is read or written by the save. The run-time resolution of action targets is a known defect, tracked privately (severity high, decision: fix).",
+	"RR-22": "POST /reports/jobs reports a generation failure as 201 with a failed job: a foreign framework id and a random one both give a failed job (\"framework not found\"). The test requires the job to be failed and B's framework to be unchanged.",
+	"RR-23": "PUT /onboarding/steps/:step takes a literal step and writes the caller's own onboarding state: no foreign id exists, so the probe answers 200 for A and the evidence is that B's onboarding state reads the same before and after.",
+	"RR-24": "A dry-run id is minted and returned only once the run has finished, so cancel can never answer 2xx for its owner (409 for everyone). The code read keys the registry by tenant and id.",
+	"RR-16": "Per-tenant rows addressed by a name every tenant shares, not by an id: an asset category's attribute schema, a dismissal of a catalogue CVE. A's read, write or reset of that name answers 2xx on A's own row, so there is no existence to hide and no 404 to expect. The suite checks what matters instead: B's own row, read by B, is unchanged after A's request, and no A body carries B's canary.",
+	"RR-17": "The route stops at an external system once it has loaded the owner's object (a vulnerability scanner API, an ITSM, an integration endpoint), which the suite environment cannot reach. The owner's control answers a typed 400 from past the ownership check, the attack answers 404 for the same id, as for a random id: the id resolved for B and not for A. The success path itself is not exercised live.",
+	"RR-18": "A body-addressed id outside the caller's tenant is skipped rather than refused: POST /vulnerabilities/ingest ignores a foreign default_asset_id and lands the finding unassigned (201), and the draft-risk review answers 200 with the id under failed. The same answer for a foreign and a random id, so no existence oracle, and B's object is read unchanged. The live suite cannot see where A's finding was attached (A's own supplied id is stripped before the echo scan); TestIngest_ForeignDefaultAssetIsIgnored pins that it is attached to nothing. It departs from the 404 rule of #1520 for body ids.",
+	"RR-19": "The owner's control of the route writes through an update that carries no tenant filter, so the tenant guard (enforce in CI and staging) refuses it and the run fails its guard-silence check. The row was found by a tenant-filtered lookup, so no other tenant's row is written; the defect is the missing filter on the write. Not probed until the write is fixed (#1561).",
+}
+
+// Exemptions removes individual routes from the ratchet. A route whose
+// isolation decision is PublicByDesign, MachineAuthenticated or SelfScoped is
+// exempt automatically and does not appear here.
+var Exemptions = []Exemption{
+	{Method: "POST", Path: "/api/v1/activation/celebrated", Reason: "id not in body: records the caller's own milestone, tenant taken from the session", NotApplicable: true},
+	{Method: "POST", Path: "/api/v1/ai/assistant/query", Reason: "id not in body: answers a free-text question over the caller's own register, tenant taken from the session; TestCrossTenant_Artefacts asks it for B's canary and scans the answer", NotApplicable: true},
+	{Method: "POST", Path: "/api/v1/ai/emerging-risks", Reason: "id not in body: analyses the text in the body against the caller's own risks, tenant taken from the session", NotApplicable: true},
+	{Method: "PUT", Path: "/api/v1/analytics/financial/appetite", Reason: "id not in body: sets the caller's own tenant setting, tenant taken from the session", NotApplicable: true},
+	{Method: "PUT", Path: "/api/v1/analytics/financial/currency", Reason: "id not in body: sets the caller's own tenant setting, tenant taken from the session", NotApplicable: true},
+	{Method: "POST", Path: "/api/v1/assets", Reason: "id not in body: creates an asset in the caller's tenant, tenant taken from the session", NotApplicable: true},
+	{Method: "POST", Path: "/api/v1/assets/import", Reason: "id not in body: imports rows into the caller's tenant, tenant taken from the session", NotApplicable: true},
+	{Method: "PUT", Path: "/api/v1/attack-surface/risk-rule", Reason: "id not in body: sets the caller's own tenant rule, tenant taken from the session", NotApplicable: true},
+	{Method: "POST", Path: "/api/v1/attack-surface/risk-rule/preview", Reason: "id not in body: previews the caller's own rule, tenant taken from the session", NotApplicable: true},
+	{Method: "POST", Path: "/api/v1/auth/login", Reason: "pre-authentication or credential-bound surface, or the caller's own session; it names no tenant object", NotApplicable: true},
+	{Method: "POST", Path: "/api/v1/auth/logout", Reason: "pre-authentication or credential-bound surface, or the caller's own session; it names no tenant object", NotApplicable: true},
+	{Method: "POST", Path: "/api/v1/auth/mfa/backup-codes/regenerate", Reason: "pre-authentication or credential-bound surface, or the caller's own session; it names no tenant object", NotApplicable: true},
+	{Method: "POST", Path: "/api/v1/auth/mfa/challenge", Reason: "pre-authentication or credential-bound surface, or the caller's own session; it names no tenant object", NotApplicable: true},
+	{Method: "POST", Path: "/api/v1/auth/mfa/disable", Reason: "pre-authentication or credential-bound surface, or the caller's own session; it names no tenant object", NotApplicable: true},
+	{Method: "POST", Path: "/api/v1/auth/mfa/setup", Reason: "pre-authentication or credential-bound surface, or the caller's own session; it names no tenant object", NotApplicable: true},
+	{Method: "POST", Path: "/api/v1/auth/mfa/verify", Reason: "pre-authentication or credential-bound surface, or the caller's own session; it names no tenant object", NotApplicable: true},
+	{Method: "POST", Path: "/api/v1/auth/password/change", Reason: "pre-authentication or credential-bound surface, or the caller's own session; it names no tenant object", NotApplicable: true},
+	{Method: "POST", Path: "/api/v1/auth/password/check", Reason: "pre-authentication or credential-bound surface, or the caller's own session; it names no tenant object", NotApplicable: true},
+	{Method: "POST", Path: "/api/v1/auth/password/forgot", Reason: "pre-authentication or credential-bound surface, or the caller's own session; it names no tenant object", NotApplicable: true},
+	{Method: "POST", Path: "/api/v1/auth/password/reset", Reason: "pre-authentication or credential-bound surface, or the caller's own session; it names no tenant object", NotApplicable: true},
+	{Method: "POST", Path: "/api/v1/auth/refresh", Reason: "pre-authentication or credential-bound surface, or the caller's own session; it names no tenant object", NotApplicable: true},
+	{Method: "POST", Path: "/api/v1/auth/register", Reason: "pre-authentication or credential-bound surface, or the caller's own session; it names no tenant object", NotApplicable: true},
+	{Method: "POST", Path: "/api/v1/auth/saml2/acs", Reason: "pre-authentication or credential-bound surface, or the caller's own session; it names no tenant object", NotApplicable: true},
+	{Method: "DELETE", Path: "/api/v1/auth/sessions/others", Reason: "pre-authentication or credential-bound surface, or the caller's own session; it names no tenant object", NotApplicable: true},
+	{Method: "POST", Path: "/api/v1/auth/sso/mfa", Reason: "pre-authentication or credential-bound surface, or the caller's own session; it names no tenant object", NotApplicable: true},
+	{Method: "PUT", Path: "/api/v1/automation/channels", Reason: "id not in body: sets the caller's own channels, tenant taken from the session", NotApplicable: true},
+	{Method: "POST", Path: "/api/v1/automation/channels/test", Reason: "id not in body: tests the caller's own channels, tenant taken from the session", NotApplicable: true},
+	{Method: "POST", Path: "/api/v1/automation/dry-runs/:id/cancel", Reason: "a dry run is registered, run and finished inside one request, and its id is returned only with the finished trace, so a client can never name a run that is still cancellable: the owner gets 409 (finished), not 2xx", RegisterID: "RR-24"},
+	{Method: "POST", Path: "/api/v1/billing/cancel", Reason: "id not in body: the caller's own subscription, tenant taken from the session", NotApplicable: true},
+	{Method: "POST", Path: "/api/v1/billing/change-plan", Reason: "operator-only (#1037, D-140): the target tenant is in the body by design because the caller is the operator of the instance, authorised by the operator key; a tenant user, root included, always gets 403 and nothing is read or written for them", NotApplicable: true},
+	{Method: "POST", Path: "/api/v1/billing/checkout", Reason: "id not in body: the caller's own subscription, tenant taken from the session", NotApplicable: true},
+	{Method: "POST", Path: "/api/v1/billing/trial", Reason: "id not in body: the caller's own subscription, tenant taken from the session", NotApplicable: true},
+	{Method: "POST", Path: "/api/v1/compliance/frameworks", Reason: "id not in body: creates a framework in the caller's tenant, tenant taken from the session", NotApplicable: true},
+	{Method: "POST", Path: "/api/v1/compliance/frameworks/import", Reason: "id not in body: imports a framework document into the caller's tenant, tenant taken from the session", NotApplicable: true},
+	{Method: "POST", Path: "/api/v1/compliance/internal-controls", Reason: "creates an internal control in the caller's tenant; the owner ids in the body are checked against the tenant's members (validateOwners)", NotApplicable: true},
+	{Method: "POST", Path: "/api/v1/cti/match", Reason: "id not in body: matches the caller's own assets, tenant taken from the session", NotApplicable: true},
+	{Method: "POST", Path: "/api/v1/cti/sync", Reason: "id not in body: deployment-wide catalogue refresh, no tenant object, tenant taken from the session", NotApplicable: true},
+	{Method: "POST", Path: "/api/v1/custom-fields", Reason: "id not in body: creates a field in the caller's tenant, tenant taken from the session", NotApplicable: true},
+	{Method: "POST", Path: "/api/v1/custom-fields/templates/:id/apply", Reason: "the id names a catalogue template, not a tenant object; the route creates fields in the caller's tenant", NotApplicable: true},
+	{Method: "PUT", Path: "/api/v1/governance/audit-retention", Reason: "id not in body: sets the caller's own retention, tenant taken from the session", NotApplicable: true},
+	{Method: "POST", Path: "/api/v1/governance/audit-retention/apply", Reason: "id not in body: applies the caller's own retention, tenant taken from the session", NotApplicable: true},
+	{Method: "POST", Path: "/api/v1/invitations/accept", Reason: "pre-authentication or credential-bound surface, or the caller's own session; it names no tenant object", NotApplicable: true},
+	{Method: "PUT", Path: "/api/v1/notifications/email-policy", Reason: "id not in body: the caller's own policy, tenant taken from the session", NotApplicable: true},
+	{Method: "PATCH", Path: "/api/v1/notifications/preferences", Reason: "id not in body: the caller's own preferences, tenant taken from the session", NotApplicable: true},
+	{Method: "PATCH", Path: "/api/v1/notifications/read-all", Reason: "id not in body: the caller's own notifications, tenant taken from the session", NotApplicable: true},
+	{Method: "POST", Path: "/api/v1/notifications/test", Reason: "id not in body: sends to the caller, tenant taken from the session", NotApplicable: true},
+	{Method: "POST", Path: "/api/v1/onboarding/complete", Reason: "id not in body: the caller's own onboarding, tenant taken from the session", NotApplicable: true},
+	{Method: "POST", Path: "/api/v1/onboarding/starter-risks", Reason: "id not in body: creates starter risks in the caller's tenant, tenant taken from the session", NotApplicable: true},
+	{Method: "PUT", Path: "/api/v1/organization", Reason: "id not in body: updates the caller's own organisation, tenant taken from the session", NotApplicable: true},
+	{Method: "POST", Path: "/api/v1/organization/deletion", Reason: "id not in body: the caller's own organisation, tenant taken from the session", NotApplicable: true},
+	{Method: "POST", Path: "/api/v1/organization/deletion/cancel", Reason: "id not in body: the caller's own organisation, tenant taken from the session", NotApplicable: true},
+	{Method: "POST", Path: "/api/v1/organization/invitations", Reason: "id not in body: invites an e-mail address into the caller's organisation, tenant taken from the session", NotApplicable: true},
+	{Method: "DELETE", Path: "/api/v1/organization/logo", Reason: "id not in body: removes the caller's own organisation logo, tenant taken from the session", NotApplicable: true},
+	{Method: "PUT", Path: "/api/v1/organization/logo", Reason: "id not in body: replaces the caller's own organisation logo, tenant taken from the session", NotApplicable: true},
+	{Method: "PUT", Path: "/api/v1/public/vendor-assessment/answers", Reason: "pre-authentication or credential-bound surface, or the caller's own session; it names no tenant object", NotApplicable: true},
+	{Method: "POST", Path: "/api/v1/public/vendor-assessment/submit", Reason: "pre-authentication or credential-bound surface, or the caller's own session; it names no tenant object", NotApplicable: true},
+	{Method: "POST", Path: "/api/v1/rbac/roles", Reason: "id not in body: creates a custom role (name, description, level) in the caller's tenant, tenant taken from the session", NotApplicable: true},
+	{Method: "DELETE", Path: "/api/v1/rbac/tenants/:tenant_id", Reason: "the handler ignores the path id and soft-deletes the CALLER's own tenant (session tenant), so any run, attack or control, removes the tenant the rest of the suite is using; no disposable tenant can be named through this route", RegisterID: "RR-15"},
+	{Method: "POST", Path: "/api/v1/reports/board", Reason: "id not in body: creates a report from the caller's own data, tenant taken from the session", NotApplicable: true},
+	{Method: "PUT", Path: "/api/v1/risk-acceptance/policy", Reason: "id not in body: sets the caller's own policy, tenant taken from the session", NotApplicable: true},
+	{Method: "POST", Path: "/api/v1/risk-categories", Reason: "id not in body: creates a category in the caller's tenant, tenant taken from the session", NotApplicable: true},
+	{Method: "PUT", Path: "/api/v1/risk-scoring/weights", Reason: "id not in body: sets the caller's own weights, tenant taken from the session", NotApplicable: true},
+	{Method: "POST", Path: "/api/v1/risks/import", Reason: "id not in body: imports rows into the caller's tenant, tenant taken from the session", NotApplicable: true},
+	{Method: "POST", Path: "/api/v1/saved-views", Reason: "id not in body: creates a view in the caller's tenant, tenant taken from the session", NotApplicable: true},
+	{Method: "POST", Path: "/api/v1/score/preview", Reason: "id not in body: pure computation on the numbers in the body, tenant taken from the session", NotApplicable: true},
+	{Method: "PUT", Path: "/api/v1/security/mfa-policy", Reason: "id not in body: sets the caller's own tenant policy, tenant taken from the session", NotApplicable: true},
+	{Method: "POST", Path: "/api/v1/teams", Reason: "id not in body: creates a team in the caller's tenant, tenant taken from the session", NotApplicable: true},
+	{Method: "PUT", Path: "/api/v1/telemetry", Reason: "writes the deployment-wide telemetry singleton, which has no tenant key: an admin of any tenant changes it for every tenant", RegisterID: "RR-14"},
+	{Method: "POST", Path: "/api/v1/users", Reason: "id not in body: creates a user in the caller's tenant, tenant taken from the session", NotApplicable: true},
+	{Method: "DELETE", Path: "/api/v1/users/me/avatar", Reason: "id not in body: the caller's own avatar, tenant taken from the session", NotApplicable: true},
+	{Method: "PUT", Path: "/api/v1/users/me/avatar", Reason: "id not in body: the caller's own avatar, tenant taken from the session", NotApplicable: true},
+	{Method: "POST", Path: "/api/v1/vendor-questionnaire-templates", Reason: "id not in body: creates a template in the caller's tenant, tenant taken from the session", NotApplicable: true},
+	{Method: "POST", Path: "/api/v1/vulnerabilities/integrations/:id/pull", Reason: "the owner's control records the pull outcome through an update without a tenant filter, which the tenant guard refuses, so a probe would fail the guard-silence check (#1561). The lookup before it filters by tenant (GetIntegration)", RegisterID: "RR-19"},
+	{Method: "POST", Path: "/api/v1/vulnerabilities/integrations", Reason: "id not in body: creates or updates the caller's own connector for a source, keyed by tenant and source (the tenant taken from the session)", NotApplicable: true},
+	{Method: "POST", Path: "/api/v1/vulnerabilities/scan", Reason: "id not in body: asks the caller's own online agents for an inventory, tenant taken from the session", NotApplicable: true},
+	{Method: "DELETE", Path: "/api/v1/vulnerabilities/ticketing", Reason: "id not in body: sets the caller's own ticketing integration, tenant taken from the session", NotApplicable: true},
+	{Method: "PUT", Path: "/api/v1/vulnerabilities/ticketing", Reason: "id not in body: sets the caller's own ticketing integration, tenant taken from the session", NotApplicable: true},
+}
+
+// GroupExemptions are groups with no probe at all.
+var GroupExemptions = []GroupExemption{}

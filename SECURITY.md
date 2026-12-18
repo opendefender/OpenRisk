@@ -17,7 +17,11 @@ Use either channel:
   [Security tab](https://github.com/opendefender/OpenRisk/security) and choose
   *Report a vulnerability*. The report stays private between you and the
   maintainers, and it is where the advisory will be drafted.
-- **Email**: [security@opendefender.io](mailto:security@opendefender.io).
+- **Email**: [security@opendefender.app](mailto:security@opendefender.app).
+
+The same contacts are published in
+[`opendefender.app/.well-known/security.txt`](https://opendefender.app/.well-known/security.txt)
+(RFC 9116).
 
 We do not publish a PGP key yet. If what you need to send should not travel by
 plain email, say so in a first short message and we will agree on a channel.

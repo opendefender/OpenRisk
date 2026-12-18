@@ -39,6 +39,13 @@
       "loading": "Loading…",
       "empty": "No option",
       "noMatch": "No match"
+    },
+    "orgExposure": {
+      "name": "Organisation exposure",
+      "incidentLine": {
+        "one": "incl. {count} open incident: +{points} pt",
+        "other": "incl. {count} open incidents: +{points} pt"
+      }
     }
   },
   "risks": {
@@ -122,7 +129,60 @@
     "noAssets": "No asset.",
     "updated": "Risk updated",
     "updateFailed": "Update failed",
-    "fieldDescription": "Description"
+    "fieldDescription": "Description",
+    "band": {
+      "critical": "Critical",
+      "high": "High",
+      "medium": "Medium",
+      "low": "Low",
+      "unknown": "Unknown level"
+    },
+    "level": {
+      "probability": {
+        "1": "Rare",
+        "2": "Unlikely",
+        "3": "Possible",
+        "4": "Likely",
+        "5": "Almost certain"
+      },
+      "impact": {
+        "1": "Negligible",
+        "2": "Minor",
+        "3": "Moderate",
+        "4": "Major",
+        "5": "Critical"
+      }
+    },
+    "new": {
+      "title": "New risk",
+      "subtitle": "It will be added to the register with the status “Open”.",
+      "titleLabel": "Title",
+      "titlePlaceholder": "E.g. Compromise of the executive mailbox",
+      "ownerLabel": "Owner",
+      "ownerNone": "Unassigned",
+      "descriptionLabel": "Description",
+      "optional": "optional",
+      "descriptionPlaceholder": "Scenario, causes, expected consequences",
+      "liveScore": "Inherent score (probability × impact × criticality)",
+      "liveScoreHint": "Estimate of the register score. The criticality of linked assets is applied when the risk is saved.",
+      "submit": "Create risk",
+      "addAsset": "Add an asset…",
+      "noMoreAssets": "Every asset is already linked.",
+      "removeAsset": "Remove {name}",
+      "assetsHint": "The criticality of linked assets feeds the score.",
+      "more": "More options",
+      "mappingsFailed": {
+        "one": "Risk created, but {count} mapping could not be saved: {names}. Map it from “Unmapped risks”.",
+        "other": "Risk created, but {count} mappings could not be saved: {names}. Map them from “Unmapped risks”."
+      },
+      "errors": {
+        "titleShort": "The title must be at least 4 characters long.",
+        "titleLong": "The title cannot exceed 100 characters.",
+        "descriptionLong": "The description cannot exceed 5,000 characters."
+      },
+      "assetsLabel": "Affected assets"
+    },
+    "scoreName": "P×I×C score"
   },
   "statuses": {
     "open": "Open",
@@ -169,7 +229,10 @@
     "failedToCreateControl": "Failed to create control",
     "failedToUpdateControl": "Failed to update control",
     "failedToUploadEvidence": "Failed to upload evidence",
+    "failedToDownloadEvidence": "Failed to download evidence",
     "failedToDeleteEvidence": "Failed to delete evidence",
+    "evidence_integrity_mismatch": "Integrity check failed: the stored file no longer matches its recorded fingerprint. The download was refused and an integrity alert was raised.",
+    "evidence_superseded": "This version has already been replaced by a newer one. Replace the current version instead.",
     "failedToCreateAsset": "Failed to create asset",
     "failedToUpdateAsset": "Failed to update asset",
     "failedToDeleteAsset": "Failed to delete asset"
@@ -320,6 +383,84 @@
       "generating": "Generating…",
       "success": "Compliance report generated",
       "error": "Failed to generate report"
+    },
+    "export": {
+      "button": "Export (JSON)",
+      "generating": "Preparing the JSON export…",
+      "success": "Framework exported",
+      "error": "Failed to export the framework"
+    },
+    "customImport": {
+      "entry": "Import (JSON)",
+      "back": "Back to compliance",
+      "title": "Import a custom framework (JSON)",
+      "intro": "Load your own framework from a JSON file: it is created with all its controls in one step, every control starting as not implemented.",
+      "dropHere": "Drop a JSON file here or click to choose one",
+      "limits": ".json file, 2 MB maximum, 2000 controls maximum",
+      "emptyTitle": "No file chosen",
+      "emptyHint": "Choose a framework JSON file, for example one exported from OpenDefender Risk with « Export (JSON) ».",
+      "choose": "Choose a file",
+      "onlyJson": "Only .json files are accepted",
+      "fileEmpty": "The file is empty",
+      "tooLarge": "The file is larger than 2 MB",
+      "invalidFile": "This file cannot be used",
+      "unreadable": "The file could not be read",
+      "removeFile": "Remove the file",
+      "previewTitle": "Preview",
+      "previewName": "Name",
+      "previewVersion": "Version",
+      "previewControls": "Controls",
+      "controlsCount": {
+        "one": "{count} control",
+        "other": "{count} controls"
+      },
+      "previewMore": {
+        "one": "and {count} more control",
+        "other": "and {count} more controls"
+      },
+      "submit": "Import the framework",
+      "importing": "Importing the framework…",
+      "created": {
+        "one": "Framework imported with {count} control",
+        "other": "Framework imported with {count} controls"
+      },
+      "fileRefused": "The file was refused, nothing was imported",
+      "rejectedRows": "The file has errors, nothing was imported",
+      "fixRows": "Fix these lines in the file, then choose it again.",
+      "row": "Control #",
+      "field": "Field",
+      "problem": "Problem",
+      "document": "File",
+      "truncated": "Only the first {max} problems are shown.",
+      "conflict": "A framework with the same name and version already exists.",
+      "limit": "Your plan's framework limit is reached.",
+      "seePlans": "See plans",
+      "forbidden": "You do not have permission to import a framework.",
+      "unauthorized": "Your session has expired. Sign in again.",
+      "serverFailed": "The import failed. Try again.",
+      "problems": {
+        "notJson": "The file is not valid JSON",
+        "notObject": "Expected an object here",
+        "schemaVersion": "schema_version must be 1",
+        "required": "This field is required",
+        "notText": "This field must be text",
+        "tooLong": "Too long (maximum {max} characters)",
+        "noControls": "The file must contain at least one control",
+        "tooManyControls": "Too many controls (maximum {max})",
+        "duplicateCode": "The reference code \"{code}\" appears more than once"
+      }
+    },
+    "catalogVersion": {
+      "known": "Catalogue version: {version}",
+      "unknown": "Catalogue version: Unknown",
+      "revision": "revision {revision}",
+      "revisionUnknown": "revision unknown",
+      "hint": "Fingerprint of the catalogue content at the time this framework was imported."
+    },
+    "progressState": {
+      "unavailable": "Progress unavailable",
+      "unavailableShort": "— (progress unavailable)",
+      "controlStatus": "Status of control {code}"
     }
   },
   "assets": {
@@ -496,7 +637,8 @@
   "bulk": {
     "title": {
       "delete": "Delete {n} {entity}?",
-      "changeStatus": "Change the status of {n} {entity}?"
+      "changeStatus": "Change the status of {n} {entity}?",
+      "setOwner": "Change the owner of {n} {entity}?"
     },
     "subtitle": "Nothing has changed yet. This is what would.",
     "previewing": "Working out what would change…",
@@ -905,7 +1047,7 @@
     "loading": "Loading the questionnaire…",
     "intro": "{organization} asks you to complete a security questionnaire for {vendor}.",
     "introNoVendor": "{organization} asks you to complete a security questionnaire.",
-    "unknownOrganization": "An organisation using OpenRisk",
+    "unknownOrganization": "An organisation using OpenDefender Risk",
     "dueDate": "Please complete it by {date}.",
     "progress": "{answered} of {total} questions answered",
     "requiredLeft": "Required questions still to answer: {count}",
@@ -945,7 +1087,7 @@
   },
   "onboarding": {
     "tunnel": {
-      "title": "Let's set OpenRisk up for your organisation",
+      "title": "Let's set OpenDefender Risk up for your organisation",
       "stepOf": "Step {current} of {total}",
       "continue": "Continue",
       "saving": "Saving…",
@@ -1026,10 +1168,10 @@
         "copy": "Copy link",
         "copied": "Copied"
       },
-      "continue": "Continue into OpenRisk"
+      "continue": "Continue into OpenDefender Risk"
     },
     "recognition": {
-      "title": "What OpenRisk already knows about you",
+      "title": "What OpenDefender Risk already knows about you",
       "lead": "Your organisation was already configured. Here is what we found in your own data.",
       "risks": "risks",
       "frameworks": "frameworks",
@@ -1117,7 +1259,7 @@
       "unknown_asset": "No asset named \"{value}\" in the inventory.",
       "ambiguous_asset": "{count} assets are named \"{value}\": use its id instead.",
       "assets_unavailable": "Linking assets is not available on this server: remove the assets column.",
-      "legacy_scale": "This file uses the old 1–5 scale. OpenRisk expects probability between 0 and 1 and impact between 0 and 10. Download the current template and convert the values (probability 3/5 → 0.6, impact 4/5 → 8).",
+      "legacy_scale": "This file uses the old 1–5 scale. OpenDefender Risk expects probability between 0 and 1 and impact between 0 and 10. Download the current template and convert the values (probability 3/5 → 0.6, impact 4/5 → 8).",
       "asset_exists": "An asset named \"{value}\" is already in the inventory.",
       "duplicate_in_file": "\"{value}\" already appears on line {line}.",
       "invalid_criticality": "\"{value}\" is not a criticality: use LOW, MEDIUM, HIGH or CRITICAL."
@@ -1165,7 +1307,6 @@
       "elapsedMin": "{m} min"
     },
     "score": {
-      "label": "Exposure score",
       "detail": "Details",
       "of100": "/100",
       "delta": "{delta} pts in 30 d",
@@ -1252,10 +1393,10 @@
       "unavailable": "—"
     },
     "trend": {
-      "title": "Exposure score over {count} months",
+      "title": "Organisation exposure over {count} months",
       "range": "from {from} to {to}",
       "building": "The history builds up day by day. First reading: {date}.",
-      "aria": "Monthly exposure score, from {from} in {fromMonth} to {to} in {toMonth}"
+      "aria": "Monthly organisation exposure, from {from} in {fromMonth} to {to} in {toMonth}"
     },
     "matrix": {
       "title": "Risk matrix",
@@ -1290,7 +1431,7 @@
       "title": "Recent activity",
       "all": "See all",
       "empty": "Nothing yet. What gets done in the organisation shows up here.",
-      "system": "OpenRisk"
+      "system": "OpenDefender Risk"
     },
     "retry": "Retry",
     "loadError": "Could not load this block."
@@ -1306,7 +1447,6 @@
     "exported": "Board report generated",
     "exportFailed": "The report could not be generated",
     "kpi": {
-      "score": "Exposure score",
       "ale": "Annualised exposure",
       "critical": "Critical risks",
       "criticalUnit": "open",
@@ -1474,7 +1614,7 @@
     },
     "today": "Today",
     "yesterday": "Yesterday",
-    "system": "OpenRisk",
+    "system": "OpenDefender Risk",
     "verb": {
       "create": "created",
       "update": "updated",
@@ -1858,7 +1998,7 @@
         "one": "Inventory requested from {count} agent. Vulnerabilities arrive within minutes.",
         "other": "Inventory requested from {count} agents. Vulnerabilities arrive within minutes."
       },
-      "noAgent": "No agent is online. Install or start the OpenRisk agent on your servers.",
+      "noAgent": "No agent is online. Install or start the OpenDefender Risk agent on your servers.",
       "configure": "Infrastructure",
       "cooldown": "A scan was already started less than 10 minutes ago.",
       "failed": "The scan could not start.",
@@ -2039,13 +2179,13 @@
       "title": "Indicators of compromise",
       "subtitle": "Matches in your logs over 7 days",
       "unavailable": "Matches unavailable",
-      "why": "OpenRisk does not ingest your logs yet, and the current sources (NVD, CISA KEV) publish no indicators. No match is computed or shown."
+      "why": "OpenDefender Risk does not ingest your logs yet, and the current sources (NVD, CISA KEV) publish no indicators. No match is computed or shown."
     },
     "backToThreats": "Threats to your assets"
   },
   "hostInventory": {
     "title": "Software inventory",
-    "empty": "No inventory: the OpenRisk agent is not installed on this host, or its name does not match the asset.",
+    "empty": "No inventory: the OpenDefender Risk agent is not installed on this host, or its name does not match the asset.",
     "packages": {
       "one": "{n} package",
       "other": "{n} packages"
@@ -2202,5 +2342,388 @@
         "description": "Vendor register, questionnaires sent by link, vendor score and automatic reminders."
       }
     }
+  },
+  "controlException": {
+    "errors": {
+      "owner_required": "An owner is required.",
+      "owner_invalid": "The owner must be an active member of your organisation.",
+      "reason_required": "A reason is required.",
+      "reason_too_long": "The reason is too long (2000 characters maximum).",
+      "expires_at_required": "An expiry date is required.",
+      "expires_at_in_past": "The expiry date must be in the future.",
+      "starts_at_not_before_expires_at": "The start date must be before the expiry date.",
+      "expires_at_too_far": "The expiry date is too far away (366 days maximum). Renew the exception instead.",
+      "starts_at_in_past": "The start date cannot be in the past.",
+      "revoke_reason_too_long": "The revocation reason is too long (2000 characters maximum).",
+      "invalid_body": "The request body is invalid.",
+      "invalid_control_id": "The control identifier is invalid.",
+      "invalid_exception_id": "The exception identifier is invalid.",
+      "control_not_found": "Control not found.",
+      "not_found": "Exception not found.",
+      "already_revoked": "This exception has already been revoked.",
+      "already_expired": "This exception has already expired; there is nothing left to revoke.",
+      "forbidden": "You do not have permission to manage control exceptions.",
+      "unauthorized": "You must be signed in to manage control exceptions.",
+      "unavailable": "Control exceptions are temporarily unavailable. Please try again."
+    }
+  },
+  "controlStatus": {
+    "status": {
+      "pass": "Pass",
+      "fail": "Fail",
+      "insufficient_evidence": "Insufficient evidence",
+      "exception_active": "Exception active",
+      "not_applicable": "Not applicable"
+    },
+    "errors": {
+      "unauthorized": "You must be signed in to read a control status.",
+      "forbidden": "You do not have permission to read control statuses.",
+      "not_found": "Control not found.",
+      "invalid_control_id": "The control identifier is invalid.",
+      "unavailable": "The control status is temporarily unavailable. Please try again."
+    }
+  },
+  "riskRegister": {
+    "title": "Risk register",
+    "newRisk": "New risk",
+    "import": "Import",
+    "retry": "Retry",
+    "cancel": "Cancel",
+    "subtitle": {
+      "withAle": {
+        "one": "{count, number} active risk · {ale} M {currency} of annualised exposure",
+        "other": "{count, number} active risks · {ale} M {currency} of annualised exposure"
+      },
+      "noAle": {
+        "one": "{count, number} active risk",
+        "other": "{count, number} active risks"
+      },
+      "error": "The register summary could not be loaded."
+    },
+    "export": {
+      "action": "Export view",
+      "done": {
+        "one": "{count} risk exported as CSV",
+        "other": "{count} risks exported as CSV"
+      },
+      "empty": "No risk to export.",
+      "failed": "Export failed: the register could not be read in full. Please retry.",
+      "inherentScore": "Inherent P×I×C score (out of 30)",
+      "residualScore": "Residual P×I×C score (out of 30)"
+    },
+    "view": {
+      "label": "Register views",
+      "all": "All",
+      "mine": "My risks",
+      "hot": "Critical and high",
+      "review_due": "Review < 30 d",
+      "accepted": "Accepted"
+    },
+    "counts": {
+      "retry": "Retry the counts"
+    },
+    "search": {
+      "placeholder": "Title or description",
+      "label": "Search the register",
+      "clear": "Clear the search"
+    },
+    "filter": {
+      "bands": "Level",
+      "status": "Status",
+      "owner": "Owner",
+      "allStatuses": "All statuses",
+      "allOwners": "All owners",
+      "reset": "Reset"
+    },
+    "layout": {
+      "label": "Display",
+      "table": "Table",
+      "matrix": "Matrix"
+    },
+    "status": {
+      "open": "Open",
+      "in_progress": "In progress",
+      "mitigated": "Mitigated",
+      "accepted": "Accepted",
+      "closed": "Closed"
+    },
+    "phase": {
+      "identified": "Identified",
+      "analyzed": "Assessed",
+      "evaluated": "Treatment planned",
+      "treated": "In treatment",
+      "monitored": "Mitigated / accepted",
+      "closed": "Closed"
+    },
+    "source": {
+      "manual": "Manual",
+      "cti_auto": "CTI (auto)",
+      "scan_auto": "Scanner (auto)",
+      "import": "Import"
+    },
+    "facet": {
+      "phase": "Lifecycle step",
+      "category": "Category",
+      "source": "Source",
+      "unmapped": "Controls",
+      "unmappedOption": "Not mapped to a control"
+    },
+    "col": {
+      "id": "ID",
+      "risk": "Risk",
+      "score": "P×I×C score",
+      "band": "Criticality",
+      "status": "Status",
+      "owner": "Owner",
+      "ale": "ALE",
+      "aleUnsortable": "Not sortable: the ALE is computed after the page is read, so the server cannot sort on it.",
+      "trend": "Trend",
+      "review": "Review",
+      "phase": "Phase",
+      "framework": "Control",
+      "tags": "Tags",
+      "updated": "Updated",
+      "category": "Category",
+      "aleUnit": "ALE (M {currency})"
+    },
+    "trend": {
+      "up": "Rising",
+      "down": "Falling",
+      "flat": "Stable",
+      "none": "No trend (no history yet)"
+    },
+    "review": {
+      "closed": "Closed",
+      "none": "No review planned",
+      "overdue": "Review overdue",
+      "soon": "Review due within 14 days"
+    },
+    "ale": {
+      "locked": "Financial exposure is not included in your plan."
+    },
+    "footer": {
+      "count": {
+        "one": "{shown} of {count, number} risk",
+        "other": "{shown} of {count, number} risks"
+      },
+      "formula": "Score = probability (0–1) × impact (0–10) × asset criticality (0.1–3) · critical ≥ 7 · high ≥ 4 · medium ≥ 2 · low < 2",
+      "ale": "ALE in M {currency} / year"
+    },
+    "empty": {
+      "title": "No risks yet",
+      "body": "Create your first risk to start mapping your exposure.",
+      "readOnly": "No risk has been recorded yet. Your role can view the register; an administrator can grant you the right to create risks."
+    },
+    "noMatch": {
+      "title": "No risk matches these filters",
+      "body": "Widen the search or",
+      "reset": "reset the filters"
+    },
+    "error": {
+      "title": "Could not load",
+      "body": "The register could not be read. Check your connection and try again."
+    },
+    "row": {
+      "view": "View",
+      "edit": "Edit",
+      "mitigate": "Create a mitigation",
+      "export": "Export as CSV",
+      "delete": "Delete"
+    },
+    "delete": {
+      "title": "Delete this risk?",
+      "body": "This cannot be undone. Here is what will be removed:",
+      "impactMiti": "Linked mitigation plans",
+      "impactHistory": "Risk history and scores",
+      "lost": "lost",
+      "exportFirst": "Export the risk (CSV) first",
+      "exportFirstHint": "Keep an offline record before deleting.",
+      "confirm": "Delete permanently",
+      "done": "Risk deleted",
+      "failed": "Delete failed"
+    },
+    "miti": {
+      "linked": "Mitigation plan linked to the risk"
+    },
+    "bulk": {
+      "status": "Change status…",
+      "owner": "Assign to…",
+      "export": "Export",
+      "delete": "Delete",
+      "statusDone": {
+        "one": "{count} risk updated · {status}",
+        "other": "{count} risks updated · {status}"
+      },
+      "ownerDone": {
+        "one": "{count} risk assigned to {name}",
+        "other": "{count} risks assigned to {name}"
+      },
+      "undo": "Undo",
+      "undone": "Change undone",
+      "undoFailed": "Undo failed: reload the page to check the state of the risks.",
+      "failed": "No risk was changed: the request failed.",
+      "stale": "No risk was changed: the selection has changed. Reload and try again.",
+      "deleted": {
+        "one": "{count} risk deleted",
+        "other": "{count} risks deleted"
+      },
+      "entity": "risks"
+    },
+    "matrix": {
+      "caption": "Risk matrix — probability by impact",
+      "probability": "Probability",
+      "impact": "Impact",
+      "ranking": "Ranking by score",
+      "hint": "Click a cell to isolate it",
+      "cellTitle": "Probability {p} × impact {i}",
+      "cellSub": {
+        "one": "{pName} · {iName} · {count} risk",
+        "other": "{pName} · {iName} · {count} risks"
+      },
+      "cellEmpty": "No risk in this cell.",
+      "cellAria": {
+        "one": "Probability {p}, {pName}; impact {i}, {iName}; {count} risk",
+        "other": "Probability {p}, {pName}; impact {i}, {iName}; {count} risks"
+      },
+      "markerAria": "{title} — P×I×C score {score}, level {band}",
+      "truncated": "Matrix limited to the first {limit} risks of {total}. Narrow the filters to see the others.",
+      "markerTitle": "{title} — P×I×C score {score}"
+    },
+    "drawer": {
+      "sections": "Risk sections",
+      "close": "Close",
+      "closeHint": "Close (Esc)",
+      "copyLink": "Copy link",
+      "linkCopied": "Link copied",
+      "linkCopyFailed": "Could not copy the link.",
+      "edit": "Edit",
+      "export": "Export as CSV",
+      "tab": {
+        "overview": "Overview",
+        "miti": "Mitigations",
+        "history": "History",
+        "ownership": "Responsibilities and controls",
+        "lifecycle": "Lifecycle",
+        "score": "P×I×C score working",
+        "smart": "Priority (SmartScore)",
+        "financial": "Financial",
+        "cti": "Threat Intel (CTI)",
+        "ai": "AI treatment plan"
+      },
+      "probability": "Probability",
+      "impact": "Impact",
+      "levelSet": "{field}: level {level}",
+      "inherentScore": "Inherent P×I×C score",
+      "inherentAle": "Inherent ALE",
+      "residualScore": "Residual P×I×C score",
+      "status": "Status",
+      "owner": "Owner",
+      "unassigned": "Unassigned",
+      "statusSet": "Status: {status}",
+      "ownerSet": "Owner updated",
+      "saveFailed": "Saving failed. The previous value has been restored.",
+      "scenario": "Scenario",
+      "noScenario": "No scenario recorded.",
+      "assets": "Affected assets",
+      "noAssets": "No linked asset",
+      "controls": "Linked controls",
+      "noControls": "No linked control",
+      "controlsError": "The controls could not be loaded.",
+      "nextReview": "Next review",
+      "accept": "Request acceptance",
+      "acceptRequested": "Acceptance requested",
+      "closeRisk": "Close the risk",
+      "closed": "Risk closed",
+      "transitionRefused": "The transition was refused.",
+      "transitionsError": "The lifecycle actions could not be loaded.",
+      "transitionNone": "This action is not available at the risk’s current step.",
+      "transitionBlocked": "This action is blocked at the risk’s current step.",
+      "miti": {
+        "empty": "No mitigation planned for this risk.",
+        "add": "Plan a mitigation",
+        "done": "Done",
+        "inProgress": "In progress",
+        "planned": "To plan"
+      },
+      "loadFailedTitle": "Risk unavailable",
+      "loadFailedBody": "This risk could not be loaded. It may have been deleted.",
+      "financialInputUnit": "Entered in {unit} (storage unit).",
+      "financialErrorTitle": "Figures unavailable",
+      "financialErrorBody": "This risk’s financial assessment could not be loaded.",
+      "financialRetry": "Retry",
+      "financialBand": "Monte-Carlo band (P10 · P50 · P90)",
+      "financialBandLegend": "Annual loss: good year · median · bad year.",
+      "financialMethodology": "Methodology",
+      "financialBandLocked": "Your plan quantifies this risk with the closed form (ALE = SLE × ARO). The Monte-Carlo loss band and its detailed methodology need the simulation.",
+      "financialBandUnlock": "Unlock with the {plan} plan"
+    },
+    "owner": {
+      "none": "Unassigned"
+    }
+  },
+  "dangerZone": {
+    "deleteNotice": "Irreversible once the grace period ends. An export is made automatically, every administrator is notified, and you have {days} days to cancel."
+  },
+  "evidence": {
+    "provenance": {
+      "title": "Provenance and integrity",
+      "assuranceColumn": "Assurance",
+      "assuranceLabel": "Assurance: {level}",
+      "levels": {
+        "high": "High",
+        "substantial": "Substantial",
+        "moderate": "Moderate",
+        "low": "Low",
+        "minimal": "Minimal"
+      },
+      "levelHints": {
+        "high": "The strongest level: the full weight of the collection method, with a verified signature.",
+        "substantial": "One level below the top of the scale.",
+        "moderate": "Usable, but an auditor may ask how it was obtained.",
+        "low": "Weak: expect an auditor to challenge it.",
+        "minimal": "The weakest level, typical of a manual upload without a signature."
+      },
+      "scaleNote": "This scale is internal to OpenDefender Risk. It is not an eIDAS level of assurance.",
+      "method": "Collection method",
+      "methods": {
+        "manual_upload": "Manual upload",
+        "automated_collector": "Automated collector",
+        "api_pull": "API pull",
+        "attestation": "Attestation"
+      },
+      "collector": "Collector",
+      "collectorKinds": {
+        "user": "User",
+        "connector": "Connector",
+        "job": "Scheduled job"
+      },
+      "collectorUnknown": "Not recorded",
+      "observation": "Observation period",
+      "observationRange": "{from} to {to}",
+      "observationUnknown": "Not recorded",
+      "fingerprint": "Fingerprint",
+      "copyFingerprint": "Copy the full fingerprint",
+      "fingerprintCopied": "Fingerprint copied",
+      "fingerprintCopyFailed": "Could not copy the fingerprint",
+      "integrityUnhashed": "No fingerprint recorded (legacy file).",
+      "integrityNone": "No file attached, nothing to fingerprint.",
+      "signature": "Signature",
+      "signatureNone": "Not signed",
+      "signatureNoneHint": "Without a signature, the assurance of this evidence is lowered.",
+      "signatureUnverified": "Signature present, not verified",
+      "signatureUnverifiedHint": "OpenDefender Risk does not verify signatures yet, so it only counts for part of its weight.",
+      "signatureVerified": "Signature verified",
+      "confidence": "Confidence",
+      "confidenceValue": "{percent} %",
+      "confidenceHint": "Base confidence of the collection method, before any review.",
+      "download": "Download the file",
+      "downloading": "Downloading…",
+      "downloadVerified": "Integrity checked: the file matches its recorded fingerprint.",
+      "downloadUnverified": "Downloaded without an integrity check: no fingerprint was recorded for this file.",
+      "integrityAlertTitle": "Integrity alert",
+      "derivation": "Assurance starts from the collection method, one level lower when the signature is not verified, two levels lower without a signature.",
+      "methodUnknown": "Unknown method"
+    },
+    "extendValidityDate": "New validity date"
   }
 }

@@ -30,15 +30,15 @@ import { EmptyState } from '../../shared/EmptyState';
 import { useUIStore } from '../../store/uiStore';
 import { useAuthStore } from '../../hooks/useAuthStore';
 import { useToast } from '../../hooks/useToast';
-import {
-  useEvidenceLibrary,
-  useCreateEvidence,
-  useReviewEvidence,
-  useDeleteEvidence,
-} from './useEvidence';
+import { useI18n } from '../../hooks/useI18n';
+import { downloadErrorMessage } from '../../lib/apiError';
+import { useEvidenceLibrary, useCreateEvidence, useReviewEvidence } from './useEvidence';
 import { EVIDENCE_STATUS_META, EVIDENCE_TYPE_META, expiryLabel } from './evidenceMeta';
 import { EvidenceDrawer } from './EvidenceDrawer';
+import { AssuranceBadge } from './AssuranceBadge';
+import { saveBlob } from './useEvidenceDownload';
 import { CreateEvidenceModal } from './CreateEvidenceModal';
+import { DeleteEvidenceDialog } from './DeleteEvidenceDialog';
 import { evidenceService } from '../../services/evidenceService';
 import type { Evidence, EvidenceStatus, EvidenceType } from '../../types/evidence';
 import { localeTag } from '../../i18n/locales';
@@ -63,6 +63,7 @@ const TABS: { key: 'all' | EvidenceStatus; fr: string; en: string }[] = [
 export function EvidenceLibraryPage() {
   const lang = useUIStore((s) => s.lang);
   const tr = (fr: string, en: string) => (lang === 'fr' ? fr : en);
+  const { t } = useI18n();
   const toast = useToast();
   const hasPermission = useAuthStore((s) => s.hasPermission);
   const canWrite = hasPermission('compliance:evidences:create');
@@ -72,6 +73,7 @@ export function EvidenceLibraryPage() {
   const [search, setSearch] = useState('');
   const [selected, setSelected] = useState<Evidence | null>(null);
   const [creating, setCreating] = useState(false);
+  const [toDelete, setToDelete] = useState<Evidence | null>(null);
 
   const { data, isLoading, error, refetch } = useEvidenceLibrary({
     q: search || undefined,
@@ -79,7 +81,6 @@ export function EvidenceLibraryPage() {
   });
   const createEvidence = useCreateEvidence();
   const review = useReviewEvidence();
-  const remove = useDeleteEvidence();
 
   // Status is derived server-side, so the tab filter is a plain client-side
   // partition of what came back — no second query, and no risk of the tab and
@@ -98,17 +99,10 @@ export function EvidenceLibraryPage() {
 
   async function handleDownload(e: Evidence) {
     try {
-      const blob = await evidenceService.download(e.id);
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = e.filename || e.title;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 0);
-    } catch {
-      toast.error(tr('Téléchargement impossible', 'Could not download'));
+      const { blob } = await evidenceService.download(e.id);
+      saveBlob(blob, e.filename || e.title);
+    } catch (err) {
+      toast.error(await downloadErrorMessage(err, t, t('errors.failedToDownloadEvidence')));
     }
   }
 
@@ -162,7 +156,9 @@ export function EvidenceLibraryPage() {
       </div>
 
       {isLoading ? (
-        <SkeletonRows rows={6} />
+        <div data-testid="evidence-library-skeleton">
+          <SkeletonRows rows={6} />
+        </div>
       ) : error ? (
         <ErrorState
           title={tr('Impossible de charger la bibliothèque', 'Could not load the library')}
@@ -202,13 +198,16 @@ export function EvidenceLibraryPage() {
       ) : (
         <Card className="overflow-hidden">
           <div className="overflow-x-auto">
-            <table className="w-full text-[13px] min-w-[860px]">
+            <table className="w-full text-[13px] min-w-[980px]">
               <thead>
                 <tr className="text-left text-ink-muted border-b border-line">
                   <th className="px-4 py-2.5 font-medium">{tr('Preuve', 'Evidence')}</th>
                   <th className="px-4 py-2.5 font-medium">{tr('Type', 'Type')}</th>
                   <th className="px-4 py-2.5 font-medium">{tr('Couvre', 'Covers')}</th>
                   <th className="px-4 py-2.5 font-medium">{tr('Collectée', 'Collected')}</th>
+                  <th className="px-4 py-2.5 font-medium">
+                    {t('evidence.provenance.assuranceColumn')}
+                  </th>
                   <th className="px-4 py-2.5 font-medium">{tr('Statut', 'Status')}</th>
                   <th className="px-4 py-2.5" />
                 </tr>
@@ -263,6 +262,18 @@ export function EvidenceLibraryPage() {
                       </td>
                       <td className="px-4 py-3 text-ink-muted whitespace-nowrap">
                         {new Date(e.collected_at).toLocaleDateString(localeTag(lang))}
+                      </td>
+                      <td className="px-4 py-3">
+                        {/* Assurance sits apart from status: a fresh, accepted
+                            screenshot is still a weaker proof than a pulled
+                            configuration, and the auditor weighs both. */}
+                        <AssuranceBadge level={e.assurance} />
+                        <div className="text-[11.5px] text-ink-muted mt-0.5 whitespace-nowrap">
+                          {t(
+                            `evidence.provenance.methods.${e.collection_method}`,
+                            t('evidence.provenance.methodUnknown'),
+                          )}
+                        </div>
                       </td>
                       <td className="px-4 py-3">
                         <span
@@ -335,14 +346,10 @@ export function EvidenceLibraryPage() {
                             <button
                               className="p-1.5 rounded-md hover:bg-surface-3 text-ink-muted"
                               title={tr('Supprimer', 'Delete')}
-                              onClick={() =>
-                                remove.mutate(e.id, {
-                                  onSuccess: () =>
-                                    toast.success(tr('Preuve supprimée', 'Evidence deleted')),
-                                })
-                              }
+                              aria-label={tr(`Supprimer ${e.title}`, `Delete ${e.title}`)}
+                              onClick={() => setToDelete(e)}
                             >
-                              <Trash2 size={14} />
+                              <Trash2 size={14} aria-hidden="true" />
                             </button>
                           ) : null}
                         </div>
@@ -363,6 +370,8 @@ export function EvidenceLibraryPage() {
           canWrite={canWrite}
         />
       ) : null}
+
+      <DeleteEvidenceDialog evidence={toDelete} onClose={() => setToDelete(null)} />
 
       {creating ? (
         <CreateEvidenceModal

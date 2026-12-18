@@ -93,6 +93,8 @@ func deletionError(c *fiber.Ctx, err error) error {
 		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": err.Error(), "code": "mfa_required"})
 	case orgdeletion.ErrAlreadyPending:
 		return c.Status(fiber.StatusConflict).JSON(fiber.Map{"error": err.Error(), "code": "already_pending"})
+	case orgdeletion.ErrPurgeUnderway:
+		return c.Status(fiber.StatusConflict).JSON(fiber.Map{"error": err.Error(), "code": "purge_underway"})
 	case orgdeletion.ErrNoActiveRequest:
 		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": err.Error(), "code": "no_active_request"})
 	default:

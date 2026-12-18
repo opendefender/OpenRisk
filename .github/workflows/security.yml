@@ -4,11 +4,11 @@ on:
   merge_group:
     types: [checks_requested]
   push:
-    # Not develop: its commits come only from the merge queue, which already ran this
-    # workflow on the same commit (#1291).
+    # develop again since the merge queue came off its ruleset on 2026-12-13 (#1660).
+    # merge_group stays, so turning the queue back on needs no change here.
     # `master` is this repository's default branch. `main` is kept for forks
     # that renamed it.
-    branches: [master, main, staging]
+    branches: [master, main, staging, develop]
   pull_request:
     branches: [master, main, develop, staging]
   schedule:
@@ -50,6 +50,7 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: '1.26'
+          check-latest: true
 
       # Blocking by design. The route surface is derived from the router by AST,
       # so a new endpoint taking an ID fails this job until its tenant-isolation

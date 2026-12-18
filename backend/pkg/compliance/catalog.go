@@ -10,6 +10,13 @@
 // and registering it in the catalogs map, nothing else in this package changes.
 package compliance
 
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"sort"
+	"strconv"
+)
+
 // CatalogControl is one control entry in a regulatory catalog, not yet attached to any
 // tenant. ImportCatalogUseCase turns these into domain.ComplianceControl rows.
 type CatalogControl struct {
@@ -26,13 +33,29 @@ type CatalogControl struct {
 type Catalog struct {
 	Key         string // stable identifier, e.g. "iso27001-2022" — used in the API and as a map key
 	Name        string // framework display name, e.g. "ISO/IEC 27001"
-	Version     string // e.g. "2022"
+	Version     string // e.g. "2022" — the standard's own edition, never our revision
 	Description string
-	// Available is false for catalogs that exist as a placeholder (registered so the product
-	// can announce them) but have no reviewed control content yet — Controls is empty and
-	// ImportCatalogUseCase refuses to import them. Flip to true once a compliance-competent
-	// reviewer has verified the content against the actual regulatory text.
+
+	// ContentVersion is OUR revision of this catalogue's content, semver
+	// MAJOR.MINOR.PATCH (ADR 0013 D3), distinct from Version (the standard's
+	// edition). It is not set in the catalog_*.go files: those may be generated
+	// (cmd/catalogsync) and must survive regeneration, so register fills it from
+	// contentRevisions (catalog_content.go). TestCatalogContentVersions fails for
+	// a catalogue that has none.
+	ContentVersion string
+	// Changelog says what each content version changed, newest last. It carries
+	// an entry for ContentVersion. Same provenance as ContentVersion.
+	Changelog []ChangelogEntry
+	// Available means importable, nothing more. It is false for catalogs that exist as a
+	// placeholder (registered so the product can announce them) but carry no control
+	// content yet — Controls is empty and ImportCatalogUseCase refuses to import them.
+	// It does NOT say anyone checked the content against the regulatory text: that is
+	// Review.Status, and an Available catalog may well be ReviewUnreviewed (D-120).
 	Available bool
+
+	// Review records whether a competent reviewer checked this catalog's content against the
+	// regulatory text, and who. Every Available catalog must carry a Status; see Review.
+	Review Review
 
 	// Withdrawn removes a catalog from the import picker entirely, as opposed to
 	// showing it as "coming soon".
@@ -57,6 +80,44 @@ type Catalog struct {
 	Controls []CatalogControl
 }
 
+// ReviewStatus says how far a catalog's content has been checked against the regulatory text.
+type ReviewStatus string
+
+const (
+	// ReviewUnreviewed: no sign-off is recorded. The catalog is importable but nobody has
+	// attested to it. This is the only honest status until a committed review record exists.
+	ReviewUnreviewed ReviewStatus = "unreviewed"
+	// ReviewStructureReviewed: a reviewer checked reference codes and titles against the
+	// source, not the wording of the descriptions.
+	ReviewStructureReviewed ReviewStatus = "structure_reviewed"
+	// ReviewReviewed: a reviewer checked codes, titles and descriptions against the source.
+	ReviewReviewed ReviewStatus = "reviewed"
+)
+
+// ReviewSource is one document the reviewer checked the catalog against.
+type ReviewSource struct {
+	Document string // e.g. "Règlement COBAC R-2016/04"
+	URL      string
+}
+
+// Review is the sign-off block of a catalog. For any Status other than ReviewUnreviewed,
+// Date, Reviewer, at least one Source with a URL, and Gaps are all required (enforced by
+// TestCatalogReviewContract). Never fill them without a committed review record: an invented
+// reviewer or date is worse than "unreviewed" (D-120).
+type Review struct {
+	Status ReviewStatus
+	// ContentVersion is the content version the reviewer checked (ADR 0013 D1,
+	// D-121 item 5). Empty is allowed: no review has been tied to a version yet.
+	// When set it is semver.
+	ContentVersion string
+	Date           string // ISO date, e.g. "2026-10-30"
+	Reviewer       string
+	Sources        []ReviewSource
+	// Gaps lists what the review did not cover or found missing, in writing. An empty Gaps on
+	// a signed-off catalog is rejected: "no gaps" must be said, not left blank.
+	Gaps []string
+}
+
 // catalogs is the registry of every known catalog, keyed by Catalog.Key.
 var catalogs = map[string]Catalog{}
 
@@ -64,6 +125,14 @@ var catalogs = map[string]Catalog{}
 func register(c Catalog) {
 	if _, exists := catalogs[c.Key]; exists {
 		panic("compliance: duplicate catalog key " + c.Key)
+	}
+	if rev, ok := contentRevisions[c.Key]; ok {
+		if c.ContentVersion == "" {
+			c.ContentVersion = rev.Version
+		}
+		if c.Changelog == nil {
+			c.Changelog = rev.Changelog
+		}
 	}
 	catalogs[c.Key] = c
 }
@@ -117,4 +186,37 @@ func List() []Catalog {
 		}
 	}
 	return out
+}
+
+// Revision is a deterministic fingerprint of this catalog's CONTENT: the first 12 hex
+// characters of a sha256 over its controls, sorted by ReferenceCode, each serialised as
+// ReferenceCode, Name, Description, SourceReference. It moves when any of those four
+// fields of any control changes, and only then; Version (the edition of the standard)
+// does not move when our wording is corrected, Revision does.
+//
+// Every field is written length-prefixed ("<byte length>:<bytes>"), so no field value,
+// whatever it contains, can shift a boundary: two different control sets never
+// serialise to the same bytes. A catalog with no controls has no content to
+// fingerprint and returns "". c.Controls is not mutated (a copy is sorted).
+func (c Catalog) Revision() string {
+	if len(c.Controls) == 0 {
+		return ""
+	}
+	controls := make([]CatalogControl, len(c.Controls))
+	copy(controls, c.Controls)
+	sort.SliceStable(controls, func(i, j int) bool { return controls[i].ReferenceCode < controls[j].ReferenceCode })
+
+	h := sha256.New()
+	field := func(s string) {
+		h.Write([]byte(strconv.Itoa(len(s))))
+		h.Write([]byte{':'})
+		h.Write([]byte(s))
+	}
+	for _, cc := range controls {
+		field(cc.ReferenceCode)
+		field(cc.Name)
+		field(cc.Description)
+		field(cc.SourceReference)
+	}
+	return hex.EncodeToString(h.Sum(nil))[:12]
 }

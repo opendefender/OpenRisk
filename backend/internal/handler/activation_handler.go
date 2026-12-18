@@ -251,12 +251,7 @@ func canEditOrganization(c *fiber.Ctx) bool {
 	if claims.HasPermission("*") {
 		return true
 	}
-	for _, role := range claims.OrgRoles {
-		if role == "admin" || role == "root" {
-			return true
-		}
-	}
-	return false
+	return middleware.IsActiveOrgAdmin(c)
 }
 
 type saveStepInput struct {

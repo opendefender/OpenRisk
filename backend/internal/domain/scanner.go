@@ -189,6 +189,12 @@ type ScannerAgent struct {
 	// to authenticate pushes and to support instant revocation + 7-day rotation.
 	TokenHash string `gorm:"size:64;index" json:"-"`
 
+	// PendingTokenHash is the SHA-256 (hex) of a token minted by a rotation
+	// (D-139, #1594) and not yet presented. The current token stays valid until
+	// the pending one is first used; that first use promotes it to TokenHash.
+	// Empty when no rotation is staged.
+	PendingTokenHash string `gorm:"size:64;not null;default:'';index" json:"-"`
+
 	// PushSecretEnc is AES-256-GCM(base64) of the per-agent HMAC secret handed to
 	// the Agent at registration. Pushes are signed HMAC-SHA256 with it (second
 	// factor on top of the bearer JWT). Decrypted only to verify a push signature;
@@ -302,11 +308,37 @@ type ScanConfigRepository interface {
 type ScannerAgentRepository interface {
 	Create(ctx context.Context, agent *ScannerAgent) error
 	GetByID(ctx context.Context, id, tenantID uuid.UUID) (*ScannerAgent, error)
-	// GetByTokenHash resolves an agent from the hash of its scoped token. Used to
-	// authenticate agent pushes/streams. Returns (nil, nil) if unknown/revoked.
+	// GetByTokenHash resolves an agent from the hash of its scoped token, current
+	// or pending (D-139). Used to authenticate agent pushes/streams. Returns
+	// (nil, nil) if unknown/revoked.
 	GetByTokenHash(ctx context.Context, tokenHash string) (*ScannerAgent, error)
 	List(ctx context.Context, tenantID uuid.UUID) ([]ScannerAgent, error)
 	Update(ctx context.Context, agent *ScannerAgent) error
+	// UpdateLiveness records status and last_heartbeat in ONE statement that
+	// writes no credential column and only matches a live agent still holding
+	// tokenHash. Zero rows matched (unknown, other tenant, revoked, re-registered)
+	// returns ErrNotFound. A liveness write can therefore never undo a revocation.
+	UpdateLiveness(ctx context.Context, id, tenantID uuid.UUID, tokenHash string, status AgentStatus, at time.Time) error
+	// RecordJobCompletion marks the agent online and stores its last scan job in
+	// ONE statement with the same guard as UpdateLiveness (live agent, same
+	// tenant, same token hash) and no credential column. Zero rows: ErrNotFound.
+	RecordJobCompletion(ctx context.Context, id, tenantID uuid.UUID, tokenHash string, jobID uuid.UUID, at time.Time) error
+	// Revoke kills the agent's credentials in ONE unconditional statement
+	// (status revoked, token_hash and push_secret_enc empty), so it is
+	// idempotent and cannot lose to a concurrent write. Zero rows: ErrNotFound.
+	Revoke(ctx context.Context, id, tenantID uuid.UUID) error
+	// Reenroll rotates an existing agent's credentials in ONE statement guarded
+	// by status<>'revoked', so a revocation that committed first is never
+	// undone. Zero rows (revoked, unknown, other tenant): ErrConflict.
+	Reenroll(ctx context.Context, agent *ScannerAgent) error
+	// StagePendingToken records a rotated token's hash as pending in ONE
+	// statement guarded by id, tenant, the caller's current token hash and
+	// status<>'revoked' (D-139). Zero rows: ErrNotFound.
+	StagePendingToken(ctx context.Context, id, tenantID uuid.UUID, currentHash, pendingHash string) error
+	// PromotePendingToken makes the pending hash the current one when it matches
+	// hash, clears the pending slot and stamps token_rotated_at, in ONE statement
+	// guarded by id, tenant and status<>'revoked'. Zero rows: ErrNotFound.
+	PromotePendingToken(ctx context.Context, id, tenantID uuid.UUID, hash string, at time.Time) error
 	Delete(ctx context.Context, id, tenantID uuid.UUID) error
 }
 

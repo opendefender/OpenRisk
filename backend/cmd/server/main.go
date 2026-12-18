@@ -39,6 +39,9 @@ import (
 	bulkapp "github.com/opendefender/openrisk/internal/application/bulk"
 	"github.com/opendefender/openrisk/internal/application/compliance"
 	"github.com/opendefender/openrisk/internal/application/complianceaudit"
+	ctlchainapp "github.com/opendefender/openrisk/internal/application/controlchain"
+	ctlexcapp "github.com/opendefender/openrisk/internal/application/controlexception"
+	ctlstatusapp "github.com/opendefender/openrisk/internal/application/controlstatus"
 	entapp "github.com/opendefender/openrisk/internal/application/entitlements"
 	"github.com/opendefender/openrisk/internal/application/entity"
 	"github.com/opendefender/openrisk/internal/application/evidence"
@@ -70,6 +73,9 @@ import (
 	"github.com/opendefender/openrisk/internal/infrastructure/authmail"
 	"github.com/opendefender/openrisk/internal/infrastructure/authmfa"
 	autoinfra "github.com/opendefender/openrisk/internal/infrastructure/automation"
+	"github.com/opendefender/openrisk/internal/infrastructure/controlchain"
+	"github.com/opendefender/openrisk/internal/infrastructure/controlexception"
+	"github.com/opendefender/openrisk/internal/infrastructure/controlstatus"
 	"github.com/opendefender/openrisk/internal/infrastructure/ctimatch"
 	"github.com/opendefender/openrisk/internal/infrastructure/database"
 	"github.com/opendefender/openrisk/internal/infrastructure/demoseed"
@@ -84,6 +90,7 @@ import (
 	redisclient "github.com/opendefender/openrisk/internal/infrastructure/redis"
 	"github.com/opendefender/openrisk/internal/infrastructure/repository"
 	"github.com/opendefender/openrisk/internal/infrastructure/scanmitigation"
+	"github.com/opendefender/openrisk/internal/infrastructure/tenantguard"
 	"github.com/opendefender/openrisk/internal/infrastructure/vulnlookup"
 	"github.com/opendefender/openrisk/internal/infrastructure/vulnrisk"
 	"github.com/opendefender/openrisk/internal/infrastructure/workers"
@@ -145,6 +152,13 @@ func main() {
 	// =========================================================================
 	// 1. CONFIGURATION & INFRASTRUCTURE
 	// =========================================================================
+
+	// #1317: one gate for every secret, before any of them is loaded or used.
+	// Names every unusable variable at once, never a value. (The scanner key is
+	// checked by its own wiring, #1200.)
+	if err := checkProductionSecrets(os.Getenv, os.ReadFile, middleware.IsProductionEnv()); err != nil {
+		log.Fatalf("%v", err)
+	}
 
 	// Chargement de la configuration (.env)
 	cfg := config.LoadConfig()
@@ -237,6 +251,21 @@ func main() {
 	if err := database.DB.AutoMigrate(schemaModels()...); err != nil {
 		log.Fatalf("Database Migration Failed: %v", err)
 	}
+	// The custody log of evidence is append-only in the database (#1450), also
+	// on a DB_HOST-only boot that never runs the SQL layer below.
+	if err := database.EnsureEvidenceCustodyAppendOnly(database.DB); err != nil {
+		log.Fatalf("Evidence custody trigger failed: %v", err)
+	}
+
+	// ADR 0008 control chain (#553, D-108): the split Control of every compliance
+	// control and the edges of its evidence links and risk mappings. It needs the
+	// tables AutoMigrate has just built, and it must run on a DB_HOST-only boot,
+	// which never runs the SQL layer below. Insert-only and idempotent. A database
+	// error stops the boot; counts that do not reconcile roll back, are logged at
+	// error level and let the boot go on (D-108, amended 2026-11-12).
+	if err := controlchain.ReconcileAtBoot(context.Background(), database.DB); err != nil {
+		log.Fatalf("Control chain reconciliation failed: %v", err)
+	}
 
 	// Run the additive SQL migration layer (if DATABASE_URL is set), on top of the
 	// schema AutoMigrate has just built. Fail loudly: a real migration error must
@@ -258,6 +287,29 @@ func main() {
 		log.Printf("audit trail: failed to install GORM plugin: %v", err)
 	} else {
 		log.Println("Governance: immutable hash-chained audit-trail plugin installed")
+	}
+
+	// Tenant guard (#808, D-055, D-111): fails a SELECT/UPDATE/DELETE on a
+	// tenant-scoped table whose WHERE carries no tenant. TENANT_GUARD is off,
+	// report or enforce; unset means off (production), staging and the CI boot
+	// set enforce. A typo is fatal: it must not silently mean "off". Installed
+	// before the seeds, so they run under it too.
+	//
+	// Not before PrepareForAutoMigrate and AutoMigrate: on a database that already
+	// holds data, AutoMigrate reads rows of tenant-scoped tables (a select on
+	// roles, with no tenant) as part of reconciling the schema, and the guard
+	// refuses it, which aborts the boot. Those statements are schema maintenance,
+	// not tenant queries; the preparation functions mark themselves CrossTenant so
+	// they stay safe to run under the guard in tests.
+	guardMode, err := tenantguard.ParseMode(os.Getenv("TENANT_GUARD"))
+	if err != nil {
+		log.Fatalf("TENANT_GUARD: %v", err)
+	}
+	if guardMode != tenantguard.Off {
+		if err := database.DB.Use(tenantguard.New(guardMode, tenantguard.WithModels(schemaModels()...))); err != nil {
+			log.Fatalf("tenant guard: %v", err)
+		}
+		log.Printf("Security: tenant guard installed (%s)", guardMode)
 	}
 
 	// Création du compte Admin par défaut si la DB est vide
@@ -419,6 +471,17 @@ func main() {
 	go workers.NewRealtimeRetentionWorker(realtimeEventLog, realtimeRetention, zeroLogger).Start(context.Background())
 	log.Printf("Realtime: event hub started (durable log + per-tenant fanout + domain relay, replay window %s)", realtimeRetention)
 
+	// Transactional outbox (#344, ADR 0010): use cases that enlist write their
+	// events inside their own transaction; this relay publishes them after
+	// commit, at least once, per tenant in sequence order. Woken at once by an
+	// enlisting commit, polled every 2s otherwise.
+	realtimeOutboxRelay := apprealtime.NewOutboxRelay(realtimeEventLog, apprealtime.NewHubSink(realtimeHub, redisClientInstance))
+	realtimeOutboxWorker := workers.NewRealtimeOutboxWorker(realtimeOutboxRelay, zeroLogger)
+	realtimeEventLog.OnEnlistCommitted(realtimeOutboxWorker.Wake)
+	monitoring.MustRegisterRealtimeOutboxCollector(realtimeEventLog.PendingStats)
+	realtimeOutboxCtx, stopRealtimeOutbox := context.WithCancel(context.Background())
+	go realtimeOutboxWorker.Start(realtimeOutboxCtx)
+
 	// =========================================================================
 	// 4. HEXAGONAL ARCHITECTURE WIRING (Integrations)
 	// =========================================================================
@@ -454,6 +517,15 @@ func main() {
 		DisableStartupMessage: true, // Plus propre dans les logs de prod
 		ReadTimeout:           10 * time.Second,
 		WriteTimeout:          10 * time.Second,
+		// Immutable (#1319, D-129). Without it, every string Fiber hands out
+		// (c.Params, c.Query, c.Get, c.FormValue, ...) aliases fasthttp's request
+		// buffer, which the next request on the same worker overwrites. A handler
+		// that keeps such a string past its request (a map key, a cache entry, a
+		// goroutine) then holds whatever the next caller sent, possibly another
+		// tenant's data. The live cross-tenant suite hit exactly this in the
+		// scoring-config store. Copying every value costs a few allocations per
+		// request and closes the whole class instead of one call site at a time.
+		Immutable: true,
 		// Trusted proxies (audit finding F-04). Fiber only resolves ProxyHeader
 		// into c.IP() when the peer socket address is in TrustedProxies. With an
 		// empty TRUSTED_PROXIES the check trusts nobody, so a client-supplied
@@ -479,6 +551,12 @@ func main() {
 	// configured explicitly. See middleware.LoadSecurityHeadersConfig for the
 	// env overrides and why the API policy is maximally strict.
 	app.Use(middleware.SecurityHeaders(middleware.LoadSecurityHeadersConfig()))
+	// Refuse compressed request bodies (#1472). Fiber's Ctx.Body() inflates
+	// gzip/deflate/br in full, in memory, before any size check, so a small
+	// request could exhaust the API's memory without an account. Mounted on the
+	// root app ahead of every route and every middleware that reads the body.
+	// Nothing above it reads the body.
+	app.Use(middleware.RejectCompressedRequestBody())
 
 	// CORS: honour the CORS_ORIGINS env var (comma-separated allowlist) when set
 	// — this is what .env.example documents and what deployments need to point at
@@ -514,21 +592,25 @@ func main() {
 	//
 	// Until now the codebase declared Prometheus metrics but never served them in
 	// the exposition format, so nothing could scrape them.
-	app.Get("/metrics", adaptor.HTTPHandler(promhttp.Handler()))
-
-	api := app.Group("/api/v1")
-
+	//
 	// Baseline per-IP quota across the whole API (audit finding F-03: only 2 of
-	// 289 routes were metered). Mounted here so it also covers unauthenticated
-	// surface — OAuth/SAML callbacks, webhooks, health. Credential endpoints keep
-	// their own much stricter throttle below. The per-tenant quota is mounted
-	// after the auth gate, where the tenant is known.
+	// 289 routes were metered). Mounted on /metrics and on the /api/v1 prefix so
+	// it also covers unauthenticated surface — OAuth/SAML callbacks, webhooks,
+	// health, the scrape target. Credential endpoints keep their own much
+	// stricter throttle below. The per-tenant quota is mounted after the auth
+	// gate, where the tenant is known. docs/security/RATE_LIMITS.md lists every
+	// public route's limiter; internal/handler/rate_limit_table_test.go fails
+	// when a public route is missing from it (#1318).
 	//
 	// Shares the Redis-backed store so counters hold across a horizontally-scaled
 	// deployment, falling back to a per-instance limiter if Redis is unreachable.
 	apiQuota := middleware.LoadQuotaConfig()
 	quotaStore := middleware.NewRedisRateLimitStore(redisClientInstance)
-	api.Use(middleware.IPRateLimit(quotaStore, apiQuota))
+	ipQuota := middleware.IPRateLimit(quotaStore, apiQuota)
+	app.Get("/metrics", ipQuota, adaptor.HTTPHandler(promhttp.Handler()))
+
+	api := app.Group("/api/v1")
+	api.Use(ipQuota)
 
 	// =========================================================================
 	// 5.1 CLEAN ARCHITECTURE AUTH MODULE INITIALIZATION
@@ -652,6 +734,15 @@ func main() {
 		if res.Unreadable > 0 {
 			log.Printf("ERROR: MFA: %d two-factor secret(s) decrypt with neither MFA_ENCRYPTION_KEY nor the development key; was the key changed?", res.Unreadable)
 		}
+	}
+	// #1317 key rotation: secrets still under MFA_ENCRYPTION_PREVIOUS_KEY move
+	// to the current key. Counts only in the log, never a key.
+	if prev, ok := mfaPreviousKey(os.Getenv, mfaKeyRaw); ok {
+		res, err := authmfa.RekeySecrets(context.Background(), database.DB, prev, mfaKey[:])
+		if err != nil {
+			log.Fatalf("MFA: re-encrypting secrets from MFA_ENCRYPTION_PREVIOUS_KEY failed: %v", err)
+		}
+		log.Printf("MFA: key rotation: %d two-factor secret(s) re-encrypted from MFA_ENCRYPTION_PREVIOUS_KEY, %d readable with neither key", res.Rekeyed, res.Unreadable)
 	}
 
 	// #1063: replicas compare fingerprints of their secret keys through Redis.
@@ -797,9 +888,19 @@ func main() {
 	// #754 — removing the factor re-proves the password (or, with no local
 	// password, a current authenticator code), is refused for the roles login
 	// requires MFA for, and mails the owner.
+	// #1392 (D-107) — ten wrong proofs in 24 h across disable and regenerate
+	// lock both for a fixed 24 h and mail the owner. Its own Redis keys: the
+	// sign-in challenge lock (#689) is never touched by it.
+	mfaInSessionLimits := auth.NewMFAInSessionLimits(authmfa.NewAttemptStore(redisClientInstance), userRepo, securityMailer)
 	disableMFAUseCase := auth.NewDisableMFAUseCase(mfaRepo, userRepo, passwordHasher).
 		WithTOTPKey(mfaKey[:]).
+		WithInSessionLimits(mfaInSessionLimits).
 		RequireMFAForRoles(mfaRequiredRoles, mfaRequiredBusinessRoles).
+		WithMailer(securityMailer)
+	// #1032 — new backup codes take a current authenticator code, plus the
+	// password when the account has one, and mail the owner.
+	regenerateBackupCodesUseCase := auth.NewRegenerateBackupCodesUseCase(mfaRepo, userRepo, passwordHasher, mfaKey[:]).
+		WithInSessionLimits(mfaInSessionLimits).
 		WithMailer(securityMailer)
 	// #689 — five codes per challenge token, ten failures per account in
 	// fifteen minutes before a fixed fifteen-minute lock, counted in Redis so
@@ -841,6 +942,8 @@ func main() {
 		WithMFAStatus(mfaStatusResolver).
 		// #754 — per-account budget on disabling MFA, shared across instances.
 		WithDisableAttemptLimit(middleware.NewRedisRateLimitStore(redisClientInstance)).
+		WithBackupCodeRegeneration(regenerateBackupCodesUseCase).
+		WithInSessionLimits(mfaInSessionLimits).
 		WithTrustedDevices(deviceCookies)
 	mfaPolicyHandler := authhandler.NewMFAPolicyHandler(
 		auth.NewGetMFAPolicyUseCase(mfaPolicyRepo, mfaRequiredRoles, mfaRequiredBusinessRoles),
@@ -1024,12 +1127,8 @@ func main() {
 	// The host's software inventory (#910), same agent gate as push.
 	app.Post("/api/v1/scanner/agent/inventory", func(c *fiber.Ctx) error { return scannerHandler.AgentInventory(c) })
 	app.Post("/api/v1/scanner/agent/heartbeat", func(c *fiber.Ctx) error { return scannerHandler.AgentHeartbeat(c) })
-
-	// Mitigation SSE stream — mounted here (before the /api/v1 user middleware) so it
-	// escapes the JWT gate: native EventSource can't send a Bearer header, so the
-	// token is validated from ?token= inside the handler. Assigned in §5.7.
-	var mitigationEventsHandler *handlers.MitigationEventsHandler
-	app.Get("/api/v1/mitigations/events", func(c *fiber.Ctx) error { return mitigationEventsHandler.Stream(c) })
+	// The agent renews its own token (D-139, #1594), same agent gate as heartbeat.
+	app.Post("/api/v1/scanner/agent/token/rotate", func(c *fiber.Ctx) error { return scannerHandler.AgentTokenRotate(c) })
 
 	// Invitation preview / acceptance — mounted on `app` BEFORE the /api/v1 JWT
 	// gate, for the same reason as the scanner agent routes: `api.Use(Protected)`
@@ -1219,7 +1318,19 @@ func main() {
 		WithBaseURL(os.Getenv("APP_BASE_URL"))
 
 	entitlementHandler := handlers.NewEntitlementHandler(entitlementService)
-	billingHandler := handlers.NewBillingHandler(billingService, billingRegistry)
+	// #1037, D-140: the manual plan change is the operator's, not a tenant's.
+	// The key hash is read once; unset keeps the route closed (403 for everyone),
+	// so it is deliberately not a boot-time required secret. Neither the key nor
+	// the hash is ever logged.
+	operatorKeyHash := os.Getenv("OPENRISK_OPERATOR_KEY_HASH")
+	if operatorKeyHash != "" && !middleware.OperatorKeyHashUsable(operatorKeyHash) {
+		// Never print the value: it is secret-adjacent.
+		zeroLogger.Warn().Msg("OPENRISK_OPERATOR_KEY_HASH is set but is not a valid SHA-256 hex digest of a non-empty key; POST /billing/change-plan stays closed")
+	}
+	planChangeUC := billingapp.NewChangePlanUseCase(
+		repository.NewGormPlanChangeRepository(database.DB, repository.NewGormAuditChainRepository(database.DB)),
+	).WithCache(entitlementService)
+	billingHandler := handlers.NewBillingHandler(billingService, billingRegistry).WithPlanChange(planChangeUC)
 
 	// The entitlements snapshot drives the whole paywall UX and the current
 	// subscription is read by every member — the session alone authorises those.
@@ -1231,11 +1342,18 @@ func main() {
 	// friction is the expensive thing — so it stays open to any member. Its
 	// missing guard is therefore deliberate, not an omission, which is why it is
 	// still listed in routesWithoutPermissionGuard.
+	//
+	// Change-plan is the odd one out (#1037, D-140). It grants a plan without a
+	// payment, so a tenant role, root included, can never authorise it: it needs a
+	// valid login AND the operator key (header X-OpenRisk-Operator-Key, checked
+	// against OPENRISK_OPERATOR_KEY_HASH in constant time; unset = 403 for
+	// everybody). It takes the target tenant from the body because its caller is
+	// the operator, not a member. A customer leaves a plan through /billing/cancel.
 	protected.Get("/entitlements", entitlementHandler.GetEntitlements)
 	protected.Get("/billing", billingHandler.GetBilling)
 	protected.Post("/billing/trial", billingHandler.StartTrial)
 	protected.Post("/billing/checkout", middleware.RequireRole("admin", "root"), billingHandler.Checkout)
-	protected.Post("/billing/change-plan", middleware.RequireRole("admin", "root"), billingHandler.ChangePlan)
+	protected.Post("/billing/change-plan", middleware.RequireOperatorKey(operatorKeyHash), billingHandler.ChangePlan)
 	protected.Post("/billing/cancel", middleware.RequireRole("admin", "root"), billingHandler.Cancel)
 
 	// Telemetry (opt-in, anonymous, env-killable). Reading state is open to any
@@ -1285,6 +1403,8 @@ func main() {
 	// MFA_REQUIRED or MFA_ENROLLMENT token (#944) — and the account password.
 	// Throttled like /auth/password/change: the body carries a password guess.
 	protected.Post("/auth/mfa/disable", authLimits.Reauth, mfaHandler.Disable)
+	// #1032 — same per-IP and per-account budgets as disable.
+	protected.Post("/auth/mfa/backup-codes/regenerate", authLimits.Reauth, mfaHandler.RegenerateBackupCodes)
 
 	// --- MFA policy (OR26-03) — "force MFA after N days" -----------------------
 	// Reading is open to any authenticated member: everyone subject to a deadline
@@ -1406,17 +1526,20 @@ func main() {
 	createRiskUseCase := risk.NewCreateRiskUseCase(riskRepo).
 		WithActivation(activationRecorder).
 		WithOwnership(ownershipService).
-		WithAssets(riskAssetStore)
+		WithAssets(riskAssetStore).
+		WithCategories(repository.NewGormRiskCategoryRepository(database.DB))
 	getRiskUseCase := risk.NewGetRiskUseCase(riskRepo).
 		WithMappings(riskControlMappingRepo).
 		WithOwnership(ownershipService)
 	listRisksUseCase := risk.NewListRisksUseCase(riskRepo).
 		WithMappings(riskControlMappingRepo).
-		WithOwnership(ownershipService)
+		WithOwnership(ownershipService).
+		WithTrends(riskRepo)
 	updateRiskUseCase := risk.NewUpdateRiskUseCase(riskRepo).
 		WithNotices(requestNoticeDispatcher).
 		WithOwnership(ownershipService).
-		WithAssets(riskAssetStore)
+		WithAssets(riskAssetStore).
+		WithCategories(repository.NewGormRiskCategoryRepository(database.DB))
 	deleteRiskUseCase := risk.NewDeleteRiskUseCase(riskRepo)
 	// Cyber Risk Quantification: XAF→USD rate configurable via XAF_USD_RATE
 	// (default ≈ 600 FCFA/USD). Reference ALE bands match the board ExposureModel.
@@ -1455,6 +1578,9 @@ func main() {
 		WithJournal(auditChainRepo)
 	riskHandler := handlers.NewRiskHandler(createRiskUseCase, getRiskUseCase, listRisksUseCase, updateRiskUseCase, deleteRiskUseCase, markReviewedUseCase, transitionStateUseCase, redisClientInstance, riskQuantifier).
 		WithFinancialPresenters(financialPresenters).
+		// #913 — register header, view tabs and band pills. ale_xaf is null unless
+		// the plan has financial quantification.
+		WithSummary(risk.NewGetRiskSummaryUseCase(riskRepo, riskQuantifier, riskFinancialEntitlement{levels: entitlementService})).
 		// #581 — bulk actions are transactional and audited. The journal is a
 		// REQUIRED constructor argument, not an optional extra: the previous
 		// implementation accepted a performedBy and discarded it, so a supervisor
@@ -1484,7 +1610,8 @@ func main() {
 	financialSummaryUseCase := risk.NewFinancialSummaryUseCase(riskRepo, riskQuantifier).
 		WithPresenters(financialPresenters).
 		WithCoverageCounter(riskRepo).
-		WithAppetiteReader(orgRepo)
+		WithAppetiteReader(orgRepo).
+		WithLogger(zeroLogger)
 	financialAnalyticsHandler := handlers.NewFinancialAnalyticsHandler(financialSummaryUseCase).
 		WithCurrencyWriter(orgRepo).
 		WithAppetiteUseCase(risk.NewSetRiskAppetiteUseCase(orgRepo))
@@ -1509,6 +1636,9 @@ func main() {
 	// /asset-dependencies.
 	protected.Get("/risks/unmapped",
 		middleware.RequirePermission("risks:read"), riskTaxonomyHandler.ListUnmappedRisks)
+	// Same trap for the register summary (#913): "summary" would parse as a uuid.
+	protected.Get("/risks/summary",
+		middleware.RequirePermission("risks:read"), riskHandler.GetRiskSummary)
 	protected.Get("/risks/:id",
 		middleware.RequirePermission("risks:read"),
 		cacheableHandlers.CacheRiskGetByIDGET(riskHandler.GetRisk))
@@ -1545,6 +1675,36 @@ func main() {
 	// into main.go (see gorm_risk_repository.go:638). So the use case was
 	// unreachable, and #581's fixes would have landed in dead code.
 	protected.Post("/risks/bulk", riskUpdate, riskHandler.BulkAction)
+
+	// Governed bulk operations on the risk register (#599), the same engine and
+	// shape as vulnerabilities and assets (#582): a preview that writes nothing,
+	// a fingerprint that refuses a selection which moved, and ONE route per
+	// action behind the permission that matches it. The action comes from the
+	// route, so a risks:update holder cannot reach the delete. The legacy route
+	// above needs risks:delete for a delete (#1423) and is deprecated (Sunset:
+	// 31 March 2027).
+	//
+	// Registered here, before the parameterised /risks/:id routes below, so
+	// "bulk" is never parsed as a risk id.
+	riskBulk := handlers.NewBulkHandler(
+		bulkapp.New(repository.NewRiskBulkStore(database.DB), auditChainRepo).
+			// #913 set_owner: the new owner must be an active member of the
+			// caller's tenant (same check as a single-risk owner change), on preview
+			// and apply, and is told once per batch.
+			WithChangeValidator(risk.BulkOwnerValidator(ownershipService)).
+			WithAfterApply(bulkapp.ChainAfterApply(
+				risk.BulkStateNotices(riskRepo, requestNoticeDispatcher),
+				risk.BulkOwnerNotices(ownershipService, requestNoticeDispatcher))))
+	riskRead := middleware.RequirePermission("risks:read")
+	protected.Get("/risks/bulk/capabilities", riskRead, riskBulk.Capabilities)
+	protected.Post("/risks/bulk/preview", riskRead, riskBulk.Preview)
+	protected.Post("/risks/bulk/change-status", riskUpdate, riskBulk.Apply(domain.BulkActionChangeStatus))
+	protected.Post("/risks/bulk/add-tags", riskUpdate, riskBulk.Apply(domain.BulkActionAddTags))
+	protected.Post("/risks/bulk/remove-tags", riskUpdate, riskBulk.Apply(domain.BulkActionRemoveTags))
+	// #913 — the register's Owner column. Same permission as the single-risk
+	// owner change (/risks/:id/transfer-owner).
+	protected.Post("/risks/bulk/set-owner", riskUpdate, riskBulk.Apply(domain.BulkActionSetOwner))
+	protected.Post("/risks/bulk/delete", riskDelete, riskBulk.Apply(domain.BulkActionDelete))
 
 	protected.Post("/risks", riskCreate, capRisks, riskHandler.CreateRisk)
 	// #755 — CSV import. capRisks refuses a tenant already at its limit; the use
@@ -1651,17 +1811,16 @@ func main() {
 	// ControlLookup port structurally, so the library can verify a control belongs
 	// to the tenant without being handed the ability to mutate the register.
 	// userRepo resolves "collected by" to an email; optional and nil-safe.
-	evidenceRepo := repository.NewGormEvidenceRepository(database.DB)
-	// Move any pre-library attachments into the library. Idempotent, and
-	// best-effort: an old attachment that fails to move is worth a log line, not
-	// a server that refuses to start.
-	if moved, err := evidenceRepo.BackfillFromControlEvidences(context.Background()); err != nil {
-		log.Printf("Evidence: backfill from control_evidences failed (pre-library attachments may be missing): %v", err)
-	} else if moved > 0 {
-		log.Printf("Evidence: migrated %d pre-library attachment(s) into the evidence library", moved)
-	}
+	// Chain of custody (#1450): every ingest, re-collection, download and
+	// integrity alert is an append-only row chained into the tenant's audit
+	// trail. Ingest and re-collection are written in the repository's own
+	// transactions, so an artefact never exists without its first event.
+	evidenceCustodyRepo := repository.NewGormEvidenceCustodyRepository(database.DB, auditChainRepo)
+	evidenceRepo := repository.NewGormEvidenceRepository(database.DB).WithCustody(evidenceCustodyRepo)
 	evidenceService := evidence.NewService(evidenceRepo, complianceRepo, fileStorage).
-		WithUserLookup(userRepo)
+		WithUserLookup(userRepo).
+		WithIntegrityAudit(auditChainRepo).
+		WithCustody(evidenceCustodyRepo)
 	evidenceHandler := handlers.NewEvidenceHandler(evidenceService)
 
 	// Curated crosswalks are materialised at import time and the head start they
@@ -1681,7 +1840,8 @@ func main() {
 		getProgressUC, listCatalogsUC, importCatalogUC, generateReportUC,
 		getGapAnalysisUC,
 		createMappingUC, listMappingsUC, deleteMappingUC,
-	).WithInheritedCoverage(inheritedCoverageUC)
+	).WithInheritedCoverage(inheritedCoverageUC).
+		WithFrameworkTransfer(compliance.NewExportFrameworkUseCase(complianceRepo), compliance.NewImportFrameworkUseCase(complianceRepo))
 
 	// NOTE: these routes sit under `protected`, whose base middleware (middleware.Protected,
 	// RS256) stores the *new* multi-tenant claims in c.Locals("user")/("permissions"). The
@@ -1709,6 +1869,11 @@ func main() {
 	protected.Post("/compliance/frameworks/:frameworkId/import-catalog", complianceFrameworkCreate, complianceHandler.ImportCatalog)
 
 	protected.Get("/compliance/frameworks", complianceFrameworkRead, complianceHandler.ListFrameworks)
+	// JSON exchange of a custom framework (#307). The static /import is registered
+	// before any /:frameworkId route. Import creates a framework, so it carries the
+	// same permission and plan cap as creating one by hand.
+	protected.Post("/compliance/frameworks/import", complianceFrameworkCreate, capFrameworks, complianceHandler.ImportFramework)
+	protected.Get("/compliance/frameworks/:frameworkId/export", complianceFrameworkRead, complianceHandler.ExportFramework)
 	protected.Post("/compliance/frameworks", complianceFrameworkCreate, capFrameworks, complianceHandler.CreateFramework)
 	protected.Get("/compliance/frameworks/:frameworkId", complianceFrameworkRead, complianceHandler.GetFramework)
 	protected.Delete("/compliance/frameworks/:frameworkId", complianceFrameworkDelete, complianceHandler.DeleteFramework)
@@ -1731,6 +1896,99 @@ func main() {
 	protected.Get("/compliance/controls/:controlId", complianceControlRead, complianceHandler.GetControl)
 	protected.Patch("/compliance/controls/:controlId", complianceControlUpdate, complianceHandler.UpdateControl)
 	protected.Delete("/compliance/controls/:controlId", complianceControlDelete, complianceHandler.DeleteControl)
+	// Control exceptions (#1428, #555 slice 2): a time-boxed, owned, justified waiver
+	// of one control. The id is the CANONICAL control id (controls.id), hence a
+	// namespace of its own and not /compliance/controls/:controlId, which takes the
+	// legacy id. The write and its audit entry are one transaction, so the use case
+	// marks the request journaled and the audit middleware appends no second entry.
+	controlExceptionRepo := controlexception.NewRepository(database.DB, auditChainRepo)
+	controlExceptionClock := func() time.Time { return time.Now().UTC() }
+	controlExceptionHandler := handlers.NewControlExceptionHandler(
+		ctlexcapp.NewCreateUseCase(controlExceptionRepo, ownershipService, controlExceptionClock),
+		ctlexcapp.NewListUseCase(controlExceptionRepo, controlExceptionClock),
+		ctlexcapp.NewRevokeUseCase(controlExceptionRepo, controlExceptionClock))
+	protected.Post("/controls/:controlId/exceptions", complianceControlUpdate, controlExceptionHandler.Create)
+	protected.Get("/controls/:controlId/exceptions", complianceControlRead, controlExceptionHandler.List)
+	protected.Post("/control-exceptions/:exceptionId/revoke", complianceControlUpdate, controlExceptionHandler.Revoke)
+	// Internal control library and requirement links (#1414, #553 S3, D-116). The
+	// control id is the CANONICAL one (controls.id); on the requirement-side read
+	// :controlId is the legacy compliance_controls id, as in the routes around it.
+	// Link and unlink take the update permission (control-mappings' precedent). The
+	// writes append their audit entry in their own transaction and mark the request
+	// journaled, as the exceptions do.
+	internalControlRepo := controlchain.NewControlRepository(database.DB, auditChainRepo)
+	internalControlClock := func() time.Time { return time.Now().UTC() }
+	internalControlHandler := handlers.NewInternalControlHandler(
+		ctlchainapp.NewCreateUseCase(internalControlRepo, ownershipService, internalControlClock),
+		ctlchainapp.NewGetUseCase(internalControlRepo),
+		ctlchainapp.NewListUseCase(internalControlRepo),
+		ctlchainapp.NewUpdateUseCase(internalControlRepo, ownershipService, internalControlClock),
+		ctlchainapp.NewDeleteUseCase(internalControlRepo, internalControlClock),
+		ctlchainapp.NewLinkUseCase(internalControlRepo, internalControlClock),
+		ctlchainapp.NewUnlinkUseCase(internalControlRepo, internalControlClock),
+		ctlchainapp.NewListRequirementsUseCase(internalControlRepo),
+		ctlchainapp.NewListForRequirementUseCase(internalControlRepo))
+	protected.Get("/compliance/internal-controls", complianceControlRead, internalControlHandler.List)
+	protected.Post("/compliance/internal-controls", complianceControlCreate, internalControlHandler.Create)
+	protected.Get("/compliance/internal-controls/:controlId", complianceControlRead, internalControlHandler.Get)
+	protected.Patch("/compliance/internal-controls/:controlId", complianceControlUpdate, internalControlHandler.Update)
+	protected.Delete("/compliance/internal-controls/:controlId", complianceControlDelete, internalControlHandler.Delete)
+	protected.Get("/compliance/internal-controls/:controlId/requirements", complianceControlRead, internalControlHandler.ListRequirements)
+	protected.Post("/compliance/internal-controls/:controlId/requirements/:requirementId", complianceControlUpdate, internalControlHandler.Link)
+	protected.Delete("/compliance/internal-controls/:controlId/requirements/:requirementId", complianceControlUpdate, internalControlHandler.Unlink)
+	protected.Get("/compliance/controls/:controlId/internal-controls", complianceControlRead, internalControlHandler.ListForRequirement)
+	// Computed status of a control (#555, ADR 0012, D-119): computed live at the request
+	// instant from the tests' latest results, the evidence on them and the exceptions;
+	// never read from the evaluation cache and never accepted as input, so there is no
+	// write route. The id is the CANONICAL control id.
+	controlStatusLoader := controlstatus.NewLoader(database.DB)
+	controlStatusHandler := handlers.NewControlStatusHandler(
+		ctlstatusapp.NewGetControlStatusUseCase(controlStatusLoader, internalControlClock))
+	protected.Get("/compliance/internal-controls/:controlId/status", complianceControlRead, controlStatusHandler.Get)
+	// Implementations and test definitions of a control (#1415, #553 S4). Same
+	// permissions as the library: read, create, update and delete of controls (D-108
+	// Q9). The write and its audit entry share one transaction, as above.
+	implementationRepo := controlchain.NewImplementationRepository(database.DB, auditChainRepo)
+	controlTestRepo := controlchain.NewTestRepository(database.DB, auditChainRepo)
+	implementationHandler := handlers.NewControlImplementationHandler(
+		ctlchainapp.NewCreateImplementationUseCase(implementationRepo, ownershipService, internalControlClock),
+		ctlchainapp.NewGetImplementationUseCase(implementationRepo),
+		ctlchainapp.NewListImplementationsUseCase(implementationRepo),
+		ctlchainapp.NewUpdateImplementationUseCase(implementationRepo, ownershipService, internalControlClock),
+		ctlchainapp.NewDeleteImplementationUseCase(implementationRepo, internalControlClock))
+	controlTestHandler := handlers.NewControlTestDefinitionHandler(
+		ctlchainapp.NewCreateTestUseCase(controlTestRepo, internalControlClock),
+		ctlchainapp.NewGetTestUseCase(controlTestRepo),
+		ctlchainapp.NewListTestsUseCase(controlTestRepo),
+		ctlchainapp.NewUpdateTestUseCase(controlTestRepo, internalControlClock),
+		ctlchainapp.NewDeleteTestUseCase(controlTestRepo, internalControlClock))
+	protected.Get("/compliance/internal-controls/:controlId/implementations", complianceControlRead, implementationHandler.List)
+	protected.Post("/compliance/internal-controls/:controlId/implementations", complianceControlCreate, implementationHandler.Create)
+	// Results of a test and evidence on a result (#1416, #553 S5, D-118). Recording
+	// a result is a control update; attaching evidence takes the evidence module's
+	// create permission (D-108 Q9). A result is append-only: no PATCH, PUT or
+	// DELETE is registered under results. results/latest is registered before any
+	// results/:resultId route.
+	controlTestResultRepo := controlchain.NewResultRepository(database.DB, auditChainRepo)
+	controlTestResultHandler := handlers.NewControlTestResultHandler(
+		ctlchainapp.NewRecordResultUseCase(controlTestResultRepo, ownershipService, internalControlClock),
+		ctlchainapp.NewListResultsUseCase(controlTestResultRepo),
+		ctlchainapp.NewLatestResultUseCase(controlTestResultRepo),
+		ctlchainapp.NewAttachResultEvidenceUseCase(controlTestResultRepo, internalControlClock),
+		ctlchainapp.NewListResultEvidenceUseCase(controlTestResultRepo))
+	protected.Get("/compliance/implementations/:implementationId", complianceControlRead, implementationHandler.Get)
+	protected.Patch("/compliance/implementations/:implementationId", complianceControlUpdate, implementationHandler.Update)
+	protected.Delete("/compliance/implementations/:implementationId", complianceControlDelete, implementationHandler.Delete)
+	protected.Get("/compliance/implementations/:implementationId/tests", complianceControlRead, controlTestHandler.List)
+	protected.Post("/compliance/implementations/:implementationId/tests", complianceControlCreate, controlTestHandler.Create)
+	protected.Get("/compliance/tests/:testId", complianceControlRead, controlTestHandler.Get)
+	protected.Patch("/compliance/tests/:testId", complianceControlUpdate, controlTestHandler.Update)
+	protected.Delete("/compliance/tests/:testId", complianceControlDelete, controlTestHandler.Delete)
+	protected.Get("/compliance/tests/:testId/results", complianceControlRead, controlTestResultHandler.List)
+	protected.Post("/compliance/tests/:testId/results", complianceControlUpdate, controlTestResultHandler.Record)
+	protected.Get("/compliance/tests/:testId/results/latest", complianceControlRead, controlTestResultHandler.Latest)
+	protected.Get("/compliance/tests/:testId/results/:resultId/evidence", complianceControlRead, controlTestResultHandler.ListEvidence)
+	protected.Post("/compliance/tests/:testId/results/:resultId/evidence", complianceEvidenceCreate, controlTestResultHandler.AttachEvidence)
 	// Per-control evidence, served by the LIBRARY (application/evidence), not by
 	// the old one-file-one-control use cases. The paths are unchanged so existing
 	// clients keep working; what changes is that an upload here lands in the
@@ -1758,7 +2016,15 @@ func main() {
 	protected.Get("/evidence/:evidenceId", complianceEvidenceRead, evidenceHandler.Get)
 	protected.Patch("/evidence/:evidenceId", complianceEvidenceCreate, evidenceHandler.Update)
 	protected.Delete("/evidence/:evidenceId", complianceEvidenceDelete, evidenceHandler.Delete)
+	// Undo of a delete (#1178): same permission as the delete it reverses.
+	protected.Post("/evidence/:evidenceId/restore", complianceEvidenceDelete, evidenceHandler.Restore)
 	protected.Get("/evidence/:evidenceId/download", complianceEvidenceRead, evidenceHandler.Download)
+	// Versions (#1626): replace the file with a corrected one, the old version
+	// kept on record and superseded; and read the chain, oldest first.
+	protected.Get("/evidence/:evidenceId/versions", complianceEvidenceRead, evidenceHandler.Versions)
+	// Chain of custody of one artefact (#1450), same tier as reading it.
+	protected.Get("/evidence/:evidenceId/custody", complianceEvidenceRead, evidenceHandler.Custody)
+	protected.Post("/evidence/:evidenceId/versions", complianceEvidenceCreate, evidenceHandler.ReplaceFile)
 	// Reuse: attach an artifact the tenant already holds to further controls.
 	protected.Post("/evidence/:evidenceId/links", complianceEvidenceCreate, evidenceHandler.Link)
 	protected.Delete("/evidence/:evidenceId/links/:controlId", complianceEvidenceCreate, evidenceHandler.Unlink)
@@ -1773,10 +2039,10 @@ func main() {
 	// -------------------------------------------------------------------------
 	complianceAuditRepo := repository.NewGormComplianceAuditRepository(database.DB)
 	complianceAuditHandler := handlers.NewComplianceAuditHandler(
-		complianceaudit.NewCreateAuditUseCase(complianceAuditRepo),
+		complianceaudit.NewCreateAuditUseCase(complianceAuditRepo, complianceRepo),
 		complianceaudit.NewListAuditsUseCase(complianceAuditRepo),
 		complianceaudit.NewGetAuditUseCase(complianceAuditRepo),
-		complianceaudit.NewUpdateAuditUseCase(complianceAuditRepo),
+		complianceaudit.NewUpdateAuditUseCase(complianceAuditRepo, complianceRepo),
 		complianceaudit.NewDeleteAuditUseCase(complianceAuditRepo),
 		complianceaudit.NewCreateRemediationUseCase(complianceAuditRepo, complianceRepo),
 		complianceaudit.NewListRemediationsUseCase(complianceAuditRepo, complianceRepo),
@@ -1946,7 +2212,7 @@ func main() {
 	// #861 — CSV import of the inventory: every row or none, one transaction,
 	// and the plan cap checked against the whole file.
 	assetImportHandler := handlers.NewAssetImportHandler(
-		assetapp.NewImportAssetsUseCase(repository.RunAssetTx(database.DB), repository.ListAssetNames(database.DB)).
+		assetapp.NewImportAssetsUseCase(repository.RunAssetTx(database.DB, realtimeEventLog), repository.ListAssetNames(database.DB)).
 			WithActivation(activationRecorder).
 			WithCapacity(func(ctx context.Context, tenant uuid.UUID) (int, error) {
 				_, limit, used, _, err := entitlementService.Capacity(ctx, tenant, ent.LimitAssets)
@@ -2157,13 +2423,34 @@ func main() {
 	// with the same key family as the scanner (SCANNER_CREDENTIAL_KEY) and are
 	// never returned to the API. A tenant can wire the 7 external tools, an inbound
 	// webhook token, and its ITSM (Jira/ServiceNow) here.
-	vulnIntegKeyRaw := os.Getenv("SCANNER_CREDENTIAL_KEY")
-	if vulnIntegKeyRaw == "" {
-		vulnIntegKeyRaw = "openrisk-dev-scanner-credential-key-change-me"
+	// #1200: required in production, and never the public dev value. The same
+	// cipher serves the scanner below (cloud credentials, agent push secrets).
+	credKeyRaw, credKeyWarning, err := scannerCredentialKey(os.Getenv, middleware.IsProductionEnv())
+	if err != nil {
+		log.Fatalf("%v", err)
 	}
-	vulnIntegCipher, vulnIntegCipherErr := scanapp.NewCredentialCipher([]byte(vulnIntegKeyRaw))
+	if credKeyWarning != "" {
+		log.Println(credKeyWarning)
+	}
+	vulnIntegCipher, vulnIntegCipherErr := scanapp.NewCredentialCipher([]byte(credKeyRaw))
 	if vulnIntegCipherErr != nil {
-		log.Fatalf("failed to init vulnerability integration cipher: %v", vulnIntegCipherErr)
+		log.Fatalf("failed to init credential cipher: %v", vulnIntegCipherErr)
+	}
+	// Credentials an earlier boot encrypted with the dev key move to the real
+	// one before anything reads them, so nobody has to enter them again.
+	// Idempotent and safe across replicas booting together.
+	credResults, err := rekeyDevCredentials(context.Background(), database.DB, credKeyRaw)
+	if err != nil {
+		log.Fatalf("Credentials: re-encrypting values left on the development key failed: %v. Rows already moved stay readable; the next boot finishes the pass", err)
+	}
+	for _, r := range credResults {
+		if r.Rekeyed > 0 {
+			log.Printf("Credentials: re-encrypted %d value(s) in %s.%s from the development key to SCANNER_CREDENTIAL_KEY", r.Rekeyed, r.Table, r.Column)
+			log.Printf("WARN: Credentials: %d value(s) in %s.%s were stored under the public development key; rotate them at their provider, backups taken before this boot still expose them", r.Rekeyed, r.Table, r.Column)
+		}
+		if r.Unreadable > 0 {
+			log.Printf("ERROR: Credentials: %d value(s) in %s.%s decrypt with neither SCANNER_CREDENTIAL_KEY nor the development key; was the key changed?", r.Unreadable, r.Table, r.Column)
+		}
 	}
 	vulnIntegRepo := repository.NewGormVulnIntegrationRepository(database.DB)
 	// Outbound requests to tenant-configured URLs only reach public addresses
@@ -2428,13 +2715,17 @@ func main() {
 		Incidents:  reportIncidentAdapter{svc: incidentService},
 		Audits:     reportAuditAdapter{repo: complianceAuditRepo},
 		Org:        orgRepo,
+		// Same engine as /analytics/financial, so a report prints the exposure
+		// the screens show (#1033).
+		Quantifier: riskQuantifier,
 	}
 	reportService := appreport.NewService(reportRepo, reportSources).WithUserLookup(userRepo)
-	reportHandler := handlers.NewReportHandler(reportService, redisClientInstance)
+	reportHandler := handlers.NewReportHandler(reportService)
 
-	// The worker renders queued reports and publishes progress; the SSE endpoint
-	// forwards it. Without Redis the client falls back to polling, which the
-	// progress endpoint handles by sending the current state and closing.
+	// The worker renders queued reports and publishes progress on Redis. Since
+	// the progress SSE endpoint was removed (#527) nothing subscribes: clients
+	// poll GET /reports/:reportId. The publisher stays so report.* events can be
+	// added to the realtime hub without touching the worker.
 	reportWorker := workers.NewReportWorker(reportRepo, reportSources, zeroLogger).
 		WithOrgLookup(func(ctx context.Context, tenantID uuid.UUID) string {
 			if org, err := orgRepo.GetByID(ctx, tenantID); err == nil && org != nil {
@@ -2467,7 +2758,6 @@ func main() {
 	protected.Delete("/reports/:reportId", complianceControlRead, reportHandler.Delete)
 	protected.Get("/reports/:reportId/download", complianceControlRead, reportHandler.Download)
 	protected.Get("/reports/:reportId/verify", complianceControlRead, reportHandler.Verify)
-	protected.Get("/reports/:reportId/progress", complianceControlRead, reportHandler.Progress)
 	protected.Get("/reports/:reportId/versions", complianceControlRead, reportHandler.Versions)
 	protected.Get("/reports/:reportId/compare", complianceControlRead, reportHandler.Compare)
 	protected.Post("/reports/:reportId/comments", complianceControlRead, reportHandler.Comment)
@@ -2491,11 +2781,9 @@ func main() {
 	incidentsGroup.Get("/:id/post-mortem", incidentHandler.GetPostMortem)
 	incidentsGroup.Put("/:id/post-mortem", incidentUpdate, incidentHandler.SavePostMortem)
 	incidentsGroup.Post("/:id/post-mortem/publish", incidentUpdate, incidentHandler.PublishPostMortem)
-	incidentsGroup.Post("/:id/risks/:riskId", incidentUpdate, incidentHandler.LinkRisk)
 	incidentsGroup.Post("/:id/actions", incidentUpdate, incidentHandler.CreateIncidentAction)
 	incidentsGroup.Get("/:id/actions", incidentHandler.GetIncidentActions)
 	incidentsGroup.Put("/:id/actions/:actionId", incidentUpdate, incidentHandler.UpdateIncidentAction)
-	protected.Get("/risks/:id/incidents", middleware.RequirePermission("risks:read"), incidentHandler.GetIncidentsForRisk)
 
 	// NOTE: the legacy /risk-management/* lifecycle subsystem (service +
 	// handler + duplicate RiskRegister/TreatmentPlan/… models) was removed. Its
@@ -2656,9 +2944,7 @@ func main() {
 	protected.Get("/dashboard/risk-trends", enhancedDashboardHandler.GetRiskTrends)
 	protected.Get("/dashboard/severity-distribution", enhancedDashboardHandler.GetSeverityDistribution)
 	protected.Get("/dashboard/mitigation-status", enhancedDashboardHandler.GetMitigationStatus)
-	protected.Get("/dashboard/top-risks", enhancedDashboardHandler.GetTopRisks)
 	protected.Get("/dashboard/mitigation-progress", enhancedDashboardHandler.GetMitigationProgress)
-	protected.Get("/dashboard/complete", enhancedDashboardHandler.GetCompleteDashboard)
 
 	// --- Marketplace: not mounted (#707) ---
 	// The marketplace is not built (#392, ROADMAP 14.18). Its models carry no
@@ -2687,11 +2973,12 @@ func main() {
 	rbacUsers := protected.Group("/rbac/users", adminRole)
 	rbacUsers.Get("", rbacUserHandler.ListUsers)
 	rbacUsers.Post("", rbacUserHandler.AddUserToTenant)
+	// Static sub-path before /:user_id (Fiber trap): "stats" is not a user id (#1519).
+	rbacUsers.Get("/stats", rbacUserHandler.GetTenantUserStats)
 	rbacUsers.Get("/:user_id", rbacUserHandler.GetUser)
 	rbacUsers.Patch("/:user_id/role", rbacUserHandler.ChangeUserRole)
 	rbacUsers.Delete("/:user_id", rbacUserHandler.RemoveUserFromTenant)
 	rbacUsers.Get("/:user_id/permissions", rbacUserHandler.GetUserPermissions)
-	rbacUsers.Get("/stats", rbacUserHandler.GetTenantUserStats)
 
 	// Role Management Endpoints (admin-only)
 	rbacRoles := protected.Group("/rbac/roles", adminRole)
@@ -2717,16 +3004,22 @@ func main() {
 	// Danger zone (spec §6): hardened organization erasure. Unlike the immediate
 	// DELETE /rbac/tenants/:id above, this flow forces a full export first, an
 	// exact-name confirmation, an MFA check for enrolled admins, a 30-day cancelable
-	// grace window, an admin notification and a logged purge (RGPD / Cameroon law
-	// 2024/017). A daily worker purges only after the grace window elapses.
+	// grace window, an admin notification and a logged purge. A daily worker
+	// purges only after the grace window elapses.
 	orgExporter := orgexport.New(database.DB, os.Getenv("EXPORT_DIR"))
 	orgDeletionService := orgdeletion.NewService(
 		repository.NewGormOrgDeletionRepository(database.DB),
 		repository.NewGormOrgDeletionRepository(database.DB), // OrgReader.Name
 		orgExporter,
 		authmfa.NewGate(mfaRepo, mfaKey[:]),
-		orgdeletioninfra.NewPurger(rbacTenantService.DeleteTenant),
-	).WithNotifier(orgdeletioninfra.NewAdminNotifier(database.DB, notificationUseCase))
+		// #1533: erases every tenant-scoped table of the organisation (read from
+		// the live schema), its files and its members' sessions, then completes
+		// the request in the same transaction. TenantService.DeleteTenant only
+		// soft-deleted the legacy tenants row.
+		orgdeletioninfra.NewTablePurger(database.DB, fileStorage, os.Getenv("EXPORT_DIR")).
+			WithBilling(orgdeletioninfra.RegistryCanceller{Registry: billingRegistry}),
+	).WithNotifier(orgdeletioninfra.NewAdminNotifier(database.DB, notificationUseCase)).
+		WithObserver(orgdeletioninfra.MetricsObserver{})
 	orgDeletionHandler := handlers.NewOrgDeletionHandler(orgDeletionService, orgExporter)
 	protected.Get("/organization/export", adminRole, orgDeletionHandler.ExportOrganization)
 	protected.Get("/organization/deletion", adminRole, orgDeletionHandler.GetDeletion)
@@ -2864,15 +3157,8 @@ func main() {
 	// =========================================================================
 
 	// Credential cipher (AES-256-GCM) for cloud creds + per-agent push secrets.
-	scannerKeyRaw := os.Getenv("SCANNER_CREDENTIAL_KEY")
-	if scannerKeyRaw == "" {
-		scannerKeyRaw = "openrisk-dev-scanner-credential-key-change-me"
-		log.Println("Warning: SCANNER_CREDENTIAL_KEY not set — using an insecure dev key. Set a strong key in production.")
-	}
-	scannerCipher, cipherErr := scanapp.NewCredentialCipher([]byte(scannerKeyRaw))
-	if cipherErr != nil {
-		log.Fatalf("Scanner: credential cipher init failed: %v", cipherErr)
-	}
+	// Same key and cipher as the integrations above (#1200).
+	scannerCipher := vulnIntegCipher
 
 	// Provider registry. Cloud scanners run real SDK collectors (aws-sdk-go-v2,
 	// Azure Resource Graph, GCP Compute) — credentials are decrypted only at scan
@@ -2988,6 +3274,32 @@ func main() {
 		}, zeroLogger)
 	go evidenceExpiryWorker.Start(context.Background())
 
+	// Evidence integrity sweep (#1628, D-144): re-hash every stored evidence
+	// file on a schedule and write an integrity_alert to the owning tenant's
+	// audit chain for each one altered or gone. Tenants come from the
+	// organizations table (the score snapshot repository already lists them);
+	// every evidence query is then scoped to one tenant. The Redis lease keeps
+	// it to one replica per interval.
+	evidenceIntegrityInterval, intervalErr := workers.ParseEvidenceIntegritySweepInterval(os.Getenv("EVIDENCE_INTEGRITY_SWEEP_INTERVAL"))
+	if intervalErr != nil {
+		zeroLogger.Warn().Err(intervalErr).Dur("interval", evidenceIntegrityInterval).Msg("evidence integrity: invalid interval, using the default")
+	}
+	go workers.NewEvidenceIntegrityWorker(
+		evidence.NewSweepIntegrityUseCase(evidenceRepo, repository.NewGormScoreSnapshotRepository(database.DB), fileStorage, auditChainRepo).
+			WithCustody(evidenceCustodyRepo),
+		redisClientInstance, evidenceIntegrityInterval, zeroLogger).
+		Start(context.Background())
+
+	// Control status engine (#555, ADR 0012): recompute the controls a write marked stale,
+	// those whose clock-driven change is due and those never computed, in batches of 200,
+	// every 60 s. It fills the evaluation cache only; the status endpoint computes live.
+	// The context is cancelled and the worker drained at shutdown, after app.Shutdown.
+	controlStatusWorker := workers.NewControlStatusWorker(
+		ctlstatusapp.NewRecomputeControlsUseCase(controlStatusLoader, controlstatus.NewStore(database.DB), internalControlClock, ctlstatusapp.DefaultBatch),
+		zeroLogger)
+	controlStatusCtx, stopControlStatus := context.WithCancel(context.Background())
+	go controlStatusWorker.Start(controlStatusCtx)
+
 	// Residual-risk acceptances (#811): D-30 and D-7 notices to the owner and
 	// the approver, then the system transition back to ASSESSED at the end
 	// date. Same hourly, stamp-before-send rule as the evidence sweep.
@@ -3021,9 +3333,6 @@ func main() {
 	mitigationDetector := scanmitigation.NewDetector(database.DB, autoCompleteUC, ctiSubActionRepo, redisClientInstance, zeroLogger)
 	scanPipeline = scanPipeline.WithMitigationDetector(mitigationDetector)
 
-	// Assign the forward-declared SSE handler (route registered earlier on `app`,
-	// before the /api/v1 JWT middleware).
-	mitigationEventsHandler = handlers.NewMitigationEventsHandler(redisClientInstance, rsaKeys, jtiBlacklistChecker)
 	scanLock := scanpkg.NewScanLock(redisClientInstance)
 
 	scanConfigRepo := repository.NewGormScanConfigRepository(database.DB)
@@ -3065,6 +3374,8 @@ func main() {
 		storeInventoryUC.WithGate(redisClientInstance)
 	}
 	scannerHandler.WithInventory(storeInventoryUC)
+	scannerHandler.WithHeartbeatLimiter(authLimiterStore)
+	scannerHandler.WithTokenRotation(scanapp.NewRotateAgentTokenUseCase(scanAgentRepo, rsaKeys, scannerCipher))
 
 	// User-facing routes (RS256 user token). Admin/root pass via the "*" wildcard.
 	scannerRead := middleware.RequirePermission("scanner:read")
@@ -3084,7 +3395,6 @@ func main() {
 	protected.Get("/scanner/jobs/:id/preview", scannerRead, scannerHandler.GetScanPreview)
 	protected.Post("/scanner/jobs/:id/import", scannerImport, scannerHandler.ImportPreview)
 	protected.Post("/scanner/jobs/:id/ignore", scannerImport, scannerHandler.IgnorePreview)
-	protected.Get("/scanner/events", scannerRead, scannerHandler.StreamScanEvents)
 
 	// -------------------------------------------------------------------------
 	// Realtime event hub (W0-07) — the one stream every live surface reads.
@@ -3145,7 +3455,7 @@ func main() {
 	if redisClientInstance != nil {
 		inventoryHandler := handlers.NewInventoryHandler(
 			invapp.NewTriggerScanUseCase(scanAgentRepo, redisClientInstance),
-			invapp.NewListAssetInventoriesUseCase(hostInventoryRepo),
+			invapp.NewListAssetInventoriesUseCase(hostInventoryRepo, assetRepo),
 		)
 		protected.Post("/vulnerabilities/scan", middleware.RequirePermission("scanner:scan"), inventoryHandler.Scan)
 		protected.Get("/assets/:id/inventories", middleware.RequirePermission("assets:read"),
@@ -3397,7 +3707,7 @@ func main() {
 
 	automationHandler := handlers.NewAutomationHandler(
 		appauto.NewRuleService(automationRuleRepo).WithQuota(entitlementService),
-		appauto.NewExecutionService(automationExecRepo),
+		appauto.NewExecutionService(automationExecRepo, automationRuleRepo),
 		automationSLAService,
 		automationChannelService,
 		automationEngine,
@@ -3491,17 +3801,18 @@ func main() {
 		SetRetention: governance.NewSetRetentionPolicyUseCase(auditRetentionRepo).WithRecorder(governanceRecorder),
 		PruneAudit:   governance.NewPruneAuditTrailUseCase(auditChainRepo, auditRetentionRepo),
 
-		CreateDelegation: governance.NewCreateDelegationUseCase(delegationRepo).WithRecorder(governanceRecorder).WithUserLookup(userRepo),
-		ListDelegations:  governance.NewListDelegationsUseCase(delegationRepo).WithUserLookup(userRepo),
+		CreateDelegation: governance.NewCreateDelegationUseCase(delegationRepo).WithRecorder(governanceRecorder).WithUserLookup(userRepo).WithMembers(ownershipMembers),
+		ListDelegations:  governance.NewListDelegationsUseCase(delegationRepo).WithUserLookup(userRepo).WithMembers(ownershipMembers),
 		RevokeDelegation: governance.NewRevokeDelegationUseCase(delegationRepo).WithRecorder(governanceRecorder),
 		EffectivePerms:   governance.NewResolveEffectivePermissionsUseCase(delegationRepo),
 
-		CreateWorkflow: governance.NewCreateWorkflowUseCase(approvalRepo),
+		CreateWorkflow: governance.NewCreateWorkflowUseCase(approvalRepo).WithMembers(ownershipMembers),
 		ListWorkflows:  governance.NewListWorkflowsUseCase(approvalRepo),
-		UpdateWorkflow: governance.NewUpdateWorkflowUseCase(approvalRepo),
+		UpdateWorkflow: governance.NewUpdateWorkflowUseCase(approvalRepo).WithMembers(ownershipMembers),
 		DeleteWorkflow: governance.NewDeleteWorkflowUseCase(approvalRepo),
 
 		SubmitApproval: governance.NewSubmitApprovalRequestUseCase(approvalRepo, approvalRepo).
+			WithEntities(approvalEntityOwnership{risks: riskRepo, controls: complianceRepo}).
 			WithRecorder(governanceRecorder).
 			WithNotifier(approvalNotifier),
 		DecideApproval: governance.NewDecideApprovalUseCase(approvalRepo).
@@ -3598,6 +3909,31 @@ func main() {
 	// Timeout de 5 secondes pour finir les requêtes en cours
 	if err := app.Shutdown(); err != nil {
 		log.Fatal("Forced shutdown:", err)
+	}
+
+	// The realtime outbox relay finishes its pass, up to a deadline. Past it, the
+	// rows it had not delivered go back and another replica, or the next boot,
+	// delivers them with the same ids. After app.Shutdown so no new enlist can
+	// arrive (#344).
+	stopRealtimeOutbox()
+	{
+		outboxDrainCtx, cancelOutboxDrain := context.WithTimeout(context.Background(), 10*time.Second)
+		if err := realtimeOutboxWorker.Drain(outboxDrainCtx); err != nil {
+			log.Println("Realtime: outbox rows still in flight at shutdown were put back for the next relay")
+		}
+		cancelOutboxDrain()
+	}
+
+	// The control status worker finishes the pass in flight, up to a deadline. The rows
+	// it had claimed and not recomputed are leased and come back on the next boot or
+	// on another replica (#555).
+	stopControlStatus()
+	{
+		statusDrainCtx, cancelStatusDrain := context.WithTimeout(context.Background(), 10*time.Second)
+		if err := controlStatusWorker.Drain(statusDrainCtx); err != nil {
+			log.Println("Control status: a recompute pass was still running at shutdown; its rows come back after their lease")
+		}
+		cancelStatusDrain()
 	}
 
 	// The notice e-mail worker finishes its batch, up to a deadline. Past it,

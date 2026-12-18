@@ -28,8 +28,8 @@ export function IncidentSourcesPage() {
       <PageHeader title={tr('D’où viennent les incidents ?', 'Where do incidents come from?')} />
       <p className="text-[13px] -mt-2 mb-4" style={{ color: 'var(--fg-secondary)' }}>
         {tr(
-          'Cinq chemins mènent à un incident dans OpenRisk. Un seul part d’un jugement humain.',
-          'Five paths lead to an incident in OpenRisk. Only one starts from a human judgement.',
+          'Cinq chemins mènent à un incident dans OpenDefender Risk. Un seul part d’un jugement humain.',
+          'Five paths lead to an incident in OpenDefender Risk. Only one starts from a human judgement.',
         )}
       </p>
 

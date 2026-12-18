@@ -249,20 +249,27 @@ async function ensureFrameworks() {
     const fid = idOf(res.body);
     if (res.ok && fid) {
       created++;
-      // Best-effort catalog import so the framework isn't empty.
-      const key = spec.catalog_key && catalogs.includes(spec.catalog_key)
-        ? spec.catalog_key
-        : catalogs[created - 1] || catalogs[0];
-      if (key) {
+      // Import exactly the catalogue the fixture names, never a stand-in: a
+      // framework called "ISO 27001" holding another text is the defect #1181
+      // closed. An empty key leaves the framework empty on purpose; an unknown
+      // or unavailable key is reported and the framework stays empty.
+      const key = spec.catalog_key;
+      if (key && catalogs.includes(key)) {
         const imp = await api('POST', `/compliance/frameworks/${fid}/import-catalog`, { catalog_key: key });
         console.log(`[seed] framework "${spec.name}" import ${key} -> ${imp.status}`);
+      } else if (key) {
+        console.warn(`[seed] framework "${spec.name}": catalogue "${key}" is not available, nothing imported`);
       }
     } else {
       console.warn(`[seed] framework "${spec.name}" -> ${res.status} ${JSON.stringify(res.body)}`);
     }
   }
   frameworks = asArray((await api('GET', '/compliance/frameworks')).body);
-  const frameworkId = frameworks[0]?.id;
+  // The framework the routes open is the first one the fixture gives a
+  // catalogue, so the detail page has controls. The list is ordered by name,
+  // and the empty baseline sorts first.
+  const primary = dataset.frameworks.find((spec) => spec.catalog_key)?.name;
+  const frameworkId = frameworks.find((f) => f?.name === primary)?.id ?? frameworks[0]?.id;
   console.log(`[seed] frameworks: ${frameworks.length} present (+${created} created)`);
   return { frameworkId, count: frameworks.length };
 }
@@ -301,6 +308,42 @@ async function ensureIncident() {
     console.log(`[seed] incident create -> ${res.status}`);
   }
   return { incidentId };
+}
+
+// One asset per criticality, so the topology's criticality filter has something
+// to filter (#591). Idempotent by name.
+async function ensureAssets() {
+  const before = asArray((await api('GET', '/assets')).body);
+  const existing = new Set(before.map((a) => a?.name));
+  let created = 0;
+  for (const a of dataset.assets ?? []) {
+    if (existing.has(a.name)) continue;
+    const res = await api('POST', '/assets', a);
+    if (res.ok) created++;
+    else console.warn(`[seed] asset "${a.name}" -> ${res.status} ${JSON.stringify(res.body)}`);
+  }
+  const after = asArray((await api('GET', '/assets')).body);
+  console.log(`[seed] assets: ${after.length} present (+${created} created)`);
+  return { count: after.length };
+}
+
+// One mitigation plan, so the mitigations board renders its views instead of
+// its empty state (#591). It hangs off a dedicated dataset risk that no spec
+// asserts on, never off riskId. Idempotent by title.
+async function ensureMitigation() {
+  const spec = dataset.mitigation;
+  if (!spec) return { mitigationId: undefined };
+  const list = asArray((await api('GET', '/mitigations')).body);
+  const found = list.find((m) => m?.title === spec.title);
+  if (found) return { mitigationId: found.id };
+  const risk = asArray((await api('GET', '/risks?limit=200')).body).find((r) => r?.title === spec.risk_title);
+  // Fail here, not later in a spec as a vague "not visible": the board's views
+  // only render when a plan exists.
+  if (!risk) throw new Error(`[seed] mitigation: risk "${spec.risk_title}" not found`);
+  const res = await api('POST', `/risks/${risk.id}/mitigations`, { title: spec.title });
+  if (!res.ok) throw new Error(`[seed] mitigation create -> ${res.status} ${JSON.stringify(res.body)}`);
+  console.log(`[seed] mitigation create -> ${res.status}`);
+  return { mitigationId: idOf(res.body) };
 }
 
 // Provision analyst + auditor as business-role members of the tenant. Recorded
@@ -348,6 +391,8 @@ async function main() {
   const frameworks = await ensureFrameworks();
   const vulns = await ensureVulnerabilities();
   const incident = await ensureIncident();
+  const assets = await ensureAssets();
+  const mitigation = await ensureMitigation();
   const personas = await tryPersonas();
 
   const out = {
@@ -355,8 +400,14 @@ async function main() {
     frameworkId: frameworks.frameworkId,
     riskId: risks.riskId,
     incidentId: incident.incidentId,
+    mitigationId: mitigation.mitigationId,
     personas,
-    counts: { risks: risks.count, frameworks: frameworks.count, vulnerabilities: vulns.count },
+    counts: {
+      risks: risks.count,
+      frameworks: frameworks.count,
+      vulnerabilities: vulns.count,
+      assets: assets.count,
+    },
     // Reused by global-setup to build the admin storageState WITHOUT a 2nd login
     // (keeps the rate-limited auth endpoint from wedging repeat runs).
     adminLogin: ADMIN_LOGIN,

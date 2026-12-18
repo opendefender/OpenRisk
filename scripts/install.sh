@@ -104,6 +104,12 @@ if ! grep -qE '^[[:space:]]*(export[[:space:]]+)?MFA_ENCRYPTION_KEY=[^[:space:]]
   set_kv MFA_ENCRYPTION_KEY "$(rand_hex 32)"
 fi
 
+# Same for SCANNER_CREDENTIAL_KEY (#1200): production refuses to boot without
+# it, and credentials saved while it was unset move onto it at boot.
+if ! grep -qE '^[[:space:]]*(export[[:space:]]+)?SCANNER_CREDENTIAL_KEY=[^[:space:]]' .env; then
+  set_kv SCANNER_CREDENTIAL_KEY "$(rand_b64_32)"
+fi
+
 # Any existing line counts, however it is written (`export`, leading spaces):
 # adding a second one could silently replace the key in use.
 if ! grep -qE '^[[:space:]]*(export[[:space:]]+)?AUDIT_HASH_KEY=[^[:space:]]' .env; then
@@ -134,6 +140,14 @@ fi
 chmod 600 .env
 
 # --- 6. Bring the stack up ---------------------------------------------------
+# The uploads move first (#1502): `up` below recreates the backend container,
+# and an older install still holds its evidence files in that container's
+# layer. Idempotent, and a no-op on a fresh install beyond writing its marker.
+# If it fails, stop here: recreating the container would lose those files.
+log "Moving uploaded files into the openrisk_uploads volume (once) ..."
+bash "$ROOT/scripts/migrate-uploads.sh" ||
+  die "The uploads migration failed; the stack was NOT recreated, so no file is lost. Fix the cause above and re-run."
+
 log "Building and starting the stack (this can take a few minutes on first run) ..."
 $DC up -d --build
 

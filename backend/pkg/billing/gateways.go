@@ -73,6 +73,54 @@ func (g *StripeGateway) CreateCheckout(ctx context.Context, req CheckoutRequest)
 	return &CheckoutSession{Provider: ProviderStripe, URL: out.URL, Reference: out.ID}, nil
 }
 
+// CancelSubscription ends a Stripe subscription at once (DELETE
+// /v1/subscriptions/{id}), so the customer is billed no further. A
+// subscription Stripe no longer knows (404 resource_missing) is already ended:
+// not an error.
+// Used by the organisation erasure (#1533).
+func (g *StripeGateway) CancelSubscription(ctx context.Context, subscriptionID string) error {
+	if !g.Configured() {
+		return ErrNotConfigured
+	}
+	if strings.TrimSpace(subscriptionID) == "" {
+		return fmt.Errorf("stripe: empty subscription id")
+	}
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodDelete,
+		strings.TrimRight(g.BaseURL, "/")+"/v1/subscriptions/"+url.PathEscape(subscriptionID), nil)
+	if err != nil {
+		return err
+	}
+	httpReq.Header.Set("Authorization", "Bearer "+g.SecretKey)
+	client := g.Client
+	if client == nil {
+		client = defaultClient()
+	}
+	resp, err := client.Do(httpReq)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if resp.StatusCode < 300 {
+		return nil
+	}
+	// A 404 counts as already ended only when Stripe says the subscription does
+	// not exist. A key of the wrong account or mode also gets 404s, and taking
+	// those as done would mark a subscription canceled that Stripe keeps billing.
+	if resp.StatusCode == http.StatusNotFound {
+		var e struct {
+			Error struct {
+				Code  string `json:"code"`
+				Param string `json:"param"`
+			} `json:"error"`
+		}
+		if json.Unmarshal(body, &e) == nil && e.Error.Code == "resource_missing" && e.Error.Param == "id" {
+			return nil
+		}
+	}
+	return fmt.Errorf("stripe: cancel subscription returned %d", resp.StatusCode)
+}
+
 // --- Notchpay (MoMo / Orange Money / Wave) -----------------------------------
 
 // NotchpayGateway initialises Notchpay payments via the REST API.

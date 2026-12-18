@@ -117,9 +117,8 @@ func (n *ApprovalNotifier) NotifyResolved(ctx context.Context, tenantID uuid.UUI
 func (n *ApprovalNotifier) resolveRecipients(ctx context.Context, tenantID uuid.UUID, roles []string, userIDs []uuid.UUID) map[uuid.UUID]string {
 	out := map[uuid.UUID]string{}
 	if n.db == nil {
-		for _, id := range userIDs {
-			out[id] = ""
-		}
+		// No database, no membership check: notify nobody rather than ids
+		// nobody verified (#1319).
 		return out
 	}
 
@@ -136,11 +135,16 @@ func (n *ApprovalNotifier) resolveRecipients(ctx context.Context, tenantID uuid.
 	}
 	// Anyone currently covering for an eligible approver is eligible too, and
 	// should be told — otherwise a delegation silently changes nothing.
+	//
+	// "Currently" is the wall clock, on purpose (#419): the governance use cases
+	// that decide a delegation is active or lapsed own no clock seam and read
+	// time.Now() themselves, so this agrees with them.
 	if len(ids) > 0 {
+		now := time.Now().UTC()
 		var delegations []domain.Delegation
 		if err := n.db.WithContext(ctx).
 			Where("tenant_id = ? AND delegator_id IN ? AND status = ? AND starts_at <= ? AND ends_at >= ?",
-				tenantID, ids, domain.DelegationActive, time.Now().UTC(), time.Now().UTC()).
+				tenantID, ids, domain.DelegationActive, now, now).
 			Find(&delegations).Error; err == nil {
 			for _, d := range delegations {
 				ids = append(ids, d.DelegateID)
@@ -151,11 +155,18 @@ func (n *ApprovalNotifier) resolveRecipients(ctx context.Context, tenantID uuid.
 		return out
 	}
 
+	// Only active members of THIS tenant are told (#1319). Named approvers and
+	// delegates are stored ids, never checked against the tenant at write time,
+	// so without this filter a workflow naming another tenant's user id e-mailed
+	// that user an attacker-titled request. Fail closed: on a query error nobody
+	// is notified rather than an unfiltered list.
 	var users []domain.User
-	if err := n.db.WithContext(ctx).Where("id IN ?", ids).Find(&users).Error; err != nil {
-		for _, id := range ids {
-			out[id] = ""
-		}
+	if err := n.db.WithContext(ctx).
+		Where("id IN ? AND id IN (?)", ids,
+			n.db.Model(&domain.OrganizationMember{}).Select("user_id").
+				Where("organization_id = ? AND is_active = ?", tenantID, true)).
+		Find(&users).Error; err != nil {
+		n.logger.Debug().Err(err).Msg("governance: approver lookup failed")
 		return out
 	}
 	for _, u := range users {

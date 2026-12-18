@@ -7,6 +7,7 @@ package handler
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -41,6 +42,14 @@ type RiskHandler struct {
 	importRisksUC     *risk.ImportRisksUseCase        // #755, attached via WithImport
 	// #811, attached via WithAcceptancePolicy
 	acceptancePolicyUC *risk.AcceptancePolicyUseCase
+	// #913, attached via WithSummary
+	summaryUC *risk.GetRiskSummaryUseCase
+}
+
+// WithSummary attaches the use case behind GET /risks/summary (#913).
+func (h *RiskHandler) WithSummary(uc *risk.GetRiskSummaryUseCase) *RiskHandler {
+	h.summaryUC = uc
+	return h
 }
 
 // WithAcceptancePolicy attaches the tenant's acceptance-length policy.
@@ -484,6 +493,11 @@ func (h *RiskHandler) CreateRisk(c *fiber.Ctx) error {
 
 	domainRisk, err := h.createRiskUseCase.Execute(stdCtx, orgID, ucInput)
 	if err != nil {
+		// #1319: a category that is not the tenant's is a not-found, like an
+		// unknown one, so the status does not say whether it exists elsewhere.
+		if errors.Is(err, domain.ErrNotFound) {
+			return c.Status(404).JSON(fiber.Map{"error": "category not found"})
+		}
 		return c.Status(400).JSON(fiber.Map{"error": err.Error()})
 	}
 
@@ -569,6 +583,20 @@ func (h *RiskHandler) GetRisks(c *fiber.Ctx) error {
 			query.InvolvedUser = &me
 		}
 	}
+	// #913 — register view. The definitions live in domain.RiskView; "mine" is
+	// the same authenticated-user filter as mine=true (and matches nothing,
+	// rather than everything, when there is no authenticated user).
+	view, err := domain.ParseRiskView(c.Query("view"))
+	if err != nil {
+		return badView(c, err)
+	}
+	query.View = view
+	if view == domain.RiskViewMine {
+		if mwCtx != nil && mwCtx.UserID != uuid.Nil {
+			me := mwCtx.UserID
+			query.InvolvedUser = &me
+		}
+	}
 	if minScoreStr := c.Query("min_score"); minScoreStr != "" {
 		if v, err := strconv.ParseFloat(minScoreStr, 64); err == nil {
 			query.MinScore = &v
@@ -649,10 +677,43 @@ func (h *RiskHandler) GetRisks(c *fiber.Ctx) error {
 		return serverError(c, "Could not fetch risks", err)
 	}
 
+	items := make([]riskListItem, len(result.Data))
 	for i := range result.Data {
 		h.quantify(&result.Data[i])
+		items[i] = riskListItem{Risk: result.Data[i], Trend: result.Data[i].ScoreTrend}
 	}
-	return c.JSON(fiber.Map{"items": result.Data, "total": result.Total})
+	return c.JSON(fiber.Map{"items": items, "total": result.Total})
+}
+
+// badView answers an unknown ?view= with the validation_failed shape the other
+// list parameters use.
+func badView(c *fiber.Ctx, err error) error {
+	return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "validation_failed", "message": domain.MessageFromError(err)})
+}
+
+// riskListItem is a register row: the risk plus its score trend (#913). The
+// trend is a list-only field — null means "no history snapshot", it is not a
+// claim of stability — so it rides on the list item, not on domain.Risk's JSON.
+type riskListItem struct {
+	domain.Risk
+	Trend *domain.RiskTrend `json:"trend"`
+}
+
+// GetRiskSummary GET /risks/summary — view counts, band counts and the active
+// exposure for the register header (#913). Same tenant scoping as the list.
+func (h *RiskHandler) GetRiskSummary(c *fiber.Ctx) error {
+	if h.summaryUC == nil {
+		return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{"error": "risk summary not configured"})
+	}
+	view, err := domain.ParseRiskView(c.Query("view"))
+	if err != nil {
+		return badView(c, err)
+	}
+	summary, err := h.summaryUC.Execute(c.UserContext(), tenantID(c), userID(c), view, c.Query("q"))
+	if err != nil {
+		return writeAppError(c, err)
+	}
+	return c.JSON(summary)
 }
 
 // GetRisk godoc
@@ -833,18 +894,29 @@ func (h *RiskHandler) DeleteRisk(c *fiber.Ctx) error {
 // Bulk actions — POST /api/v1/risks/bulk (#581)
 // ---------------------------------------------------------------------------
 
-// BulkAction applies one mutation to a set of risks, all or none (D-036).
+// LegacyBulkSunset is when POST /risks/bulk stops answering (#599). Until then
+// it carries Deprecation and Sunset headers pointing at the governed routes.
+const LegacyBulkSunset = "Wed, 31 Mar 2027 00:00:00 GMT"
+
+// BulkAction is the LEGACY body-driven bulk route, POST /risks/bulk (#581).
+// Deprecated by #599 in favour of /risks/bulk/{preview,change-status,add-tags,
+// remove-tags,delete}, which take the action from the route and sit behind the
+// permission that matches it.
 //
-// The route is guarded by RequirePermission("risks:update") at registration, so
-// a caller without it never reaches this function — that is criterion 8, and it
-// is enforced by middleware rather than re-implemented here.
+// A delete on this route needs risks:delete (#1423). The route is mounted
+// behind risks:update and reads the action from the body, so without that check
+// every risks:update holder could delete risks — the RSSI, DSI, risk-owner and
+// security-analyst presets hold update without delete. Until the sunset, a
+// caller who holds risks:delete may still delete here; the governed
+// POST /risks/bulk/delete is the replacement.
 //
-// Errors are mapped through writeAppError, not flattened to 500. That matters:
-// a stale or foreign id must come back 404, and the previous handler turned
-// every use-case error into "failed to perform bulk action" with a 500, which
-// made a perfectly ordinary "one of your ids no longer exists" indistinguishable
-// from a server fault.
+// Errors are mapped through writeAppError, not flattened to 500: a stale or
+// foreign id must come back 404.
 func (h *RiskHandler) BulkAction(c *fiber.Ctx) error {
+	c.Set("Deprecation", "true")
+	c.Set("Sunset", LegacyBulkSunset)
+	c.Set("Link", `</api/v1/risks/bulk/preview>; rel="successor-version"`)
+
 	if h.bulkActionUC == nil {
 		return c.Status(fiber.StatusNotImplemented).
 			JSON(fiber.Map{"error": "bulk actions are not enabled"})
@@ -853,6 +925,20 @@ func (h *RiskHandler) BulkAction(c *fiber.Ctx) error {
 	var req risk.BulkActionRequest
 	if err := c.BodyParser(&req); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid request body"})
+	}
+
+	// #1423 (P0) — the route is mounted behind risks:update and the action comes
+	// from the body, so the route guard alone let every risks:update holder
+	// delete risks: the RSSI, DSI, risk-owner and security-analyst presets hold
+	// update without delete. A delete needs risks:delete, asked of the SAME
+	// wildcard-aware checker RequirePermission uses, before anything is read or
+	// written. POST /risks/bulk/delete (#599) is the per-route replacement.
+	if req.Type == risk.BulkActionDeleteRisks &&
+		!middleware.NewPermissionChecker(c).HasPermission("risks:delete") {
+		return c.Status(fiber.StatusForbidden).JSON(fiber.Map{
+			"code":    "FORBIDDEN",
+			"message": "Missing required permission: [risks:delete]",
+		})
 	}
 
 	// Identity comes from the signed session only. The tenant is what every read

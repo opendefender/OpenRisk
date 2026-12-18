@@ -5,6 +5,7 @@
 
 import { api } from '../lib/api';
 import type {
+  EvidenceDownloadIntegrity,
   Evidence,
   EvidenceFilter,
   EvidenceListResult,
@@ -94,8 +95,18 @@ export const evidenceService = {
     return data;
   },
 
+  /**
+   * Moves an artifact to the bin. Its file and its control links are kept, so
+   * `restore` can bring it back whole (#1178).
+   */
   async remove(id: string): Promise<void> {
     await api.delete(`/evidence/${id}`);
+  },
+
+  /** Undoes `remove`: the artifact comes back with every control it backed. */
+  async restore(id: string): Promise<Evidence> {
+    const { data } = await api.post<Evidence>(`/evidence/${id}/restore`);
+    return data;
   },
 
   /** The worklist: what proof is missing, and whether it is absent or stale. */
@@ -107,9 +118,19 @@ export const evidenceService = {
     return data.frameworks ?? [];
   },
 
-  /** The artifact's bytes. Blob, so the caller can save or preview it. */
-  async download(id: string): Promise<Blob> {
-    const { data } = await api.get<Blob>(`/evidence/${id}/download`, { responseType: 'blob' });
-    return data;
+  /**
+   * The artifact's bytes, and what the server checked before sending them.
+   *
+   * `integrity` is the X-Evidence-Integrity header: 'verified' when the stored
+   * bytes were re-hashed and matched, 'unverified' for a legacy file with no
+   * recorded fingerprint, null when the header did not reach the client. A
+   * mismatch never gets here: the server answers 409 and sends no bytes.
+   */
+  async download(id: string): Promise<{ blob: Blob; integrity: EvidenceDownloadIntegrity | null }> {
+    const response = await api.get<Blob>(`/evidence/${id}/download`, { responseType: 'blob' });
+    const headers = response.headers as Record<string, unknown> | undefined;
+    const raw = headers?.['x-evidence-integrity'];
+    const integrity = raw === 'verified' || raw === 'unverified' ? raw : null;
+    return { blob: response.data, integrity };
   },
 };

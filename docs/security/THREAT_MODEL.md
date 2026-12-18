@@ -114,12 +114,12 @@ the hosting provider's own controls, and physical security.
 |---|---|---|---|
 | S | Request forged with a stolen or forged JWT | RS256 only; the signing method is pinned in code (`backend/pkg/auth/jwt.go`). The login MFA token is refused on protected routes (`backend/internal/middleware/auth.go`) | Partial: a foreign signature is refused (`pkg/auth/jwt_test.go`) and the MFA token ratchet is proven (`internal/handler/typed_token_route_ratchet_test.go`); algorithm pinning is code-read. `iss` and `aud` are set but not validated: #1344 |
 | S | Client sets `X-Forwarded-For` to dodge the per-IP quota | `EnableTrustedProxyCheck` with `TRUSTED_PROXIES` (`backend/internal/middleware/trustedproxy.go`) | Proven: `trustedproxy_test.go::TestRateLimit_SpoofedForwardedForCannotResetCounter` |
-| T | Cross-tenant write (IDOR) on an ID-parameterised route | `tenant_id` filters in the repositories. A CI gate demands an isolation decision for every route (`backend/internal/security/isolation/registry.go`) | Partial. Of 200 route decisions, **45 are still `Pending`**: #1319 |
+| T | Cross-tenant write (IDOR) on an ID-parameterised route | `tenant_id` filters in the repositories. A CI gate demands an isolation decision for every route (`backend/internal/security/isolation/registry.go`) | Partial. A live two-tenant suite on Postgres probes 272 of 505 routes, every route without a probe is exempted against a residual-risk row ([`SECURITY_TEST_REPORT.md`](SECURITY_TEST_REPORT.md), `backend/internal/security/crosstenant/`, #1319). Of 217 route decisions, 39 are still `Pending`: #1521 |
 | T | Mass assignment, e.g. `tenant_id` or role sent in a body | Use cases build entities from typed inputs. The tenant comes from the token (`middleware.GetContext`) | Code-read. No test sweeps every handler: #1316 |
 | T | SQL injection through sort or filter parameters | GORM bound parameters. Sort columns are allow-listed (`backend/internal/domain/risk_repository.go`, `vulnerability_repository.go`) | Code-read. No test pins the allow-lists: #1316 |
 | R | Mutation without an attributable actor | `auditMutations` and `stampAuditActor` middleware, hash-chained `audit_events`, database trigger blocks UPDATE and DELETE | Proven: `internal/domain/audit_chain_test.go`, `internal/handler/audit_trail_e2e_test.go`, `internal/infrastructure/repository/audit_chain_pg_test.go` (runs when `DATABASE_URL` is set) |
-| I | Cross-tenant read (IDOR) and enumeration through counts and lists | As for T above. Collection routes are also in the registry | Partial (45 pending): #1319 |
-| I | Internal error text returned to the client | Global handler hides details in production (`backend/internal/middleware/errorhandler.go`). `serverError` helper. A guard test scans for `Status(5xx)` followed by `err.Error()` on the same line | Partial. The guard only matches a literal `Status(5\d\d)`: six handlers that write `fiber.StatusInternalServerError` still return `err.Error()` (`org_deletion_handler.go:99`, `billing_handler.go:119`, `cti_handler.go:128`, `dashboard_handler.go:165`, `multitenancy_org_handler.go:44,179`). About 85 more lines return `err.Error()` at 4xx: #1346 |
+| I | Cross-tenant read (IDOR) and enumeration through counts and lists | As for T above. Collection routes are also in the registry | Partial: as for T above. 113 of 154 collection routes are probed for B's ids and canaries in A's body; for the 87 aggregates among them a numeric leak is caught only by the tenant-guard log and unit tests ([`SECURITY_TEST_REPORT.md`](SECURITY_TEST_REPORT.md)). #1521 |
+| I | Internal error text returned to the client | Global handler hides details in production (`backend/internal/middleware/errorhandler.go`). `serverError` helper. A guard test scans for `Status(5xx)` followed by `err.Error()` on the same line | Partial. The guard only matches a literal `Status(5\d\d)`: four handlers that write `fiber.StatusInternalServerError` still return `err.Error()` (`org_deletion_handler.go:99`, `billing_handler.go:119`, `cti_handler.go:128`, `dashboard_handler.go:165`). About 85 more lines return `err.Error()` at 4xx: #1346 |
 | I | Unauthenticated `/metrics` shows runtime and business metrics | none | #1346 |
 | I | Signed-in responses cached by a shared cache | `Cache-Control: no-store` by default (`backend/internal/middleware/securityheaders.go`) | Proven: `securityheaders_test.go::TestSecurityHeaders_DefaultsToNoStore`, `securityheaders_cache_test.go` |
 | D | Request flood from one IP or one noisy tenant | `IPRateLimit` and `TenantRateLimit` (`backend/internal/middleware/apiquota.go`). Fiber's default 4 MB body limit. 10 s read and write timeouts | Proven: `apiquota_test.go::TestTenantRateLimit_IsolatesNoisyNeighbour`. Route-by-route coverage is not proven: #1318 |
@@ -182,7 +182,7 @@ the hosting provider's own controls, and physical security.
 | S / I | SSRF to loopback, link-local or cloud metadata through a tenant-supplied URL | `backend/pkg/netguard` resolves, checks at dial time, re-checks redirects and ignores proxy variables. Used by the vulnerability live-pull, ticketing (Jira/ServiceNow), the integration test probe, and the GitHub/GitLab/Docker/Kubernetes/AD/VMware collectors (`backend/internal/scanner/collectors/egress.go`) | Proven: `netguard_test.go`, `collectors/egress_test.go::TestEgress_DefaultIsGuarded` |
 | S / I | Outbound clients not yet inventoried | TheHive is operator-configured; M365 Graph uses a fixed host | #1315 inventories every outbound client that takes a tenant-supplied host |
 | T | Tenant disables TLS verification for its Kubernetes collector | none: `creds["insecure"] == "true"` sets `rest.TLSClientConfig{Insecure: true}` (`collectors/kubernetes.go:64`) | #1348 |
-| I | Tenant cloud credentials disclosed at rest | AES-256-GCM with a random nonce (`backend/pkg/crypto/aes.go`). **The key comes from `DeriveKey`, which pads or truncates instead of running a KDF**, and `SCANNER_CREDENTIAL_KEY` falls back to a public development key (#1200) | #1317, #1200, #1347 |
+| I | Tenant cloud credentials disclosed at rest | AES-256-GCM with a random nonce (`backend/pkg/crypto/aes.go`). **The key comes from `DeriveKey`, which pads or truncates instead of running a KDF**. Production refuses an unset `SCANNER_CREDENTIAL_KEY` or the public development value, and re-encrypts values left on it at boot (#1200) | #1317, #1347 |
 
 ### 7.3 Inbound webhooks and CTI
 
@@ -220,7 +220,7 @@ results. It reports available updates but never replaces itself
 | T | Vulnerable dependency ships | Trivy (backend modules, frontend production dependencies, images) and govulncheck, gated on HIGH and CRITICAL. Exceptions need an owner and expire within 90 days. "Dependency gate" is a required check on `master` | Proven: `backend/pkg/vulngate/vulngate_test.go`. The `agent/` module is not scanned: #1318 |
 | T | Unsigned release artefacts | none. No image signing or provenance in `.github/workflows/release.yml` | #1350 |
 | I | Secrets committed to the repository | TruffleHog "Secret Detection" (required check) | Code-read (CI) |
-| I | Production boots with a development key | Refused for `MFA_ENCRYPTION_KEY` and the audit hash key | Proven: `cmd/server/mfa_key_wiring_test.go`, `audit_hash_key_wiring_test.go`. `SCANNER_CREDENTIAL_KEY`: #1200 / #1317 |
+| I | Production boots with a development key | Refused for `MFA_ENCRYPTION_KEY` and the audit hash key | Proven: `cmd/server/mfa_key_wiring_test.go`, `audit_hash_key_wiring_test.go`. `SCANNER_CREDENTIAL_KEY` too: `cmd/server/scanner_key_wiring_test.go` (#1200) |
 | I | Secrets in logs | Production GORM logger at Warn level (no statement trace) | Partial. Errors and slow queries (> 200 ms) are still logged **with bound values** (`internal/infrastructure/database/database.go`): #1317 |
 
 ---
@@ -243,8 +243,8 @@ Further findings were reported privately and are tracked in security advisories 
 ## 11. Limits of this model
 
 - Everything here comes from reading the code at `05b64c8f`. No live
-  penetration test was run for this document. #1319 owns DAST and the live
-  cross-tenant suite.
+  penetration test was run for this document. The live cross-tenant suite, SAST,
+  SCA and DAST results are in [`SECURITY_TEST_REPORT.md`](SECURITY_TEST_REPORT.md) (#1319).
 - The frontend was reviewed only for token storage, URL sinks and the CSP
   question. A full client-side review is part of #1316.
 - Kubernetes, Helm and ingress hardening (network policies, pod security) is

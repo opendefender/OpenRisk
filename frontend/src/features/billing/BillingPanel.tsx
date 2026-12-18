@@ -16,7 +16,6 @@ import {
   useBilling,
   useStartTrial,
   useCheckout,
-  useChangePlan,
   useCancelSubscription,
   useTelemetry,
   useSetTelemetry,
@@ -32,7 +31,7 @@ const PLAN_LABEL: Record<ResolvedPlanKey, string> = {
   self_hosted: 'Self-hosted',
 };
 const PLAN_PITCH: Record<PlanKey, string> = {
-  free: 'Découvrir OpenRisk',
+  free: 'Découvrir OpenDefender Risk',
   pro: 'Équipes IT / Sécurité',
   business: 'PME / organisations',
   enterprise: 'Grandes entreprises / secteurs régulés',
@@ -94,7 +93,6 @@ export function BillingPanel() {
   const { data: billing } = useBilling();
   const startTrial = useStartTrial();
   const checkout = useCheckout();
-  const changePlan = useChangePlan();
   const cancel = useCancelSubscription();
 
   const [busyPlan, setBusyPlan] = useState<PlanKey | null>(null);
@@ -115,12 +113,13 @@ export function BillingPanel() {
     try {
       if (plan === currentPlan) return;
       if (plan === 'enterprise') {
-        window.location.href = 'mailto:sales@openrisk.io?subject=OpenRisk Enterprise';
+        window.location.href = 'mailto:sales@openrisk.io?subject=OpenDefender Risk Enterprise';
         return;
       }
       if (plan === 'free') {
-        await changePlan.mutateAsync({ plan, region });
-        toast.success('Passage au plan Free effectué.');
+        // #1037: change-plan is operator-only; a tenant ends its plan by cancelling.
+        await cancel.mutateAsync();
+        toast.success('Résiliation enregistrée.');
         return;
       }
       // Paid plan: trial if never subscribed, otherwise checkout when a provider
@@ -135,11 +134,18 @@ export function BillingPanel() {
         window.location.href = session.url;
         return;
       }
-      await changePlan.mutateAsync({ plan, region });
-      toast.success(`Plan ${PLAN_LABEL[plan]} activé.`);
+      // #1037 / D-136: no provider, so a paid plan is not purchasable here. The
+      // server no longer lets a tenant switch plan; point to the OpenRisk team.
+      toast.info(`Le plan ${PLAN_LABEL[plan]} s'active via l'équipe OpenDefender Risk.`);
+      window.location.href = `mailto:sales@openrisk.io?subject=OpenDefender Risk ${PLAN_LABEL[plan]}`;
     } catch (e: unknown) {
-      const err = e as { response?: { data?: { error?: string } } };
-      toast.error(err.response?.data?.error ?? 'Action impossible pour le moment.');
+      // Never surface the backend string: it is English and not meant for tenants.
+      const status = (e as { response?: { status?: number } }).response?.status;
+      toast.error(
+        plan === 'free' && status === 400
+          ? 'Aucun abonnement à résilier.'
+          : 'Action impossible pour le moment.',
+      );
     } finally {
       setBusyPlan(null);
     }
@@ -201,7 +207,7 @@ export function BillingPanel() {
         {providers.length === 0 && (
           <div className="mt-3 text-[12.5px] text-ink-soft">
             Aucun moyen de paiement n'est configuré sur cette instance — les plans payants
-            s'activent en essai gratuit ou via l'équipe OpenRisk.
+            s'activent en essai gratuit ou via l'équipe OpenDefender Risk.
           </div>
         )}
       </div>
@@ -275,7 +281,7 @@ export function BillingPanel() {
                 ))}
               </ul>
               <button
-                disabled={isCurrent || busyPlan !== null}
+                disabled={isCurrent || busyPlan !== null || (plan === 'free' && !sub)}
                 onClick={() => act(plan)}
                 className="h-9 rounded-[10px] text-[13px] font-semibold transition disabled:opacity-50 disabled:pointer-events-none"
                 style={
@@ -292,7 +298,9 @@ export function BillingPanel() {
                       ? 'Rétrograder'
                       : !sub
                         ? `Essai ${ent.trial_days} j gratuit`
-                        : `Choisir ${PLAN_LABEL[plan]}`}
+                        : providers.length === 0
+                          ? 'Nous contacter'
+                          : `Choisir ${PLAN_LABEL[plan]}`}
               </button>
             </div>
           );
@@ -353,7 +361,7 @@ export function TelemetryCard() {
         <div className="max-w-[62ch]">
           <div className="text-[13px] font-semibold text-ink mb-1">Télémétrie anonyme (opt-in)</div>
           <div className="text-[12.5px] text-ink-soft leading-relaxed">
-            Aide-nous à améliorer OpenRisk en partageant des statistiques d'usage{' '}
+            Aide-nous à améliorer OpenDefender Risk en partageant des statistiques d'usage{' '}
             <strong>anonymes</strong> (jamais vos risques, actifs ou identités).
             {data.env_forced_off &&
               ' Désactivée sur cette instance par la variable d’environnement OPENRISK_TELEMETRY.'}{' '}

@@ -3,33 +3,22 @@
 // This program is free software: you can redistribute it and/or modify it under
 // the terms of the GNU Affero General Public License v3.0 (see LICENSE).
 
-// Package orgdeletion (infrastructure) adapts existing services to the danger-zone
-// ports: the tenant purge to the deletion Purger, and admin fan-out notifications
-// to the AdminNotifier.
+// Package orgdeletion (infrastructure) implements the danger-zone ports: the
+// tenant purge (TablePurger, purger.go), its metrics (MetricsObserver), and admin
+// fan-out notifications (AdminNotifier).
 package orgdeletion
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/google/uuid"
 	notificationapp "github.com/opendefender/openrisk/internal/application/notification"
 	"github.com/opendefender/openrisk/internal/domain"
+	pkgbilling "github.com/opendefender/openrisk/pkg/billing"
+	"github.com/opendefender/openrisk/pkg/monitoring"
 	"gorm.io/gorm"
 )
-
-// Purger adapts a tenant-delete function (e.g. TenantService.DeleteTenant) to the
-// orgdeletion.Purger port.
-type Purger struct {
-	deleter func(ctx context.Context, tenant uuid.UUID) error
-}
-
-func NewPurger(deleter func(ctx context.Context, tenant uuid.UUID) error) *Purger {
-	return &Purger{deleter: deleter}
-}
-
-func (p *Purger) PurgeTenant(ctx context.Context, tenant uuid.UUID) error {
-	return p.deleter(ctx, tenant)
-}
 
 // AdminNotifier fans an in-app notification out to every active admin/root member
 // of a tenant. Best-effort — a failed notification never blocks the flow.
@@ -56,4 +45,37 @@ func (n *AdminNotifier) NotifyAdmins(ctx context.Context, tenant uuid.UUID, subj
 		_ = n.notif.NotifyInApp(m.UserID, tenant, domain.NotificationType("org_deletion"), subject, body, nil, "organization")
 	}
 	return nil
+}
+
+// MetricsObserver counts purge outcomes in Prometheus.
+type MetricsObserver struct{}
+
+func (MetricsObserver) PurgeCompleted(r *domain.OrgPurgeReport) {
+	monitoring.OrgPurgesTotal.WithLabelValues("completed").Inc()
+	if r != nil {
+		monitoring.OrgPurgeRowsTotal.Add(float64(r.Total))
+	}
+}
+
+func (MetricsObserver) PurgeFailed() { monitoring.OrgPurgesTotal.WithLabelValues("failed").Inc() }
+
+// RegistryCanceller ends subscriptions through the payment gateways. Stripe
+// subscriptions recur and are ended at Stripe; Notchpay and CinetPay take
+// one-off payments and manual subscriptions are invoiced by hand, so there is
+// nothing to end at the provider for them.
+type RegistryCanceller struct{ Registry *pkgbilling.Registry }
+
+func (r RegistryCanceller) CancelAtProvider(ctx context.Context, provider, subscriptionID string) error {
+	if provider != string(pkgbilling.ProviderStripe) {
+		return nil
+	}
+	var gw pkgbilling.Gateway
+	if r.Registry != nil {
+		gw = r.Registry.Get(pkgbilling.ProviderStripe)
+	}
+	c, ok := gw.(pkgbilling.SubscriptionCanceller)
+	if gw == nil || !ok || !gw.Configured() {
+		return fmt.Errorf("a Stripe subscription cannot be cancelled: the Stripe gateway is not configured")
+	}
+	return c.CancelSubscription(ctx, subscriptionID)
 }

@@ -42,7 +42,7 @@ constitution; this file is its operating detail (#1277).
 | # | Rule | Enforced by | Status |
 |---|---|---|---|
 | 3.1 | No force push, no branch deletion on `develop` / `staging` / `master`. | hook `guard-bash.sh`, ruleset | ✅ hook · 🔧 #1244 ruleset |
-| 3.2 | No merge by hand; merges go through the `develop` merge queue (ADR 0009). | hook `guard-bash.sh`, ruleset | ✅ hook · 🔧 #1251 |
+| 3.2 | No merge by hand; merges go through the `develop` merge queue (ADR 0009). The only way in is `node scripts/merge/enqueue.mjs --pr <n>`, which `/work` runs once the PR is reviewed and green; its conditions decide, not the agent; a PR that changes the gate is merged by the owner (D-147). | hook `guard-bash.sh`, ruleset, `scripts/merge/conditions.mjs` | ✅ hook · ✅ #1652 |
 | 3.2b | Only the owner merges into `master`, through the PR `staging → master` that the bot opens after the soak. No agent and no bot merges or pushes to `master` (D-101). | ruleset on `master` (PR required, no bypass actor), hook `guard-bash.sh` | 🔧 #1256 |
 | 3.3 | No release, tag or deletion of a release by an agent. | hook `guard-bash.sh` | ✅ |
 | 3.4 | No `rm -rf` on `/`, `~` or `$HOME`. No destructive DDL in a shell. No `terraform apply/destroy`, no `kubectl delete`. | hook `guard-bash.sh` | ✅ |
@@ -79,7 +79,7 @@ constitution; this file is its operating detail (#1277).
 | # | Rule | Enforced by | Status |
 |---|---|---|---|
 | 7.1 | Board fields are changed only by `scripts/board/setup.mjs`, which keeps option ids. A raw `singleSelectOptions` mutation is refused: it recreates the options and clears every value (2026-11-04). | hook `guard-bash.sh` | 🔧 patch on #1277 |
-| 7.2 | Labels and milestones are never deleted from the repository. On an issue, a label is removed only for a `status:` transition or by refinement, with the reason (D-003, #1270). | hook `guard-bash.sh` (`gh label delete`, `DELETE repos/…/labels/…`, `DELETE repos/…/milestones/…`) · review | 🔧 patch on #1277 |
+| 7.2 | Labels and milestones are never deleted from the repository. On an issue, a label is removed only for a `status:` transition, by refinement, or to replace a retired label by its taxonomy equivalent (D-128), with the reason (#1270). | hook `guard-bash.sh` (`gh label delete`, `DELETE repos/…/labels/…`, `DELETE repos/…/milestones/…`) · review | 🔧 patch on #1277 |
 | 7.3 | Issues are never closed by hand. A merge closes them; refinement closes duplicates and obsolete issues with proof (#1270). | hook `guard-bash.sh` (`gh issue close`) | 🔧 patch on #1277 |
 | 7.4 | A body posted from a file uses `-F body=@file` and is read back (`--jq '.body\|length'`). | hook `guard-bash.sh` blocks `-f body=@` | ✅ |
 | 7.5 | A script that writes shared state is run with `--dry-run` first, and the dry run is pasted. | review | 📝 |
@@ -88,7 +88,7 @@ constitution; this file is its operating detail (#1277).
 
 | # | Rule | Enforced by | Status |
 |---|---|---|---|
-| 8.1 | CLAUDE.md's absolute rules: tenant filter, typed errors, three tests per use case, no `any`, three UI states, Zod, transactions. | CI (tenant isolation gate, lint, typecheck), review | ✅ CI · 🔧 #1271 |
+| 8.1 | CLAUDE.md's absolute rules: tenant filter, typed errors, three tests per use case, no `any`, three UI states, Zod, transactions. | CI (tenant isolation gate, tenant guard callback (#808), handler `database.DB` ratchet, lint, typecheck), review | ✅ CI · 🔧 #1271 |
 | 8.2 | A UI change is checked in a real browser, with figures (`always-verify-live`). | review | 🔧 #1271 |
 | 8.3 | A test that fails then passes is flaky. The second flaky failure opens a bug and gets fixed; it is not rerun a third time. Quarantine never covers tenant isolation or authz tests. | #1254 | 🔧 #1254 |
 | 8.4 | Never weaken or delete an assertion to make a test pass. | review | 🔧 #1271 |

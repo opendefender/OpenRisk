@@ -3,10 +3,10 @@
 //
 // Scanner-driven mitigation completions, read from the shared realtime stream.
 //
-// This hook used to open its own EventSource on /mitigations/events, passing the
-// access token as a query parameter because EventSource cannot set an
-// Authorization header. That endpoint predates cookie sessions; it still exists
-// for compatibility, but nothing in the app needs it any more:
+// This hook used to open its own EventSource on a per-feature mitigation stream,
+// passing the access token as a query parameter because EventSource cannot set
+// an Authorization header. That endpoint predated cookie sessions and was
+// removed after its sunset (#527). The shared stream is better on every count:
 //
 //   • the session now travels in an HttpOnly cookie, so no credential goes in a
 //     URL — and a token in a URL lands in access logs, proxy logs and history;

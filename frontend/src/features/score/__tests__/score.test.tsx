@@ -303,6 +303,49 @@ describe('ScoreExplainer — the law of zero lies', () => {
     expect(within(panel).queryByTestId('score-factor-vulnerability_pressure')).toBeNull();
   });
 
+  // #1665: an open critical incident holds the score at the medium floor. The
+  // server sends that as its own line; it is an adjustment, not a weighted factor,
+  // so it must not be drawn as "0% × 25 = 17.5" (an equation that is false).
+  it('shows the critical-incident floor as an adjustment that closes the sum', () => {
+    const score = makeScore({
+      value: 25,
+      band: 'medium',
+      inherent: 25,
+      inherent_band: 'medium',
+      residual: 25,
+      residual_band: 'medium',
+      mitigation_effectiveness: 0,
+      breakdown: [
+        {
+          factor: 'incident_pressure',
+          weight: 0.15,
+          raw: 50,
+          contribution: 7.5,
+          label_i18n_key: 'score.factor.incident_pressure',
+          available: true,
+        },
+        {
+          factor: 'critical_incident_floor',
+          weight: 0,
+          raw: 25,
+          contribution: 17.5,
+          label_i18n_key: 'score.factor.critical_incident_floor',
+          available: true,
+        },
+      ],
+    });
+    renderAll(<ScoreExplainer score={score} inline />);
+    const panel = screen.getByTestId('score-explainer');
+
+    const floor = within(panel).getByTestId('score-factor-critical_incident_floor');
+    expect(floor).not.toHaveTextContent('critical_incident_floor'); // a label, not the raw key
+    expect(floor).not.toHaveTextContent('×');
+    expect(floor).not.toHaveTextContent('0%');
+    expect(floor).toHaveTextContent('25');
+    expect(floor).toHaveTextContent('+17.5');
+    expect(panel).toHaveTextContent('25.0 / 100');
+  });
+
   it('shows inherent and residual side by side, with the provenance', () => {
     renderAll(<ScoreExplainer score={makeScore()} inline />);
     const panel = screen.getByTestId('score-explainer');

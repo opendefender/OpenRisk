@@ -4,9 +4,9 @@ on:
   merge_group:
     types: [checks_requested]
   push:
-    # Not develop: its commits come only from the merge queue, which already ran this
-    # workflow on the same commit (#1291).
-    branches: [master, staging]
+    # develop again since the merge queue came off its ruleset on 2026-12-13 (#1660).
+    # merge_group stays, so turning the queue back on needs no change here.
+    branches: [master, staging, develop]
   pull_request:
     branches: [master, develop, staging]
 
@@ -30,6 +30,7 @@ jobs:
       - uses: actions/setup-go@v4
         with:
           go-version: '1.26'
+          check-latest: true
 
       - name: Build
         run: cd backend && go build ./...
@@ -67,6 +68,65 @@ jobs:
           go mod tidy
           git diff --exit-code go.mod go.sum || (echo "go.mod or go.sum is not tidy" && exit 1)
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      # #808, D-055: handlers may not gain direct database.DB access. Per-file
+      # ceiling, exact match: a reduction lowers backend/.handler-db-ceiling.json
+      # in the same PR (`node scripts/ci/check-handler-db-ceiling.mjs --update`).
+      - name: Handler database.DB ratchet (may only go down)
+        run: |
+          node --test scripts/ci/check-handler-db-ceiling.test.mjs
+          node scripts/ci/check-handler-db-ceiling.mjs
+
+      # #1612: release/gates.yaml names a workflow file and job id for every
+      # release gate. Renaming or deleting a listed job, or calling a family
+      # enforced with no blocking job behind it, fails here, as does a
+      # docs/release/GATES.md that is not the table the manifest generates
+      # (`node scripts/release/check-gates-manifest.mjs --write`).
+      - name: Release gate manifest matches the workflows
+        run: |
+          node --test scripts/release/check-gates-manifest.test.mjs
+          node scripts/release/check-gates-manifest.mjs
+
+      # #1615: production profiles never turn DEMO_MODE on, and no image or
+      # binary carries dev/fixtures (docs/release/DEMO_DATA_POLICY.md).
+      - name: Demo data stays out of production profiles and images
+        run: |
+          node --test scripts/release/check-demo-profiles.test.mjs
+          node scripts/release/check-demo-profiles.mjs
+
+      # #1613: the release candidate verifier, run by hand by the owner on the
+      # staging SHA (docs/release/CHECKLIST.md). Only its tests run here, on
+      # recorded API payloads; it never queries GitHub from CI.
+      - name: Release candidate verifier tests
+        run: node --test scripts/release/verify-rc.test.mjs
+
+      # #405: every path and Go test the README cites as evidence must exist.
+      - name: README cited paths exist
+        run: |
+          node --test scripts/ci/check-readme-paths.test.mjs
+          node scripts/ci/check-readme-paths.mjs README.md README.fr.md
+
+  # #1614: a runbook that names a moved script, chart path, doc, workflow or make
+  # target fails here, not during an incident. Also refuses a step without its
+  # Run, Check and Data loss lines, and a command outside the allowed tools.
+  runbooks:
+    name: Runbook references
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+      - name: Check docs/runbooks
+        run: |
+          node --test scripts/release/check-runbooks.test.mjs
+          node scripts/release/check-runbooks.mjs
+
   backend-unit-tests:
     name: Backend Unit Tests
     runs-on: ubuntu-latest
@@ -75,6 +135,7 @@ jobs:
       - uses: actions/setup-go@v4
         with:
           go-version: '1.26'
+          check-latest: true
 
       - name: Download dependencies
         run: cd backend && go mod download
@@ -150,15 +211,16 @@ jobs:
       - uses: actions/setup-go@v4
         with:
           go-version: '1.26'
+          check-latest: true
 
       - name: Download dependencies
         run: cd backend && go mod download
 
       # The *_Postgres tests read the real schema (public.mfa_secrets,
       # audit_events, ...), which only exists once the server has booted: it
-      # runs AutoMigrate and then the SQL migrations. Against the empty
-      # database they failed or skipped, so build the schema the way production
-      # does, with one boot, and stop the server once /health answers.
+      # runs AutoMigrate and then the SQL migrations. One boot builds it, and
+      # the server stops once /health answers. The script is shared with
+      # `make test-integration`, so a local run means what CI means (#1491).
       - name: Build the schema with one server boot
         env:
           DATABASE_URL: postgres://test:test@localhost:5432/openrisk_test?sslmode=disable
@@ -170,29 +232,8 @@ jobs:
           REDIS_HOST: localhost
           REDIS_PORT: '6379'
           REDIS_URL: redis://localhost:6379
-          APP_ENV: test
           PORT: '8080'
-          CTI_SYNC_ENABLED: 'false'
-          PASSWORD_HIBP_DISABLED: 'true'
-          OPENRISK_DEPLOYMENT: self_hosted
-        run: |
-          mkdir -p "$RUNNER_TEMP/keys"
-          ( umask 077 && openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$RUNNER_TEMP/keys/private.pem" 2>/dev/null )
-          openssl rsa -in "$RUNNER_TEMP/keys/private.pem" -pubout -out "$RUNNER_TEMP/keys/public.pem" 2>/dev/null
-          export RSA_PRIVATE_KEY_PATH="$RUNNER_TEMP/keys/private.pem" RSA_PUBLIC_KEY_PATH="$RUNNER_TEMP/keys/public.pem"
-          (cd backend && go build -o "$RUNNER_TEMP/openrisk" ./cmd/server)
-          "$RUNNER_TEMP/openrisk" > "$RUNNER_TEMP/boot.log" 2>&1 &
-          PID=$!
-          for i in $(seq 1 90); do
-            if curl -fsS http://localhost:8080/api/v1/health >/dev/null; then
-              kill "$PID"; wait "$PID" || true
-              echo "schema built after ${i}s"; exit 0
-            fi
-            kill -0 "$PID" 2>/dev/null || break
-            sleep 1
-          done
-          tail -50 "$RUNNER_TEMP/boot.log"
-          echo "the server did not come up, so the schema was not built"; exit 1
+        run: scripts/ci/build-schema.sh
 
       - name: Run integration tests
         env:
@@ -206,6 +247,76 @@ jobs:
       - name: Check for test failures
         if: failure()
         run: echo "Integration tests failed"
+
+  # ==================== CROSS-TENANT SUITE (#1319) ====================
+  # Two tenants on the real booted binary over Postgres: A's token against B's ids
+  # across every probed route. It is its own job, not part of
+  # `go test -tags=integration ./...`: that run starts no server, so the live tests
+  # would skip and look green. The server boot, the run and the tenantguard check
+  # are scripts/ci/cross-tenant.sh, shared with `make test-cross-tenant`.
+  cross-tenant-suite:
+    name: Cross-tenant suite (Postgres)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: test
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: openrisk_test
+        options: >-
+          --health-cmd "pg_isready -U test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 5432:5432
+
+      redis:
+        image: redis:7-alpine
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 6379:6379
+
+    steps:
+      - uses: actions/checkout@v3
+      - uses: actions/setup-go@v4
+        with:
+          go-version: '1.26'
+
+      - name: Download dependencies
+        run: cd backend && go mod download
+
+      # The raised rate limits are for this job only (D-129): the suite sends about
+      # 1.5k requests from one IP. They are set inside the script, not here, so a
+      # local `make test-cross-tenant` runs the same way.
+      - name: Run the cross-tenant suite
+        env:
+          DATABASE_URL: postgres://test:test@localhost:5432/openrisk_test?sslmode=disable
+          DB_HOST: localhost
+          DB_PORT: '5432'
+          DB_USER: test
+          DB_PASSWORD: test
+          DB_NAME: openrisk_test
+          REDIS_HOST: localhost
+          REDIS_PORT: '6379'
+          REDIS_URL: redis://localhost:6379
+          PORT: '8080'
+          CROSS_TENANT_LOG: ${{ runner.temp }}/cross-tenant-boot.log
+        run: scripts/ci/cross-tenant.sh
+
+      # The boot log holds no secrets: the key pair is throwaway and never printed.
+      - name: Upload the server log
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cross-tenant-boot-log
+          path: ${{ runner.temp }}/cross-tenant-boot.log
+          if-no-files-found: ignore
 
   # ==================== FRONTEND TESTS ====================
   frontend-lint:
@@ -451,6 +562,34 @@ jobs:
           fail_ci_if_error: false
           token: ${{ secrets.CODECOV_TOKEN }}
 
+  # ==================== OPS SCRIPTS ====================
+  # The pull deployer runs unattended on the owner's machine (#1246). Its test
+  # stubs docker, curl, git and systemctl, so it needs neither a daemon nor a
+  # registry; shellcheck and jq ship on the runner image.
+  pull-deployer:
+    name: Pull deployer (ops/deploy)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          sparse-checkout: ops/deploy
+      - name: shellcheck
+        run: shellcheck ops/deploy/*.sh
+      - name: ops/deploy/pull-deploy.test.sh
+        run: ops/deploy/pull-deploy.test.sh
+      # %h is the runner's home, where install.sh puts the script.
+      - name: systemd units
+        run: |
+          install -D -m 0755 ops/deploy/pull-deploy.sh "$HOME/.local/libexec/openrisk-deploy/pull-deploy.sh"
+          cp ops/deploy/systemd/openrisk-deploy@.service ops/deploy/systemd/openrisk-deploy@.timer "$RUNNER_TEMP/"
+          cd "$RUNNER_TEMP"
+          cp openrisk-deploy@.service openrisk-deploy@dev.service
+          cp openrisk-deploy@.timer openrisk-deploy@dev.timer
+          systemd-analyze verify --user openrisk-deploy@dev.service openrisk-deploy@dev.timer
+
   # ==================== BUILD & DOCKER ====================
   build-backend:
     name: Build Backend Binary
@@ -461,6 +600,7 @@ jobs:
       - uses: actions/setup-go@v4
         with:
           go-version: '1.26'
+          check-latest: true
 
       - name: Build backend binary
         run: |
@@ -539,9 +679,10 @@ jobs:
 
   build-docker-image:
     name: Build Docker Image
-    # Not required and not in CI Status. Skipped in develop's merge queue and on PRs
-    # to develop, whose images images.yml builds once per commit (#1245, #1377).
-    if: github.event_name != 'merge_group' && (github.event_name != 'pull_request' || github.base_ref != 'develop')
+    # Not required and not in CI Status. Skipped in develop's merge queue, on PRs to
+    # develop and on pushes to develop, whose images images.yml builds once per commit
+    # (#1245, #1377, #1660).
+    if: github.event_name != 'merge_group' && (github.event_name != 'pull_request' || github.base_ref != 'develop') && (github.event_name != 'push' || github.ref != 'refs/heads/develop')
     runs-on: ubuntu-latest
     needs: [backend-unit-tests, frontend-unit-tests]
     permissions:
@@ -585,7 +726,7 @@ jobs:
   ci-summary:
     name: CI Status
     runs-on: ubuntu-latest
-    needs: [backend-lint, backend-unit-tests, backend-integration-tests, frontend-lint, frontend-typecheck, frontend-unit-tests, build-backend, build-frontend]
+    needs: [backend-lint, backend-unit-tests, backend-integration-tests, cross-tenant-suite, frontend-lint, frontend-typecheck, frontend-unit-tests, build-backend, build-frontend, pull-deployer]
     if: always()
     steps:
       - name: Check CI Status
@@ -594,8 +735,10 @@ jobs:
           echo "Backend Lint: ${{ needs.backend-lint.result }}"
           echo "Backend Unit Tests: ${{ needs.backend-unit-tests.result }}"
           echo "Backend Integration Tests: ${{ needs.backend-integration-tests.result }}"
+          echo "Cross-tenant Suite: ${{ needs.cross-tenant-suite.result }}"
           echo "Frontend Lint: ${{ needs.frontend-lint.result }}"
           echo "Frontend Unit Tests: ${{ needs.frontend-unit-tests.result }}"
+          echo "Pull Deployer: ${{ needs.pull-deployer.result }}"
           echo "Backend Build: ${{ needs.build-backend.result }}"
           echo "Frontend Build: ${{ needs.build-frontend.result }}"
           
@@ -611,6 +754,10 @@ jobs:
             echo "Backend integration tests failed"
             exit 1
           fi
+          if [ "${{ needs.cross-tenant-suite.result }}" != "success" ]; then
+            echo "Cross-tenant suite failed"
+            exit 1
+          fi
           if [ "${{ needs.frontend-lint.result }}" != "success" ]; then
             echo "Frontend lint failed"
             exit 1
@@ -621,6 +768,11 @@ jobs:
           fi
           if [ "${{ needs.frontend-unit-tests.result }}" != "success" ]; then
             echo "Frontend unit tests failed"
+            exit 1
+          fi
+
+          if [ "${{ needs.pull-deployer.result }}" != "success" ]; then
+            echo "Pull deployer tests failed"
             exit 1
           fi
           if [ "${{ needs.build-backend.result }}" != "success" ]; then

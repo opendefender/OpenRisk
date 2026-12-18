@@ -391,17 +391,22 @@ func TestCreateUser_Conflict_UsernameTaken(t *testing.T) {
 }
 
 // A session with no active organization used to create an account that
-// belonged nowhere. RequireRole already refuses a token with no role at all,
-// so this drives the handler's own guard: a root role held elsewhere passes
-// the gate, but there is no organization to add the account to.
+// belonged nowhere. The role gate now refuses it first (401: a role held in
+// another organization does not count, #1034); the handler's own guard is
+// driven through the ungated route, where a root role held elsewhere still
+// leaves no organization to add the account to.
 func TestCreateUser_NoActiveOrganizationCreatesNothing(t *testing.T) {
 	r := newCreateUserRig(t)
 	r.tenant = uuid.Nil
 	r.extraRoles = map[uuid.UUID]string{uuid.New(): "root"}
 
 	status, _ := r.create(t, newAccount("prov4@bank.io", "user"))
+	if status != http.StatusUnauthorized {
+		t.Fatalf("gated: got %d, want 401", status)
+	}
+	status, _ = r.post(t, "/users-ungated", newAccount("prov4@bank.io", "user"))
 	if status != http.StatusForbidden {
-		t.Fatalf("got %d, want 403", status)
+		t.Fatalf("ungated: got %d, want 403", status)
 	}
 	if r.countUsers(t, "prov4@bank.io") != 0 {
 		t.Fatal("an account with no organization must not be created")

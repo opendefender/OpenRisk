@@ -3,7 +3,13 @@
 // This program is free software: you can redistribute it and/or modify it under
 // the terms of the GNU Affero General Public License v3.0 (see LICENSE).
 
-import type { EvidenceStatus, EvidenceType, MissingKind } from '../../types/evidence';
+import type {
+  Evidence,
+  EvidenceAssurance,
+  EvidenceStatus,
+  EvidenceType,
+  MissingKind,
+} from '../../types/evidence';
 
 /**
  * Status presentation, in one place.
@@ -110,4 +116,47 @@ export function expiryLabel(lang: string, days: number | undefined): string | nu
   }
   if (days === 0) return fr ? "expire aujourd'hui" : 'expires today';
   return fr ? `expire dans ${days} j` : `expires in ${days}d`;
+}
+
+/**
+ * The assurance scale, weakest first, exactly as the server orders it
+ * (domain/evidence_integrity.go). The UI never derives a level: it ranks the one
+ * it received so the badge can draw it.
+ */
+export const ASSURANCE_ORDER: readonly EvidenceAssurance[] = [
+  'minimal',
+  'low',
+  'moderate',
+  'substantial',
+  'high',
+];
+
+/** 1 (minimal) to 5 (high). An unknown value reads as minimal, as on the server. */
+export function assuranceRank(level: string): number {
+  const i = ASSURANCE_ORDER.indexOf(level as EvidenceAssurance);
+  return i < 0 ? 1 : i + 1;
+}
+
+/** The two levels an auditor should expect to challenge. */
+export function isWeakAssurance(level: string): boolean {
+  return assuranceRank(level) <= 2;
+}
+
+/** A fingerprint short enough to read: the first and last eight hex digits. */
+export function shortHash(hash: string): string {
+  return hash.length <= 20 ? hash : `${hash.slice(0, 8)}…${hash.slice(-8)}`;
+}
+
+/** The server's 0-1 confidence as a whole percentage, clamped. */
+export function confidencePercent(value: number): number {
+  if (!Number.isFinite(value)) return 0;
+  return Math.round(Math.min(1, Math.max(0, value)) * 100);
+}
+
+/** Controls the delete dialog names one by one; the rest are counted (#1178). */
+export const MAX_LISTED_CONTROLS = 5;
+
+/** How many controls lose this artifact if it goes. */
+export function controlCount(evidence: Pick<Evidence, 'control_ids'>): number {
+  return evidence.control_ids?.length ?? 0;
 }

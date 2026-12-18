@@ -278,7 +278,11 @@ func (uc *LoginUseCase) Execute(ctx context.Context, input LoginInput) (*LoginOu
 	if err != nil {
 		return nil, fmt.Errorf("failed to get organization membership: %w", err)
 	}
-	if member != nil && !member.IsActive {
+	if (member != nil && !member.IsActive) || !org.IsActive {
+		// An inactive organization (locked out by its erasure, #1533) grants no
+		// session, whatever its membership rows say, and with no membership row
+		// at all.
+		//
 		// The default organization withdrew this person's access. That is its
 		// decision about itself only: if another organization still grants
 		// access, sign them in there. Otherwise one organization could lock a
@@ -288,6 +292,9 @@ func (uc *LoginUseCase) Execute(ctx context.Context, input LoginInput) (*LoginOu
 		} else if alt != nil {
 			org, member = alt.Organization, alt
 		}
+	}
+	if !org.IsActive {
+		return nil, domain.NewValidationError("your access to this organization has been revoked")
 	}
 	if member != nil {
 		// A revoked (deactivated) membership must not yield a session, even though

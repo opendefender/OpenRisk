@@ -15,7 +15,14 @@ on:
       - 'install.sh'
       - 'scripts/install.sh'
       - 'scripts/backup.sh'
+      - 'scripts/backup-schedule.sh'
+      - 'scripts/backup-status.sh'
       - 'scripts/restore.sh'
+      - 'scripts/lib/backup-settings.sh'
+      - 'scripts/ci/selfhost-backup-proof.sh'
+      - 'scripts/migrate-uploads.sh'
+      - 'scripts/lib/uploads.sh'
+      - 'scripts/ci/selfhost-persistence-proof.sh'
       - 'deploy/selfhost/**'
       - 'backend/Dockerfile'
       - 'backend/Dockerfile.dockerignore'
@@ -133,6 +140,24 @@ jobs:
           latest=$(ls -t backups/*.tar.gz | head -1)
           ./scripts/restore.sh "$latest"
           curl -fsS http://localhost:8080/api/v1/health
+
+      # #1629: the nightly timer (and its cron fallback), retention after a
+      # success only, age encryption, the refused unencrypted push, a failing
+      # push, the .last-success probe, and a down -v + restore of the decrypted
+      # archive. Fake clocks: archive names and .last-success carry the dates.
+      - name: Scheduled, encrypted, retained backups (#1629)
+        run: |
+          command -v age >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq age; }
+          age --version
+          ./scripts/ci/selfhost-backup-proof.sh --destructive
+
+      # #1502: uploaded files survive an upgrade from the previous layout, a
+      # backend recreation and a backup/restore on a destroyed stack, hash for hash.
+      - name: Uploaded files persist (upgrade, recreate, backup/restore) (#1502)
+        run: |
+          grep -q "marker .migrated-uploads-v1 written" install.log
+          grep -q "already migrated" install2.log
+          ./scripts/ci/selfhost-persistence-proof.sh --destructive
 
       - name: Dump logs on failure
         if: failure()

@@ -1,0 +1,14 @@
+# Keeps the pinned Docker base images current (#1573). Only the docker
+# ecosystem is covered here: gomod, npm and GitHub Actions are out of scope.
+version: 2
+updates:
+  - package-ecosystem: "docker"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 2
+  - package-ecosystem: "docker"
+    directory: "/backend"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 2

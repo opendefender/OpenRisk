@@ -140,15 +140,11 @@ func approverFromCtx(c *fiber.Ctx) governance.ApproverIdentity {
 	if claims.HasPermission("*") {
 		who.IsAdmin = true
 	}
-	roles := map[string]struct{}{}
-	for _, r := range claims.OrgRoles {
-		roles[r] = struct{}{}
-		if r == "admin" || r == "root" {
+	if role, _ := middleware.ActiveOrgRole(c); role != "" {
+		who.Roles = append(who.Roles, role)
+		if role == "admin" || role == "root" {
 			who.IsAdmin = true
 		}
-	}
-	for r := range roles {
-		who.Roles = append(who.Roles, r)
 	}
 	return who
 }

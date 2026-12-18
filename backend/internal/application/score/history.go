@@ -52,6 +52,10 @@ type HistoryPoint struct {
 	Day   time.Time `json:"day"`
 	Value float64   `json:"value"`
 	Band  string    `json:"band"`
+	// FormulaVersion is the model that produced this point, as stored. A step in
+	// the chart on the day the model changed is explained by it (#1665): old
+	// points are never recomputed under a newer formula.
+	FormulaVersion string `json:"formula_version"`
 }
 
 // History is what GET /score/history returns.
@@ -165,7 +169,7 @@ func (h *HistoryUseCase) Execute(ctx context.Context, tenantID uuid.UUID, months
 			order = append(order, key)
 		}
 		// Rows come oldest first, so the last write wins: the month's closing value.
-		byMonth[key] = HistoryPoint{Month: key, Day: day, Value: r.Value, Band: r.Band}
+		byMonth[key] = HistoryPoint{Month: key, Day: day, Value: r.Value, Band: r.Band, FormulaVersion: r.FormulaVersion}
 		if out.Since == nil {
 			d := day
 			out.Since = &d

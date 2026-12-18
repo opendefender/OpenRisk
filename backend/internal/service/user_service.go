@@ -161,22 +161,47 @@ func (us *UserService) ChangeUserRole(ctx context.Context, userID uuid.UUID, ten
 	if err := us.db.WithContext(ctx).
 		Where("id = ? AND (tenant_id = ? OR is_predefined = true)", newRoleID, tenantID).
 		First(&role).Error; err != nil {
-		return fmt.Errorf("invalid role for tenant")
+		return fmt.Errorf("%w: invalid role for tenant", domain.ErrValidation)
 	}
 
-	// Update user-tenant relationship
-	return us.db.WithContext(ctx).
+	// Update user-tenant relationship. The tenant comes from the session; a user
+	// with no row in it, foreign or unknown, matches nothing and is ErrNotFound
+	// with one answer for both (#1520).
+	res := us.db.WithContext(ctx).
 		Model(&domain.UserTenant{}).
 		Where("user_id = ? AND tenant_id = ?", userID, tenantID).
-		Update("role_id", newRoleID).Error
+		Update("role_id", newRoleID)
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return domain.NewNotFoundError("user", userID.String())
+	}
+	return nil
 }
 
-// AddUserToTenant adds a user to a tenant with a specific role
+// AddUserToTenant adds a user to a tenant with a specific role.
+//
+// The user must already be an active member of the tenant's organisation. Any
+// other id, another tenant's user or one that does not exist, is ErrNotFound
+// with the same answer, so the route is neither an existence oracle nor a way to
+// make a stranger see this tenant in their own tenant list (#1518).
 func (us *UserService) AddUserToTenant(ctx context.Context, userID uuid.UUID, tenantID uuid.UUID, roleID uuid.UUID) error {
+	var members int64
+	if err := us.db.WithContext(ctx).
+		Model(&domain.OrganizationMember{}).
+		Where("organization_id = ? AND user_id = ? AND is_active = ?", tenantID, userID, true).
+		Count(&members).Error; err != nil {
+		return err
+	}
+	if members == 0 {
+		return fmt.Errorf("%w: user is not a member of this organisation", domain.ErrNotFound)
+	}
+
 	// Check if user is already in tenant
 	existing, _ := us.GetUserInTenant(ctx, userID, tenantID)
 	if existing != nil {
-		return fmt.Errorf("user already in tenant")
+		return fmt.Errorf("%w: user already in tenant", domain.ErrConflict)
 	}
 
 	// Validate role exists in tenant
@@ -184,7 +209,7 @@ func (us *UserService) AddUserToTenant(ctx context.Context, userID uuid.UUID, te
 	if err := us.db.WithContext(ctx).
 		Where("id = ? AND (tenant_id = ? OR is_predefined = true)", roleID, tenantID).
 		First(&role).Error; err != nil {
-		return fmt.Errorf("invalid role for tenant")
+		return fmt.Errorf("%w: invalid role for tenant", domain.ErrValidation)
 	}
 
 	userTenant := &domain.UserTenant{
@@ -198,9 +223,16 @@ func (us *UserService) AddUserToTenant(ctx context.Context, userID uuid.UUID, te
 
 // RemoveUserFromTenant removes a user from a tenant
 func (us *UserService) RemoveUserFromTenant(ctx context.Context, userID uuid.UUID, tenantID uuid.UUID) error {
-	return us.db.WithContext(ctx).
+	res := us.db.WithContext(ctx).
 		Where("user_id = ? AND tenant_id = ?", userID, tenantID).
-		Delete(&domain.UserTenant{}).Error
+		Delete(&domain.UserTenant{})
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return domain.NewNotFoundError("user", userID.String())
+	}
+	return nil
 }
 
 // GetUserPermissions retrieves all permissions for a user in a tenant
@@ -262,28 +294,6 @@ func (us *UserService) GetUserTenantCount(ctx context.Context, userID uuid.UUID)
 		Count(&count).Error
 
 	return count, err
-}
-
-// GetHighestUserRole retrieves the highest-level role a user has across all tenants
-func (us *UserService) GetHighestUserRole(ctx context.Context, userID uuid.UUID) (domain.RoleLevel, error) {
-	var level int
-
-	err := us.db.WithContext(ctx).
-		Model(&domain.RoleEnhanced{}).
-		Joins("JOIN user_tenants ON roles.id = user_tenants.role_id").
-		Where("user_tenants.user_id = ?", userID).
-		Order("roles.level DESC").
-		Limit(1).
-		Pluck("roles.level", &level).Error
-
-	if err != nil {
-		if err == gorm.ErrRecordNotFound {
-			return 0, fmt.Errorf("user has no roles")
-		}
-		return 0, err
-	}
-
-	return domain.RoleLevel(level), nil
 }
 
 // ListUsersByRole retrieves all users with a specific role in a tenant

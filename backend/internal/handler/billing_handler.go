@@ -7,9 +7,9 @@ package handler
 
 import (
 	"github.com/gofiber/fiber/v2"
+	"github.com/google/uuid"
 
 	billingapp "github.com/opendefender/openrisk/internal/application/billing"
-	"github.com/opendefender/openrisk/internal/domain"
 	pkgbilling "github.com/opendefender/openrisk/pkg/billing"
 	ent "github.com/opendefender/openrisk/pkg/entitlements"
 )
@@ -19,11 +19,18 @@ import (
 type BillingHandler struct {
 	svc      *billingapp.Service
 	gateways *pkgbilling.Registry
+	planUC   *billingapp.ChangePlanUseCase
 }
 
 // NewBillingHandler builds the handler.
 func NewBillingHandler(svc *billingapp.Service, gateways *pkgbilling.Registry) *BillingHandler {
 	return &BillingHandler{svc: svc, gateways: gateways}
+}
+
+// WithPlanChange attaches the operator's manual plan change use case (#1037).
+func (h *BillingHandler) WithPlanChange(uc *billingapp.ChangePlanUseCase) *BillingHandler {
+	h.planUC = uc
+	return h
 }
 
 // GetBilling handles GET /billing → subscription + invoices + configured providers.
@@ -79,17 +86,40 @@ func (h *BillingHandler) Checkout(c *fiber.Ctx) error {
 	return c.JSON(sess)
 }
 
-// ChangePlan handles POST /billing/change-plan — admin/manual plan application
-// (e.g. Enterprise agreed by sales, or a downgrade to Free). Guarded to admin at
-// the route.
+// changePlanInput is the operator's request. The tenant is in the body because
+// the caller is the operator of the instance, not a member of the target tenant
+// (D-140); it is never read from the session.
+type changePlanInput struct {
+	TenantID string `json:"tenant_id"`
+	Plan     string `json:"plan"`
+	Region   string `json:"region"`
+}
+
+// ChangePlan handles POST /billing/change-plan — the operator applies a plan by
+// hand (Enterprise agreed by sales, or the end of an agreement). The route is
+// behind RequireOperatorKey: a tenant admin or root gets 403 (#1037). Parsing
+// and delegation only; the use case owns the rules and the audit event.
 func (h *BillingHandler) ChangePlan(c *fiber.Ctx) error {
-	var in planInput
+	var in changePlanInput
 	if err := c.BodyParser(&in); err != nil {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid body"})
 	}
-	sub, err := h.svc.ApplyPlan(c.UserContext(), tenantID(c), in.Plan, in.Region, domain.ProviderManual, "")
+	tenant, err := uuid.Parse(in.TenantID)
+	if err != nil || tenant == uuid.Nil {
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "tenant_id must be a valid UUID"})
+	}
+	if h.planUC == nil {
+		return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{"error": "plan changes are not available"})
+	}
+	var actor *uuid.UUID
+	if id := userID(c); id != uuid.Nil {
+		actor = &id
+	}
+	sub, err := h.planUC.Execute(c.UserContext(), billingapp.ChangePlanInput{
+		TenantID: tenant, Plan: in.Plan, Region: in.Region, ActorID: actor,
+	})
 	if err != nil {
-		return billingError(c, err)
+		return writeAppError(c, err) // typed errors only; never err.Error()
 	}
 	return c.JSON(sub)
 }

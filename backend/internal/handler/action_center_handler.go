@@ -65,16 +65,11 @@ func callerFromCtx(c *fiber.Ctx) actioncenterapp.Caller {
 	if claims.HasPermission("*") {
 		caller.IsAdmin = true
 	}
-	seen := map[string]struct{}{}
-	for _, r := range claims.OrgRoles {
-		if r == "admin" || r == "root" {
+	if role, _ := middleware.ActiveOrgRole(c); role != "" {
+		caller.Roles = append(caller.Roles, role)
+		if role == "admin" || role == "root" {
 			caller.IsAdmin = true
 		}
-		if _, dup := seen[r]; dup {
-			continue
-		}
-		seen[r] = struct{}{}
-		caller.Roles = append(caller.Roles, r)
 	}
 	return caller
 }

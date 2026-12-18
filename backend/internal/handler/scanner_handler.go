@@ -18,6 +18,7 @@ import (
 	scanapp "github.com/opendefender/openrisk/internal/application/scanner"
 	"github.com/opendefender/openrisk/internal/domain"
 	"github.com/opendefender/openrisk/internal/infrastructure/redis"
+	"github.com/opendefender/openrisk/internal/middleware"
 	scanpkg "github.com/opendefender/openrisk/internal/scanner"
 	authpkg "github.com/opendefender/openrisk/pkg/auth"
 	"github.com/opendefender/openrisk/pkg/validation"
@@ -51,6 +52,30 @@ type ScannerHandler struct {
 	// inventory stores the software inventory an agent reports (#910). Nil
 	// until wired; the route then answers 503.
 	inventory *invapp.StoreInventoryUseCase
+
+	// rotate mints the agent's next token (D-139). Nil until wired; the route
+	// then answers 503.
+	rotate *scanapp.RotateAgentTokenUseCase
+
+	// heartbeatLimiter throttles the heartbeat and token-rotate routes per agent.
+	heartbeatLimiter middleware.RateLimitBackend
+
+	// keepalive overrides the stream keepalive interval; zero keeps
+	// sseKeepaliveInterval. Only a test sets it (#962).
+	keepalive time.Duration
+}
+
+// WithHeartbeatLimiter wires the per-agent throttle on the heartbeat route
+// (#1390). Without it the route is unthrottled, which only tests rely on.
+func (h *ScannerHandler) WithHeartbeatLimiter(l middleware.RateLimitBackend) *ScannerHandler {
+	h.heartbeatLimiter = l
+	return h
+}
+
+// WithTokenRotation wires POST /scanner/agent/token/rotate (D-139, #1594).
+func (h *ScannerHandler) WithTokenRotation(uc *scanapp.RotateAgentTokenUseCase) *ScannerHandler {
+	h.rotate = uc
+	return h
 }
 
 // WithInventory wires the software-inventory endpoint (#910).
@@ -306,31 +331,28 @@ func (h *ScannerHandler) IgnorePreview(c *fiber.Ctx) error {
 	return c.SendStatus(204)
 }
 
-// StreamScanEvents GET /scanner/events — browser SSE for live scan events
-// (preview ready, scan failed). Tenant-scoped by the subscription channel.
-func (h *ScannerHandler) StreamScanEvents(c *fiber.Ctx) error {
-	tid := tenantID(c)
-	if tid == uuid.Nil {
-		return c.Status(401).JSON(fiber.Map{"error": "missing tenant"})
-	}
-	// DEPRECATED (#347). No browser ever consumed this: it requires a Bearer
-	// header EventSource cannot send. There is NO streaming replacement — the
-	// realtime catalog has no scan.* events — so the successor named here is the
-	// polling endpoint the console actually uses. The agent's own stream,
-	// /scanner/agent/stream, is a different endpoint and is NOT deprecated.
-	markSSEDeprecated(c, "/api/v1/scanner/jobs")
-
-	h.streamChannel(c, scanpkg.SSEChannel(tid), nil, nil)
-	return nil
+// channelStream configures one streamChannel loop.
+type channelStream struct {
+	// onClose (if set) runs when the stream ends, whoever ended it.
+	onClose func()
+	// preamble frames (already-JSON payloads) are written right after the
+	// connection opens — used to replay queued agent jobs so a job published
+	// during a reconnect gap is never lost.
+	preamble []string
+	// stillAuthorized (if set) is re-checked on every keepalive tick, next to
+	// the session revocation check. False ends the stream with stream.revoked.
+	// It is how an agent token, which carries no jti, loses its stream when the
+	// agent is revoked (#962).
+	stillAuthorized func() bool
+	// maxLifetime ends the stream after this long; zero means no ceiling.
+	maxLifetime time.Duration
 }
 
 // streamChannel is the shared SSE loop: it subscribes to a Redis channel and
 // relays each message as an SSE `data:` frame, with a keepalive comment every
-// 20s. `preamble` frames (already-JSON payloads) are written right after the
-// connection opens — used to replay queued agent jobs so a job published during
-// a reconnect gap is never lost. onClose (if set) runs when the client
-// disconnects.
-func (h *ScannerHandler) streamChannel(c *fiber.Ctx, channel string, onClose func(), preamble []string) {
+// sseKeepaliveInterval. Each write first extends the connection's write
+// deadline, so the stream outlives the server's WriteTimeout (#962).
+func (h *ScannerHandler) streamChannel(c *fiber.Ctx, channel string, opts channelStream) {
 	c.Set("Content-Type", "text/event-stream")
 	c.Set("Cache-Control", "no-cache")
 	c.Set("Connection", "keep-alive")
@@ -342,9 +364,11 @@ func (h *ScannerHandler) streamChannel(c *fiber.Ctx, channel string, onClose fun
 	// no session jti — an agent's scoped token — which sseSessionRevoked treats
 	// as "nothing to revoke" rather than as a reason to refuse (#345).
 	jti := streamJTI(c)
+	extendDeadline := sseWriteDeadline(c)
+	keepaliveEvery := sseKeepaliveOr(h.keepalive)
 	c.Context().SetBodyStreamWriter(func(w *bufio.Writer) {
-		if onClose != nil {
-			defer onClose()
+		if opts.onClose != nil {
+			defer opts.onClose()
 		}
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
@@ -353,26 +377,36 @@ func (h *ScannerHandler) streamChannel(c *fiber.Ctx, channel string, onClose fun
 		defer pubsub.Close()
 		msgs := pubsub.Channel()
 
+		extendDeadline()
 		fmt.Fprint(w, ": connected\n\n")
 		if err := w.Flush(); err != nil {
 			return
 		}
 		// Replay any queued jobs first (covers a job published during a reconnect
 		// gap — Redis pub/sub is fire-and-forget).
-		for _, frame := range preamble {
+		for _, frame := range opts.preamble {
+			extendDeadline()
 			fmt.Fprintf(w, "data: %s\n\n", frame)
 			if err := w.Flush(); err != nil {
 				return
 			}
 		}
-		ticker := time.NewTicker(20 * time.Second)
+		ticker := time.NewTicker(keepaliveEvery)
 		defer ticker.Stop()
+		// A nil channel never fires: no ceiling unless one was asked for.
+		var lifetime <-chan time.Time
+		if opts.maxLifetime > 0 {
+			lifetime = time.After(opts.maxLifetime)
+		}
 		for {
 			select {
+			case <-lifetime:
+				return
 			case m, ok := <-msgs:
 				if !ok {
 					return
 				}
+				extendDeadline()
 				fmt.Fprintf(w, "data: %s\n\n", m.Payload)
 				if err := w.Flush(); err != nil {
 					return
@@ -380,11 +414,13 @@ func (h *ScannerHandler) streamChannel(c *fiber.Ctx, channel string, onClose fun
 			case <-ticker.C:
 				// Re-authorize on the tick, bounding revocation to one interval
 				// instead of the life of the connection (#345).
-				if sseSessionRevoked(jti) {
+				if sseSessionRevoked(jti) || (opts.stillAuthorized != nil && !opts.stillAuthorized()) {
+					extendDeadline()
 					fmt.Fprint(w, "event: stream.revoked\ndata: {\"reason\":\"session_revoked\"}\n\n")
 					_ = w.Flush()
 					return
 				}
+				extendDeadline()
 				fmt.Fprint(w, ": keepalive\n\n")
 				if err := w.Flush(); err != nil {
 					return

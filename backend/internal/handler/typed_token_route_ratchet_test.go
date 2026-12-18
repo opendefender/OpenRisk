@@ -26,6 +26,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/opendefender/openrisk/internal/middleware"
+	"github.com/opendefender/openrisk/internal/scanner"
 	authpkg "github.com/opendefender/openrisk/pkg/auth"
 )
 
@@ -180,6 +181,7 @@ var typeAgnosticCallers = []string{
 	"internal/handler/auth/handler.go",      // logout: revokes whatever it is shown
 	"internal/middleware/auth.go",           // MFATokenMiddleware: asserts MFA_REQUIRED
 	"internal/middleware/mfa_enrollment.go", // asserts access or MFA_ENROLLMENT
+	"internal/scanner/agentauth.go",         // ValidateScannerToken: asserts SCANNER_* (or the #1052 legacy shape)
 }
 
 func TestTypedTokenRoutes_ValidateTokenHasNoNewCaller(t *testing.T) {
@@ -251,6 +253,7 @@ func TestTypedTokenRoutes_ProtectedRefusesTypedTokensOnEveryRoute(t *testing.T) 
 		"GET /auth/me", "GET /auth/sessions", "GET /users/me",
 		"POST /auth/pat", "GET /auth/pat", "DELETE /auth/pat/:id",
 		"POST /auth/mfa/disable",
+		"GET /export/pdf", "GET /stats/risk-matrix",
 	} {
 		require.True(t, index[must], "%s is no longer seen behind Protected — the parser is broken, or the route moved out from behind the gate", must)
 	}
@@ -303,6 +306,22 @@ func TestTypedTokenRoutes_ProtectedRefusesTypedTokensOnEveryRoute(t *testing.T) 
 		authpkg.TokenTypeMFARequired:   mint(authpkg.TokenTypeMFARequired),
 		authpkg.TokenTypeMFAEnrollment: mint(authpkg.TokenTypeMFAEnrollment),
 	}
+	// #1052 — scanner credentials, typed (real minters) and the pre-D-138 legacy
+	// shape (untyped, scanner scopes, no org_roles), which Protected also refuses.
+	scanReg, err := scanner.MintRegistrationToken(keys, tenant, uuid.New())
+	require.NoError(t, err)
+	scanAgent, err := scanner.MintAgentToken(keys, tenant, uuid.New())
+	require.NoError(t, err)
+	legacyReg, _, err := authpkg.GenerateAccessToken(keys, uuid.New(), tenant, nil,
+		[]string{authpkg.ScannerScopeRegister}, nil, time.Hour)
+	require.NoError(t, err)
+	legacyAgent, _, err := authpkg.GenerateAccessToken(keys, uuid.New(), tenant, nil,
+		[]string{authpkg.ScannerScopeStream, authpkg.ScannerScopePush}, nil, time.Hour)
+	require.NoError(t, err)
+	typed[authpkg.TokenTypeScannerRegistration] = scanReg
+	typed[authpkg.TokenTypeScannerAgent] = scanAgent
+	typed["legacy-registration"] = legacyReg
+	typed["legacy-agent"] = legacyAgent
 
 	for _, r := range routes {
 		key := r.method + " " + r.path
@@ -315,5 +334,5 @@ func TestTypedTokenRoutes_ProtectedRefusesTypedTokensOnEveryRoute(t *testing.T) 
 		status, body := send(r.method, r.path, access)
 		assert.Equal(t, http.StatusOK, status, "%s refused a full access token: %v", key, body)
 	}
-	t.Logf("%d routes behind Protected checked against MFA_REQUIRED, MFA_ENROLLMENT and a full access token", len(routes))
+	t.Logf("%d routes behind Protected checked against MFA_REQUIRED, MFA_ENROLLMENT, SCANNER_REGISTRATION, SCANNER_AGENT, both legacy scanner shapes and a full access token", len(routes))
 }

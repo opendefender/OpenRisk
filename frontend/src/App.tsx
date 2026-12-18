@@ -136,6 +136,11 @@ const VulnerabilitiesPage = lazyScreen(() =>
 const MitigationsBoard = lazyScreen(() =>
   import('./features/mitigations/MitigationsBoard').then((m) => ({ default: m.MitigationsBoard })),
 );
+const CustomFrameworkImportPage = lazyScreen(() =>
+  import('./features/compliance/CustomFrameworkImportPage').then((m) => ({
+    default: m.CustomFrameworkImportPage,
+  })),
+);
 const ComplianceScreen = lazyScreen(() =>
   import('./features/compliance/ComplianceScreen').then((m) => ({ default: m.ComplianceScreen })),
 );
@@ -536,12 +541,25 @@ const DashboardLayout = () => {
           <CreateRiskModal
             isOpen={newRiskOpen}
             onClose={() => setNewRiskOpen(false)}
-            onCreated={() => {
+            onCreated={(risk) => {
               // Imported here, not at the top: the shell itself never reads the
               // risk store, and a static import put it in the entry chunk (#966).
-              void import('./hooks/useRiskStore').then(({ useRiskStore }) =>
-                useRiskStore.getState().fetchRisks(),
+              // On the register, the page re-reads its own filtered list (a bare
+              // fetchRisks() here would replace it with the unfiltered default).
+              if (!location.pathname.startsWith('/risks')) {
+                void import('./hooks/useRiskStore').then(({ useRiskStore }) =>
+                  useRiskStore.getState().fetchRisks(),
+                );
+              }
+              window.dispatchEvent(new CustomEvent('openrisk:risk-created'));
+              // The new risk opens in the register's drawer (#913).
+              // Already on the register: keep its filters, tab and layout.
+              const next = new URLSearchParams(
+                location.pathname.startsWith('/risks') ? location.search : '',
               );
+              next.set('focus', risk.id);
+              next.delete('tab');
+              navigate({ pathname: '/risks', search: next.toString() });
             }}
           />
         </Suspense>
@@ -769,6 +787,8 @@ function App() {
             <Route path="compliance/audits/:auditId" element={<AuditDetailPage />} />
             <Route path="compliance/remediation" element={<RemediationPage />} />
             <Route path="compliance/remediation/:planId" element={<RemediationDetailPage />} />
+            {/* Static segment before :frameworkId so "import" is never read as an id. */}
+            <Route path="compliance/frameworks/import" element={<CustomFrameworkImportPage />} />
             <Route path="compliance/frameworks/:frameworkId" element={<FrameworkDetail />} />
             <Route path="compliance/frameworks/:frameworkId/gaps" element={<GapAnalysisPage />} />
 

@@ -74,7 +74,54 @@ const (
 	TokenTypeAccess        = ""
 	TokenTypeMFARequired   = "MFA_REQUIRED"
 	TokenTypeMFAEnrollment = "MFA_ENROLLMENT"
+
+	// TokenTypeScannerRegistration marks the 24h token embedded in an Agent
+	// download. Only scanner.ValidateScannerToken accepts it, and only for
+	// ScannerScopeRegister (ADR 0015, #1052).
+	TokenTypeScannerRegistration = "SCANNER_REGISTRATION"
+	// TokenTypeScannerAgent marks the 7-day token an enrolled Agent keeps on its
+	// host. Only scanner.ValidateScannerToken accepts it, and only for
+	// ScannerScopeStream / ScannerScopePush (ADR 0015, #1052).
+	TokenTypeScannerAgent = "SCANNER_AGENT"
 )
+
+// Scanner scopes, defined here so pkg/auth and internal/scanner share one
+// definition. internal/scanner re-exports them as Scope*.
+const (
+	ScannerScopeRegister = "scanner:register"
+	ScannerScopeStream   = "scanner:stream"
+	ScannerScopePush     = "scanner:push"
+)
+
+// IsLegacyScannerToken reports whether the claims have the shape of a scanner
+// token minted before D-138: an untyped access token with no sid, no org_roles
+// and permissions exactly {scanner:register} or exactly {scanner:stream,
+// scanner:push}. Sets are compared ignoring order and duplicates; any extra
+// permission, including "*", makes it false.
+//
+// It cannot match a user session: user tokens come from
+// GenerateSessionAccessToken (so they carry sid) with org_roles, and no role in
+// the catalog grants these three strings (grep, 2026-12-08: they appear only in
+// internal/scanner/agentauth.go).
+func (c *Claims) IsLegacyScannerToken() bool {
+	if c.Type != TokenTypeAccess || c.SID != "" || len(c.OrgRoles) != 0 {
+		return false
+	}
+	var reg, stream, push bool
+	for _, p := range c.Permissions {
+		switch p {
+		case ScannerScopeRegister:
+			reg = true
+		case ScannerScopeStream:
+			stream = true
+		case ScannerScopePush:
+			push = true
+		default:
+			return false
+		}
+	}
+	return (reg && !stream && !push) || (!reg && stream && push)
+}
 
 // GenerateAccessToken génère un JWT d'accès signé RS256 (Type standard, vide).
 // Retourne (tokenString, jti, error). Le JTI est un UUID v4 unique par token.
@@ -186,6 +233,9 @@ func GenerateRefreshToken() (string, error) {
 // API, including minting a PAT and turning MFA off. A typed token is refused
 // with ErrTokenInvalid. The two middlewares that legitimately accept a typed
 // token use ValidateToken and check Type themselves.
+//
+// #1052 — the legacy scanner shape (an untyped token minted before the scanner
+// types existed) is refused too: it is a scanner credential, never a session.
 func ValidateAccessToken(
 	rsaKeys *RSAKeys,
 	tokenString string,
@@ -196,6 +246,9 @@ func ValidateAccessToken(
 		return nil, err
 	}
 	if claims.Type != TokenTypeAccess {
+		return nil, ErrTokenInvalid
+	}
+	if claims.IsLegacyScannerToken() {
 		return nil, ErrTokenInvalid
 	}
 	return claims, nil
