@@ -16,9 +16,9 @@ backend:
   deployment: ""
   replicaCount: 3
   image:
-    repository: ghcr.io/alex-dembele/openrisk-backend
-    tag: latest
-    pullPolicy: IfNotPresent
+    repository: ghcr.io/opendefender/openrisk-backend
+    tag: master
+    pullPolicy: Always
   
   resources:
     requests:
@@ -90,9 +90,9 @@ backend:
 frontend:
   replicaCount: 2
   image:
-    repository: ghcr.io/alex-dembele/openrisk-frontend
-    tag: latest
-    pullPolicy: IfNotPresent
+    repository: ghcr.io/opendefender/openrisk-frontend
+    tag: master
+    pullPolicy: Always
   
   resources:
     requests:
