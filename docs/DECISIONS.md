@@ -33,6 +33,45 @@ let a tenant paste text from its own licensed copy into its own controls.
 
 ## Resolved
 
+### D-155 — golang-migrate is the only schema writer; the boot migrates before it serves (#1668) · decided 2026-12-18
+**Decided (agent, 2026-12-18)** — #1668, [ADR 0017](adr/0017-schema-authority-and-boot-order.md).
+Schema authority under D-089, so the owner can overturn it. Nothing changes until #1669,
+#1670 and #1671 land, in that order.
+
+**Question** — GORM AutoMigrate and golang-migrate both write the schema on every boot, and
+the SQL history (0048 to 0093) cannot rebuild a database on its own: 77 of the 102 models in
+`schemaModels()` have no live `CREATE TABLE`. Which one owns the schema, in what boot order,
+and what becomes of `PrepareForAutoMigrate` and `ReconcileAtBoot`?
+
+**Options**
+- Q1: golang-migrate alone · AutoMigrate alone · both, policed by a diff harness · a
+  declarative tool (Atlas, sqldef).
+- Q2: no AutoMigrate anywhere · a dev-only switch, refused in production.
+- Q3: backfill the missing tables after the head (0094+) · a baseline at 0047, below the chain.
+
+**Choice**
+- golang-migrate over `migrations/` is the only DDL writer in production. A new model ships
+  with its migration; drops and renames follow the two-release rule.
+- Boot: connect, `RunMigrations` (fail loud, DSN from `DATABASE_URL` or the `DB_*` variables,
+  no skip branch), the dev switch, `controlchain.ReconcileAtBoot`, audit plugin, tenant guard
+  (still fed by `schemaModels()`), seeds.
+- `OPENRISK_DEV_AUTOMIGRATE`, off by default, runs AutoMigrate after the SQL layer with a
+  warning; set while `IsProductionEnv()` is true, it stops the boot.
+- `PrepareForAutoMigrate` and `EnsureEvidenceCustodyAppendOnly` leave the boot path; they
+  stay, frozen, only as fixtures for upgrade tests until #1617. `ReconcileAtBoot` stays at
+  boot (rows, not DDL), moved after the SQL layer, D-108 policy unchanged.
+- The 77 tables listed in the ADR get a baseline at version 0047, so a fresh SQL-only
+  database gets past 0048 (`ALTER TABLE audit_events`); residual drift goes in idempotent
+  files from 0094. This overrides #1670's "numbered after the highest".
+
+**Reason** — Only versioned SQL gives an operator a schema they can audit and roll back
+(ISO 27001 A.8.32), carries triggers, CHECK constraints and partial indexes, and fits ADR
+0011's "migrations run as the table owner". AutoMigrate alone cannot drop, version or
+backfill; keeping both keeps the drift and the Go mirrors in `prepare.go`. A declarative
+tool is a new dependency for what golang-migrate already does. Files after 0093 run too late
+on an empty database; 0047 runs only where `schema_migrations` is below 48, so installs at 93
+never see it.
+
 ### D-153: Evidence chain of custody: one append-only row per event, chained into the audit trail in the same transaction (#1450) · decided 2026-12-18
 **Decided (2026-12-18)**, #1450. Design choices inside the issue's scope; the owner
 can overturn any of them before the PR merges.
