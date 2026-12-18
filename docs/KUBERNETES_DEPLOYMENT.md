@@ -118,8 +118,8 @@ global:
 backend:
   replicaCount: 3
   image:
-    repository: ghcr.io/alex-dembele/openrisk-backend
-    tag: v1.0.0
+    repository: ghcr.io/opendefender/openrisk-backend
+    tag: sha-<full commit sha>  # pin the build you verified; never a moving tag in production
   # Uploaded evidence and exports. The backend stores files on disk, so every
   # replica must mount the same volume: a ReadWriteMany class (NFS, EFS,
   # CephFS...). With a ReadWriteOnce class, set replicaCount: 1 and
@@ -132,8 +132,8 @@ backend:
 frontend:
   replicaCount: 2
   image:
-    repository: ghcr.io/alex-dembele/openrisk-frontend
-    tag: v1.0.0
+    repository: ghcr.io/opendefender/openrisk-frontend
+    tag: sha-<full commit sha>  # pin the build you verified; never a moving tag in production
 
 secrets:
   inline:

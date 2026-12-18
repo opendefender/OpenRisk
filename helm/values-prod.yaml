@@ -12,6 +12,9 @@ backend:
   deployment: self_hosted
   replicaCount: 5
   image:
+    # `master` moves with every promotion. Pin the build at install or upgrade
+    # with --set backend.image.tag=..., as docs/runbooks/staged-rollout.md stage 7
+    # does; digest pinning in the chart is tracked separately.
     repository: ghcr.io/opendefender/openrisk-backend
     tag: "master"
     pullPolicy: Always
