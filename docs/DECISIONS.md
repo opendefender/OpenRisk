@@ -33,6 +33,40 @@ let a tenant paste text from its own licensed copy into its own controls.
 
 ## Resolved
 
+### D-153 — Evidence chain of custody: one append-only row per event, chained into the audit trail in the same transaction (#1450) · decided 2026-12-18
+**Decided (agent, 2026-12-18)** — #1450. Design choices inside the issue's scope; the owner
+can overturn any of them before the PR merges.
+
+**Question** — How is custody recorded so that it cannot be rewritten unseen, and what does
+an artefact's custody hold?
+
+**Options**
+- Q1: a custody table with its own hash per row, each row chained through an audit entry ·
+  custody read from the audit trail alone · a second hash chain of its own.
+- Q2: a download that cannot be recorded is served anyway · is refused.
+- Q3: on organisation deletion the custody is erased · kept with the audit trail.
+
+**Choice**
+- One row per event in `evidence_custody_events` (`ingested`, `re_collected`, `accessed`,
+  `integrity_alert`; `transferred` reserved for #489). Each row carries the SHA-256 of its
+  canonical payload, and the id of an `audit_events` entry (action `evidence_custody`)
+  written in the same transaction, whose `after.record_hash` holds the same hash. No
+  second chain: the audit chain already orders and seals the entries.
+- Ingest and re-collection are written inside the evidence repository's transaction.
+  `accessed` fails closed: no byte is served unless it is recorded. `integrity_alert` is
+  best effort, like the audit alert it accompanies.
+- Append-only on Postgres by the audit trail's own trigger function and maintenance switch
+  (0055), from migration 0093 and from a boot step for deployments that skip the SQL
+  layer. The Go repository has no update or delete.
+- Kept on organisation deletion, with the audit trail (owner, 2026-12-09, audit trail
+  outlives the organisation). Rows hold ids, hashes and event types only.
+
+**Reason** — A row hash alone can be recomputed by whoever edits the row; sealing it into
+the hash-chained audit trail means an edit shows either at the row or as a break in the
+chain at that entry's sequence. Reading custody from the audit trail alone would mix it
+with every other audit event and give no row to point a regulator at. Serving an
+unrecorded download would make the custody incomplete exactly when it matters.
+
 ### D-152 — Bind the 18 January launch to one critical path; everything else leaves `v1.0 — Launch` (D-124 to option A) · raised and decided 2026-12-16
 **Decided (owner, 2026-12-16)** — **A, as recommended.** D-124 (option C) is overturned on
 scope only; the date, D-125, D-135, D-136 and D-137 stand.

@@ -91,6 +91,7 @@ type SweepIntegrityUseCase struct {
 	tenants  TenantLister
 	storage  storage.Storage
 	audit    IntegrityAudit
+	custody  domain.EvidenceCustodyRepository
 	now      func() time.Time
 	pageSize int
 	pause    time.Duration
@@ -102,6 +103,15 @@ func NewSweepIntegrityUseCase(store IntegritySweepStore, tenants TenantLister, b
 		store: store, tenants: tenants, storage: blobs, audit: audit,
 		now: time.Now, pageSize: defaultSweepPageSize, pause: defaultSweepPause, maxErrs: defaultMaxConsecutiveErrors,
 	}
+}
+
+// WithCustody adds each alert to the artefact's chain of custody (#1450).
+// Optional and nil-safe.
+func (uc *SweepIntegrityUseCase) WithCustody(c domain.EvidenceCustodyRepository) *SweepIntegrityUseCase {
+	if c != nil {
+		uc.custody = c
+	}
+	return uc
 }
 
 // WithPause overrides the spacing between files (tests use 0).
@@ -229,11 +239,12 @@ tenants:
 					default:
 						res.Mismatched++
 					}
-					if appendIntegrityAlert(ctx, uc.audit, uc.now(), tenantID, ev, integrityFinding{
-						State: state, Observed: observed, DetectedBy: detectedBySweep,
-					}) == nil {
+					finding := integrityFinding{State: state, Observed: observed, DetectedBy: detectedBySweep}
+					at := uc.now()
+					if appendIntegrityAlert(ctx, uc.audit, at, tenantID, ev, finding) == nil {
 						res.AlertsWritten++
 					}
+					appendCustodyAlert(ctx, uc.custody, at, ev, finding)
 				}
 				if err := uc.wait(ctx); err != nil {
 					return res, fmt.Errorf("%w: %v", ErrIntegritySweepIncomplete, err)

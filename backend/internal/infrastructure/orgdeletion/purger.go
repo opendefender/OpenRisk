@@ -101,6 +101,10 @@ var RetainedTables = map[string]string{
 	"audit_retention_policies": "the retention window the audit retention worker applies to the kept trail",
 	"audit_logs":               "audit trail: kept with audit_events (no retention prunes it today)",
 	"auth_audit_logs":          "authentication audit trail: kept with audit_events (no retention prunes it today)",
+	// The custody of an artefact is part of the audit record (#1450): each row
+	// is chained into audit_events and the table is append-only like it. Rows
+	// hold ids, hashes and event types, no file content and no free text.
+	"evidence_custody_events": "chain of custody of evidence (append-only, chained into audit_events): kept with the audit trail",
 }
 
 // ChildRule erases a table with no tenant column through its parent: rows whose

@@ -27,11 +27,26 @@ import (
 // own tenant_id as well as the two foreign keys, so a join that reaches through
 // it cannot bridge two registers even if a caller passes the wrong id.
 type GormEvidenceRepository struct {
-	db *gorm.DB
+	db      *gorm.DB
+	custody EvidenceCustodyAppender
+}
+
+// EvidenceCustodyAppender writes a custody event and its chained audit entry
+// on the caller's transaction. Satisfied by GormEvidenceCustodyRepository.
+type EvidenceCustodyAppender interface {
+	AppendTx(ctx context.Context, tx *gorm.DB, e *domain.EvidenceCustodyEvent) error
 }
 
 func NewGormEvidenceRepository(db *gorm.DB) *GormEvidenceRepository {
 	return &GormEvidenceRepository{db: db}
+}
+
+// WithCustody makes Create and CreateVersion record the artefact's custody
+// (#1450) in the same transaction as the write: an artefact is never stored
+// without its ingest event, and a failed custody write rolls the artefact back.
+func (r *GormEvidenceRepository) WithCustody(c EvidenceCustodyAppender) *GormEvidenceRepository {
+	r.custody = c
+	return r
 }
 
 func (r *GormEvidenceRepository) Create(ctx context.Context, e *domain.Evidence) error {
@@ -41,7 +56,15 @@ func (r *GormEvidenceRepository) Create(ctx context.Context, e *domain.Evidence)
 	if e.ID == uuid.Nil {
 		e.ID = uuid.New()
 	}
-	return r.db.WithContext(ctx).Create(e).Error
+	if r.custody == nil {
+		return r.db.WithContext(ctx).Create(e).Error
+	}
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(e).Error; err != nil {
+			return err
+		}
+		return r.appendCustody(ctx, tx, e, domain.CustodyIngested, e.CreatedAt, "")
+	})
 }
 
 func (r *GormEvidenceRepository) Update(ctx context.Context, e *domain.Evidence) error {
@@ -512,8 +535,23 @@ func (r *GormEvidenceRepository) CreateVersion(ctx context.Context, prev, next *
 			}
 		}
 		// prev stopped covering: every control it backs is re-evaluated (#555).
-		return controlstatus.MarkEvidence(ctx, tx, tenantID, prevID)
+		if err := controlstatus.MarkEvidence(ctx, tx, tenantID, prevID); err != nil {
+			return err
+		}
+		return r.appendCustody(ctx, tx, next, domain.CustodyReCollected, at, "replaces version "+prevID.String())
 	})
+}
+
+// appendCustody records a custody event on tx when a custody log is wired. It
+// is the LAST write of its transaction on purpose: the append takes the
+// tenant's audit-chain lock until commit, and a later write journalled by the
+// audit plugin outside a request would wait on that lock from another
+// connection.
+func (r *GormEvidenceRepository) appendCustody(ctx context.Context, tx *gorm.DB, e *domain.Evidence, t domain.CustodyEventType, at time.Time, note string) error {
+	if r.custody == nil {
+		return nil
+	}
+	return r.custody.AppendTx(ctx, tx, domain.CustodyEventFor(e, t, at, note))
 }
 
 // maxVersionDepth bounds the chain walk. A chain is linear by the unique index
