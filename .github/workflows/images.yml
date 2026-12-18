@@ -3,7 +3,7 @@ name: Images
 # One build per develop commit, promoted unchanged (#1245, ADR 0009 D1).
 #
 # - Push to develop: build the backend and frontend images once, push them as
-#   ghcr.io/<repo>-<component>:sha-<full sha>, then point the moving `develop`
+#   ghcr.io/opendefender/openrisk-<component>:sha-<full sha>, then point the moving `develop`
 #   tag at that digest.
 # - Push to staging or master (a fast-forward promotion): no build. Point the
 #   `staging` or `master` tag at the digest of sha-<sha> and prove the digest is
@@ -27,6 +27,13 @@ on:
 
 permissions:
   contents: read
+
+# Fixed, not derived from GITHUB_REPOSITORY: the repository was renamed to
+# opendefender/Risk, and a derived name silently moved the images to
+# ghcr.io/opendefender/risk-* (#1708). Operators, ADR 0009 and the runbooks pull
+# ghcr.io/opendefender/openrisk-<component>.
+env:
+  IMAGE_BASE: ghcr.io/opendefender/openrisk
 
 jobs:
   build:
@@ -57,7 +64,7 @@ jobs:
           COMPONENT: ${{ matrix.component }}
         run: |
           set -euo pipefail
-          echo "image=ghcr.io/${GITHUB_REPOSITORY,,}-${COMPONENT}" >> "$GITHUB_OUTPUT"
+          echo "image=${IMAGE_BASE}-${COMPONENT}" >> "$GITHUB_OUTPUT"
           echo "version=$(tr -d '[:space:]' < VERSION)" >> "$GITHUB_OUTPUT"
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
@@ -193,7 +200,7 @@ jobs:
         run: |
           set -euo pipefail
           for component in backend frontend; do
-            image="ghcr.io/${GITHUB_REPOSITORY,,}-${component}"
+            image="${IMAGE_BASE}-${component}"
             scripts/images/promote.sh "$image" "$GITHUB_SHA" "$GITHUB_REF_NAME" | tee -a "$GITHUB_STEP_SUMMARY"
           done
 
