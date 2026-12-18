@@ -1,4 +1,4 @@
--- #1450 — chain of custody of evidence.
+-- #1450: chain of custody of evidence.
 --
 -- One append-only row per custody event of an artefact: ingested, re_collected,
 -- accessed, integrity_alert ("transferred" is reserved for #489 and never

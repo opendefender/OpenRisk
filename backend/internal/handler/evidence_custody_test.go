@@ -5,7 +5,7 @@
 
 package handler
 
-// #1450 — chain of custody of evidence. Every ingest, re-collection, download
+// #1450: chain of custody of evidence. Every ingest, re-collection, download
 // and integrity alert of an artefact is an append-only row, chained into the
 // tenant's audit trail in the same transaction, and re-verified when read.
 
