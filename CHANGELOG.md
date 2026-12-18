@@ -8,6 +8,24 @@ Git tags use the `vMAJOR.MINOR.PATCH[-rc.N]` convention; see [docs/VERSIONING.md
 
 ## [Unreleased]
 
+### Planned
+- Board Report mensuel (IA, human-in-the-loop, FCFA) — the second half of M4
+- Mobile app (React Native)
+
+## [1.1.0-rc.10] - 2026-12-18
+
+> **Evidence record and control chain release.** This release candidate adds the
+> evidence record layer (a content hash at ingest, a daily integrity sweep, versions,
+> seal under audit, chain of custody), the control chain behind the compliance module
+> (control library, implementations, tests, results, exceptions and a computed control
+> status, API only), governed bulk operations on the risk register, a redesigned
+> register, a new score model (2.3) for the tenant score, and a self-hosted backup
+> schedule. It also fixes a personal access token that carried its owner's role
+> (GHSA-92r7-7fhw-45gg, #1432), the public key that encrypted tenant credentials in
+> production (#1200), and cross-tenant reads and writes found by the live suite.
+> Several changes stop an existing install or change an API response, so read the
+> operator actions and the breaking changes before upgrading.
+>
 > **Operator actions**
 > - Set `SCANNER_CREDENTIAL_KEY` before upgrading. In production the backend now
 >   refuses to boot without it, or with the public development value (#1200).
@@ -28,24 +46,93 @@ Git tags use the `vMAJOR.MINOR.PATCH[-rc.N]` convention; see [docs/VERSIONING.md
 >   before any pod restarts. A values file that sets `backend.env.SCANNER_CREDENTIAL_KEY`
 >   keeps working, and the value moves into the Secret. Staging compose: set
 >   `STAGING_SCANNER_CREDENTIAL_KEY` in `.env.staging`.
+> - **Migrations 0084 to 0093 run at boot**, through the SQL layer, which runs only when
+>   `DATABASE_URL` is set. Do not skip them: this release reads their tables and columns.
+>   - `0084` drops the legacy `control_evidences` table (#813). It first proves that every
+>     row has a library evidence with the same id and tenant, and that every live row has
+>     its control link. A miss refuses the migration, boot stops, and the message names the
+>     counts; nothing is dropped. This is the one step with no way back for its data: the
+>     down file recreates an empty table.
+>   - `0085` realtime outbox (#344). Additive. Reversible.
+>   - `0086` control chain: six new tables (#553). `0087` control exceptions: one new table
+>     (#1428). Both are new tables only, and no existing row changes. Reversible: the down
+>     files drop the tables.
+>   - `0088` evidence record integrity (#554): nine columns on `evidences`, added empty or
+>     nullable, then backfilled with each row's collection method and observation period.
+>     Content hashes are not backfilled, so existing files are served as unverified.
+>     Reversible, but the down loses every hash, collector identity and signature recorded
+>     since the migration ran.
+>   - `0089` control status evaluations (#555): a cache table, refilled by the worker.
+>     Reversible.
+>   - `0090` and `0091` framework and control columns, with two partial unique indexes on
+>     pack items (#1478, #1483). Expand only. Reversible.
+>   - `0092` evidence versions (#1626): two columns and two indexes. Expand only.
+>     Reversible.
+>   - `0093` evidence custody events (#1450): one append-only table with its trigger.
+>     Reversible; the down drops the table and every custody entry in it, while the audit
+>     trail keeps its own copy of each event.
+>   - Duration on a large tenant is not measured for this release. `0084` copies the rows
+>     that are not yet in the library and `0088` updates every evidence row once; plan a
+>     maintenance window on a tenant with many evidence files.
+>   - Rollback: restore the backup taken before the upgrade (`./scripts/backup.sh`). Running
+>     the down files is possible for every step except the data loss named above.
+>   - Skipping them is not an option: the boot runs the SQL layer after the control-chain
+>     reconcile, and the code of this release expects the new tables and columns.
+> - **Boot reconcile of the control chain (#553).** Every boot runs
+>   `controlchain.Reconcile` after AutoMigrate and before the SQL layer. It is insert-only
+>   and idempotent. A database error stops the boot. A count that does not reconcile is
+>   rolled back, logged at `ERROR`, raised on the `openrisk_control_chain_reconcile_refused`
+>   gauge, and the boot goes on. Alert on that gauge; there is nothing to run by hand.
+> - **Production secrets gate (#1317).** With `APP_ENV=production` the backend refuses to
+>   boot, and names every problem in one message, when: the RS256 key
+>   (`RSA_PRIVATE_KEY_PATH` or `RSA_PRIVATE_KEY`) is missing, not PEM, a placeholder, or
+>   under 2048 bits; `MFA_ENCRYPTION_KEY` or `AUDIT_HASH_KEY` is missing, a development
+>   default or a placeholder (`change-me`, `changeme`, `secret`, `test`, `password`,
+>   `your-api-key`); `AUDIT_HASH_KEY` is shorter than 32 characters; or
+>   `DEVICE_COOKIE_KEY`, `DEVICE_COOKIE_PREVIOUS_KEY`, `AUDIT_EXPORT_KEY` or
+>   `MFA_ENCRYPTION_PREVIOUS_KEY` is set to a development default or a placeholder (leave
+>   it unset instead). The message never prints a value. Check your production values
+>   before you upgrade.
+> - **MFA key rotation (#1317).** To rotate `MFA_ENCRYPTION_KEY`, put the old value in
+>   `MFA_ENCRYPTION_PREVIOUS_KEY` and the new one in `MFA_ENCRYPTION_KEY`. At boot, the
+>   secrets still under the previous key are re-encrypted with the current one; if that
+>   fails, the boot stops. Helm: `secrets.inline.mfaEncryptionPreviousKey`, or
+>   `backend.env.MFA_ENCRYPTION_PREVIOUS_KEY`. Procedure in `docs/security/KEY_ROTATION.md`.
+> - **Plan changes through the API need the operator key (#1037).** See Breaking. Set
+>   `OPENRISK_OPERATOR_KEY_HASH` (the SHA-256 hex digest of the operator key) only if you
+>   use the operator route; unset, the route stays closed. `docs/SELF_HOSTING.md` gives the
+>   request.
+> - **Self-hosted: uploaded files (#1502).** Run `./scripts/migrate-uploads.sh` before
+>   `docker compose up -d --build`; `./scripts/install.sh` runs it for you. Evidence files
+>   used to live in the backend container's own layer and were lost each time it was
+>   recreated. The script copies them once into the `openrisk_uploads` volume, never
+>   overwrites or deletes a file, and writes a marker when every copy succeeded.
+> - **Self-hosted: scheduled backups (#1629), optional.** `sudo ./scripts/backup-schedule.sh
+>   install` runs `scripts/backup.sh` every day at 02:00 UTC. Set `BACKUP_AGE_RECIPIENT`
+>   to encrypt the archive. An off-site copy through `BACKUP_PUSH_CMD` is refused unless
+>   the archive is encrypted. Helm has no backup job in this version (D-150).
+> - **Evidence integrity sweep (#1628).** It runs once a day. Set
+>   `EVIDENCE_INTEGRITY_SWEEP_INTERVAL` to change the interval; `0` disables it.
+> - **Agent upgrade (#1594).** See Fixed: scanner agents deployed as 1.0.0 need a
+>   replacement binary within 7 days of their last enrolment.
 
-### Fixed
-- **Scanner agents no longer stop 7 days after enrolment (#1594, D-139).** The agent token
-  is valid for 7 days and nothing renewed it, so every agent went dark a week after it was
-  enrolled, and on the first 401 it exited as if revoked. Agent 1.1.0 renews its own token
-  at half its lifetime through the new `POST /scanner/agent/token/rotate` (6 per hour per
-  agent). The new token is staged and the old one stays valid until the new one is first
-  used, so a lost response cannot strand an agent; a revoked agent cannot rotate. The
-  rotate request is signed with the agent's push secret (HMAC body), so a token captured
-  on the wire cannot be renewed; a host clock more than 5 minutes off cannot rotate until
-  it is fixed and the agent logs why. Revoking
-  one agent used to make every agent of the tenant exit: the `agent.revoked` event now names
-  the revoked agent and the others ignore it. An agent that cannot renew exits with status
-  78 and the generated systemd unit does not restart it (`RestartPreventExitStatus=78`).
-  **Agents already deployed (1.0.0) cannot be rescued by the server**: replace the binary
-  within 7 days of the last enrolment (the state file is kept); an agent that has already
-  stopped needs a fresh registration token and one run with `-token`; for a 1.0.0 binary,
-  delete `state.json` first. See `agent/README.md`.
+### Breaking
+- **`POST /api/v1/billing/change-plan` is operator-only (#1037, D-138).** It needs a valid
+  login and the `X-OpenRisk-Operator-Key` header matching `OPENRISK_OPERATOR_KEY_HASH`. With
+  the variable unset it answers 403 to everyone, tenant admins and root included. A
+  customer leaves a plan through `POST /api/v1/billing/cancel`. The web app no longer sends
+  plan changes to this route. Integrations that changed plans through the API must use the
+  operator route described in `docs/SELF_HOSTING.md`.
+- **A scoped personal access token acts only with its scopes (GHSA-92r7-7fhw-45gg, #1432).**
+  It no longer carries its owner's organisation role. An integration that relied on the
+  owner's role needs each scope it uses granted to the token.
+- **A bulk delete needs `risks:delete` (#1423).** `POST /api/v1/risks/bulk` and
+  `POST /api/v1/risks/bulk/delete` refuse a token that lacks `risks:delete`.
+- **Compressed request bodies are refused with 415 (#1472).** A `Content-Encoding` other
+  than `identity` is refused before the body is read. No client of this project sends one.
+- **Uploaded text evidence must be UTF-8, and markup is refused (#1316).** An SVG file is refused. Uploads are sniffed, capped and renamed.
+- **Removed endpoints** answer 404: see Removed.
+- **The legacy `control_evidences` table is dropped (migration 0084).** See Operator actions.
 
 ### Security
 - **Scanner tokens no longer open a user session (#1052).** The scanner registration
@@ -66,6 +153,184 @@ Git tags use the `vMAJOR.MINOR.PATCH[-rc.N]` convention; see [docs/VERSIONING.md
   refuses to boot without a real key, and values left on the development key are
   re-encrypted at boot. Credentials that decrypt with neither key are left as they
   are and counted in an `ERROR` log line.
+- **A scoped personal access token no longer carries its owner's organisation role
+  (GHSA-92r7-7fhw-45gg, #1432).** The token acts with its scopes, never with the role of
+  the user who created it.
+- **Google Cloud scans accept only a service-account key (GHSA-jxfm-p72g-w272).** The
+  collector reads `service_account_json` and refuses any other credential shape.
+- **Cross-tenant reads and writes closed (#1319, #1520, #1518, #1561).** Found by the
+  live suite and by review: scoring configurations, delegations, approval notifications
+  and e-mail listings are scoped to the tenant; a foreign parent id on five list routes
+  answers 404; a foreign reference in a request body is refused; a foreign framework on
+  an audit update is refused; a vulnerability connector re-save is filtered by tenant;
+  registration writes the membership and the tenant mirror before a user is bound to a
+  tenant.
+- **Roles and tokens across organisations (#1034, #1032).** A multi-organisation access
+  token is refused at MFA enrolment as well, and the role checked is the one of the
+  active organisation only. Regenerating backup codes refuses a personal access token.
+- **Ten wrong second-factor proofs lock the session (#1392, D-107).** Disabling MFA and
+  regenerating backup codes lock for 24 hours after ten wrong proofs in 24 hours, and the
+  account owner is mailed. This lock is separate from the sign-in challenge lock (#689).
+- **Operator key hardening (#1037).** The empty-key hash and operator keys under 32
+  characters are refused, and a boot logs a warning when `OPENRISK_OPERATOR_KEY_HASH` is unusable.
+- **Request and upload hardening (#1316, #1472, #1318).** Compressed bodies are refused;
+  uploads are sniffed, capped (evidence files at 3 MiB) and renamed; downloads are served
+  `no-store`; every `429` carries `Retry-After` (#1318).
+- **Tenant guard (#808).** A guard that refuses queries on tenant-scoped tables without a
+  tenant filter can be installed at boot (`TENANT_GUARD=off|report|enforce`). Staging and
+  the CI boot run it in `enforce`; unset, it is off, so production does not run it. Defence
+  in depth: no user-visible change.
+- **Dependencies and images.** Go 1.26.11, required to build, for GO-2026-6809 and
+  GO-2026-6859 (#1207); `react-router` 8.5.1 for three HIGH advisories (#1567); the backend
+  runtime image pinned to `alpine:3.24` with its packages upgraded (#1573, #1570).
+
+### Added
+- **Governed bulk operations and the redesigned risk register (#913, #599, #1441, #1423).**
+  The register is laid out on the V2 design, with views, a summary, a score trend, a drawer
+  and a new-risk modal. Bulk status, tag, owner and delete changes go through a preview
+  (`POST /api/v1/risks/bulk/preview`, capabilities at `GET /api/v1/risks/bulk/capabilities`)
+  that shows the impact and returns a fingerprint. The apply routes
+  (`/risks/bulk/change-status`, `/add-tags`, `/remove-tags`, `/set-owner`, `/delete`) refuse
+  a selection that moved since its preview, with a 409 that says so.
+- **Evidence record integrity (#554).** Each evidence file is hashed with SHA-256 when it is
+  stored, and the hash is checked before any byte is served. A mismatch answers 409
+  `evidence_integrity_mismatch`, records an `integrity_alert` audit event and sends the
+  `X-Evidence-Integrity` header. Each record carries its observation period, its collection
+  method, its collector identity and an optional signature, which is stored but not yet
+  verified. Files stored before this release have no hash and are served as unverified.
+- **Assurance and provenance in the evidence library (#1451).** An assurance badge with five
+  levels (text, gauge and outline, never colour alone) in the library and in the drawer, and
+  a "Provenance and integrity" section in the drawer. A refused download shows the integrity
+  alert instead of a file.
+- **Daily evidence integrity sweep (#1628).** Once a day, a worker re-hashes every stored
+  file that carries a hash, tenant by tenant, and records an `integrity_alert` audit event
+  for each file that is mismatched, missing or unreadable. The alerts
+  `EvidenceIntegritySweepStale` and `EvidenceIntegrityMismatch` are in
+  `deployment/monitoring/alerts.yml`.
+- **Evidence versions (#1626, API only).** `POST /api/v1/evidence/:evidenceId/versions`
+  stores a corrected file as a new version. The file it replaces is kept, stays
+  downloadable, and no longer covers any control. `GET /api/v1/evidence/:evidenceId/versions`
+  returns the chain, oldest first.
+- **Seal of evidence under audit (#1627, API only).** Evidence linked to a control of a
+  framework whose audit is in progress, or completed after the link, is sealed. Deleting it,
+  editing its descriptive fields or dates, and unlinking the sealing control answer 409
+  `evidence_sealed`. Review, linking and download stay open.
+- **Chain of custody (#1450, API only).** Each ingest, re-collection, access and integrity
+  alert adds an append-only entry to the custody record of the evidence, chained into the
+  audit trail. `GET /api/v1/evidence/:evidenceId/custody` returns it, oldest first. A download
+  whose access cannot be recorded serves no byte.
+- **Delete with confirmation and undo (#1178).** Deleting evidence asks for confirmation and
+  offers an undo that keeps its control links (`POST /api/v1/evidence/:evidenceId/restore`).
+- **Control library, implementations, tests and results (#1414, #1415, #1416, API only).**
+  Internal controls linked to requirements; implementations and tests on each control;
+  test results, which are append-only, with the evidence attached to them. Routes under
+  `/api/v1/compliance/internal-controls`, `/api/v1/compliance/implementations` and
+  `/api/v1/compliance/tests`.
+- **Control exceptions (#1428, API only).** A time-boxed, owned and justified waiver of one
+  control, revocable on its own: `POST` and `GET /api/v1/controls/:controlId/exceptions`,
+  and `POST /api/v1/control-exceptions/:exceptionId/revoke`. Each change is written to the
+  audit trail in the same transaction.
+- **Control status (#555, API only).** `GET /api/v1/compliance/internal-controls/:controlId/status`
+  computes one of five statuses (`pass`, `fail`, `insufficient_evidence`, `exception_active`,
+  `not_applicable`) from the latest result of each test, the fresh evidence and an active
+  exception. No route accepts a status.
+- **Custom frameworks as JSON (#307).** Export a framework to JSON from its page, and import
+  a custom framework from a JSON file (`GET /api/v1/compliance/frameworks/:frameworkId/export`,
+  `POST /api/v1/compliance/frameworks/import`).
+- **Control-level catalogues for NIST SP 800-53 r5, NIS2 and DORA (#809).** The wording is reformulated and awaits professional
+  validation, as the claim matrix states (C-024).
+- **Framework edition and provenance (#1478, #1483).** A framework records the edition of the
+  catalogue it was imported from and a fingerprint of the catalogue content. Frameworks
+  imported before this release keep an empty value, read as unknown.
+- **MFA backup codes regeneration (#1032).** The MFA settings let you regenerate the backup codes
+  (`POST /api/v1/auth/mfa/backup-codes/regenerate`).
+- **Disaster recovery statement (#1631).** `docs/ops/DISASTER_RECOVERY.md`, with a French
+  version, states targets for the loss of a whole instance: RPO 24 hours, RTO 8 hours and 30
+  days of backup retention. They are targets, not measured figures.
+
+### Changed
+- **Tenant score model 2.3 (#1665, ADR 0016, D-151).** The incident factor of the displayed
+  tenant score weighs each open incident by severity: low 2, medium 8, high 20, critical 50
+  points, over incidents that are open, in progress or investigating. An open critical
+  incident holds the displayed score at 25 or more (band medium), shown as its own line
+  `critical_incident_floor` in the score explainer. `Risk.Score` and SmartScore are unchanged.
+- **Every score on screen names its scale (#1664).** The score screens name and scale each
+  score, and the trend label is reworded.
+- **Report exposure uses the financial screen's engine (#1033).** A report values its
+  exposure with the same quantification engine as the financial screen. A zero is no
+  loss figure, and reference-SLE rows are marked as such.
+- **Asset import publishes its realtime events through a transactional outbox (#344, ADR 0010).**
+  The events are written in the same transaction as the change and relayed to the realtime
+  hub afterwards. An event the relay gives up on is marked abandoned and alerted.
+- **Self-hosted uploads live in one volume (#1502).** See Operator actions.
+- **The product is presented as OpenDefender Risk (D-154).** The logo, the page title, the
+  interface copy in English and French, and the README use the new name. The Go module
+  path, binaries, environment variables, Docker images, Helm chart and database names are
+  unchanged.
+- **Security contact moved to `security@opendefender.app` (`SECURITY.md`).**
+- **Source builds need Go 1.26.11 (#1207)** (`backend/go.mod`).
+
+### Fixed
+- **Scanner agents no longer stop 7 days after enrolment (#1594, D-139).** The agent token
+  is valid for 7 days and nothing renewed it, so every agent went dark a week after it was
+  enrolled, and on the first 401 it exited as if revoked. Agent 1.1.0 renews its own token
+  at half its lifetime through the new `POST /scanner/agent/token/rotate` (6 per hour per
+  agent). The new token is staged and the old one stays valid until the new one is first
+  used, so a lost response cannot strand an agent; a revoked agent cannot rotate. The
+  rotate request is signed with the agent's push secret (HMAC body), so a token captured
+  on the wire cannot be renewed; a host clock more than 5 minutes off cannot rotate until
+  it is fixed and the agent logs why. Revoking
+  one agent used to make every agent of the tenant exit: the `agent.revoked` event now names
+  the revoked agent and the others ignore it. An agent that cannot renew exits with status
+  78 and the generated systemd unit does not restart it (`RestartPreventExitStatus=78`).
+  **Agents already deployed (1.0.0) cannot be rescued by the server**: replace the binary
+  within 7 days of the last enrolment (the state file is kept); an agent that has already
+  stopped needs a fresh registration token and one run with `-token`; for a 1.0.0 binary,
+  delete `state.json` first. See `agent/README.md`.
+- **A revocation is no longer undone by a racing request (#1390, #1402).** A heartbeat or a
+  push that races a scanner agent's revocation no longer restores its token, and a
+  re-registration that races a revocation can no longer undo it.
+- **A revoked agent's stream ends (#962).** The agent's job stream ends when its agent is
+  revoked, its close no longer undoes the revocation, and it outlives the server's write
+  timeout.
+- **Organisation erasure (#1533).** The erasure removes the rows of every tenant table before
+  the purge is marked complete, keeps the audit trail through the purge, cancels the subscription and
+  closes every sign-in path before the erasure, and counts the rows it keeps in its proof.
+  Sign-in is refused to an inactive organisation without a membership row.
+- **Audit logs read correctly on PostgreSQL (#1519).** `GET` on the audit logs works on
+  PostgreSQL; a bad severity on `PUT` of an incident answers 400; `GET /api/v1/rbac/users/stats`
+  is no longer shadowed by the user-id route; an `INetAddr` is encoded as text in JSON.
+- **Bulk operations never replay a refused apply (#1441), and a stale preview says why (#599).**
+  A stale preview answers 409, and the message says that the selection changed, not that
+  the item already exists.
+- **Register fixes (#913).** The status filters cover both vocabularies, bulk status changes
+  offer only the statuses the server accepts, the list pages by 100, and an export is
+  cancelled when you leave the page.
+- **Custom framework import (#307).** An import is never retried by the client; NUL bytes are
+  rejected; a duplicate import is serialised; an import is audited as its collection; an
+  over-limit file answers 400 at every size.
+- **Catalogue import (#1181).** Importing a catalogue into a framework stamped with, or
+  holding controls of, another catalogue is refused with 409 `catalog_mismatch` before
+  anything is written.
+- **Catalogues state their review status (#1190, API only).** `GET /api/v1/compliance/catalogs`
+  returns a `review` status for every catalogue instead of implying one; the web app does
+  not show it yet.
+- **The danger zone no longer cites Cameroon law 2024/017 (#1187).** The deletion notice
+  now states only the export, the notification of administrators and the 30-day
+  cancellation window.
+- **Financial screen (#1111).** A figure is not printed when the display gives no rate, and
+  the screen reads the entitlement depth and the organisation's currency.
+- **Plan operator route (#1037).** Cancel errors are neutral, and no Free action is offered
+  without a subscription.
+- **Shared saved views (#702)** read the organisation role from the token.
+- **Accessibility and navigation (#591).** The kanban column buttons on the mitigations board
+  have names; the mitigations view, the topology filter and the danger zone are addressable
+  by link.
+- **Self-hosted scripts (#1502, #1629).** The backup job runs as the owner of the clone, the
+  archives are owner-only, an install refuses a symlinked backups directory, and stale work
+  directories are swept.
+- **Evidence versions (#1626).** A superseded version stays out of the
+  reminders and the tabs; a rejected file's replacement waits for review.
 
 ### Removed
 - **The three legacy server-sent-event endpoints are gone (#527).** Deprecated by #347
@@ -80,10 +345,51 @@ Git tags use the `vMAJOR.MINOR.PATCH[-rc.N]` convention; see [docs/VERSIONING.md
 
   `GET /scanner/agent/stream`, the Agent's job channel, is unchanged. Nothing in this
   repository called the three. See `docs/API_REFERENCE.md#deprecated-endpoints`.
+- **`GET /api/v1/dashboard/complete` and `GET /api/v1/dashboard/top-risks` (#1169).** Both
+  answered 500 for every caller, and nothing in the product called them.
+  `GET /api/v1/analytics/executive` serves the top risks and the consolidated dashboard.
+- **`POST /api/v1/incidents/:id/risks/:riskId` and `GET /api/v1/risks/:id/incidents` (#1519).**
+  Nothing in the product called them.
+- **The legacy `control_evidences` table (#813, migration 0084).** Its rows are in the
+  evidence library; the migration proves it before it drops the table.
 
-### Planned
-- Board Report mensuel (IA, human-in-the-loop, FCFA) — the second half of M4
-- Mobile app (React Native)
+### Internal
+- Canonical model v1 types and validation (#1240, with no table and no route); the write-through
+  of the legacy evidence and control writes into the control chain (#1413); the agent,
+  merge-queue and work tooling, the release gates and the pull deployer (#1246, #1613,
+  #1615, #1652); CI and board sync (#1404); the tenant-guard test harness
+  (#808); seed and demo data (#1181, #1203); the decision records D-138 to D-154; and the
+  documentation and test changes of the period. Not user-visible.
+
+### Honest remainders
+- **Most of the new evidence and control features are API only.** Chain of custody, evidence
+  versions, seal, the control library, implementations, tests, results, exceptions and the
+  control status have no interface yet. #1429 tracks the exceptions and status screens,
+  and #1451 the rest. An API client can use them today.
+- **Control status does not move the score yet.** Score readers still read the status stored on
+  each control, and the score does not change with the control status engine (#1465). A control
+  split from an existing one reads `insufficient_evidence` until a test has a result.
+- **The control status cache is not marked stale by the boot reconcile.** The reconcile does
+  not yet mark the status evaluations it writes; the worker's `next_change_at` sweep does not
+  catch them either.
+- **The custody and integrity model has gaps.** There is no WORM storage (#380), no freshness
+  rule (#379), and the signature is stored but not verified. Files stored before 0088 are
+  served as unverified. The `transferred` custody event is reserved for #489 and is never
+  written. The integrity sweep has no "run now" button. The verdict is not persisted and not
+  yet excluded from coverage (#1456). A completed audit does not lock its evidence yet (#1644).
+- **Migration 0084 is one-way for its data, and does not run without `DATABASE_URL`.** On an
+  install that boots with `DB_HOST` only, the SQL layer does not run, so the table is not
+  dropped there.
+- **Canonical model v1 has types only.** It has no table and no route. Persistence and readers
+  come later.
+- **Self-hosted backups stay on the host by default.** The nightly job writes locally and
+  pushes only through the command you supply; Helm has no backup job in this version (D-150).
+- **The disaster-recovery RTO is not measured yet (#488).** The RPO and RTO are targets.
+- **The operator route has no screen.** Operators change plans with an API call (`docs/SELF_HOSTING.md`).
+- **Carried from rc.9:** the web app's CSP has no `script-src` (#1314); an authenticator is
+  still one per account (#897); a plan written across organisations before GHSA-2w75-9qj8-fwwp
+  is not quarantined yet (D-086); OAuth-only accounts do not exist yet (#1151);
+  `OUTBOUND_ALLOWED_CIDRS` cannot reopen plain `http://` (#1315).
 
 ## [1.1.0-rc.9] - 2026-11-09
 
@@ -1189,7 +1495,8 @@ this is a release candidate, not a GA.
 
 ---
 
-[Unreleased]: https://github.com/opendefender/OpenRisk/compare/v1.1.0-rc.9...HEAD
+[Unreleased]: https://github.com/opendefender/OpenRisk/compare/v1.1.0-rc.10...HEAD
+[1.1.0-rc.10]: https://github.com/opendefender/OpenRisk/compare/v1.1.0-rc.9...v1.1.0-rc.10
 [1.1.0-rc.9]: https://github.com/opendefender/OpenRisk/compare/v1.1.0-rc.8...v1.1.0-rc.9
 [1.1.0-rc.8]: https://github.com/opendefender/OpenRisk/compare/v1.1.0-rc.7...v1.1.0-rc.8
 [1.1.0-rc.7]: https://github.com/opendefender/OpenRisk/compare/v1.1.0-rc.6...v1.1.0-rc.7
