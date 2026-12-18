@@ -51,7 +51,7 @@ node scripts/board/sync.mjs
 node --test scripts/board/*.test.mjs
 ```
 
-In CI, `.github/workflows/board.yml` runs it on issue, PR, branch, push and tag events and
+In CI, `.github/workflows/board.yml` runs it on issue, branch, push and tag events and
 every 30 minutes. It needs the `BOARD_TOKEN` secret, a fine-grained token with resource owner
 `opendefender`, organisation permission **Projects: read and write**, and on this repository
 **Contents, Issues, Pull requests, Metadata: read**. Without the secret the job is skipped with

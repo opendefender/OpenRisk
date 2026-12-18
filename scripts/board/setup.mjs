@@ -75,7 +75,7 @@ export function sprintPlan(from, today = isoDay(new Date())) {
 }
 const README = `Delivery board for opendefender/OpenRisk (ADR 0009, #1247, #1248).
 
-**Status is written by automation.** \`scripts/board/sync.mjs\` derives it from repository facts — labels, closing PRs, branches, merge commits, tags — on every issue, PR, push, branch and tag event (\`.github/workflows/board.yml\`) and on a schedule. A hand edit of Status, Priority or Tier is overwritten on the next run: change the label instead.
+**Status is written by automation.** \`scripts/board/sync.mjs\` derives it from repository facts — labels, closing PRs, branches, merge commits, tags — on every issue, push, branch and tag event (\`.github/workflows/board.yml\`) and on a schedule. A hand edit of Status, Priority or Tier is overwritten on the next run: change the label instead.
 
 | Field | Written by | Source |
 |---|---|---|
@@ -105,7 +105,7 @@ Statuses: Inbox → Refinement → Ready → In progress → In review → On de
 
 ## Automation
 
-All of it lives in \`scripts/board/sync.mjs\`, run by the **Board sync** workflow on every issue, PR, push, branch and tag event and every 30 minutes. GitHub's built-in project workflows are off on purpose: "Item closed → Done" would fight the derived Status.
+All of it lives in \`scripts/board/sync.mjs\`, run by the **Board sync** workflow on every issue, push, branch and tag event and every 30 minutes. GitHub's built-in project workflows are off on purpose: "Item closed → Done" would fight the derived Status.
 
 - Every open issue is added to the board; issues closed as not planned or duplicate are archived; a reopened issue comes back.
 - Status, Priority and Tier follow the labels and git facts above.
