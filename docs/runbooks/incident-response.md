@@ -143,7 +143,7 @@ Use that command only for an incident that exposes nothing: the issue is
 public. For a security incident or anything involving tenant data, nothing
 goes into a public issue: report it privately as `SECURITY.md` says (the
 repository's Security tab, *Report a vulnerability*, or
-security@opendefender.io), and tell the decision owner directly.
+security@opendefender.app), and tell the decision owner directly.
 
 Who is told, by severity:
 
