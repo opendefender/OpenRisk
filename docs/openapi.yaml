@@ -5011,6 +5011,45 @@ paths:
         '413':
           description: The file is larger than the upload limit
 
+  /evidence/{evidenceId}/custody:
+    get:
+      tags: [Compliance]
+      summary: Chain of custody of an evidence, oldest first
+      description: |
+        Every custody event of the artefact (#1450): `ingested` when it was
+        stored, `re_collected` on the version that replaced another,
+        `accessed` on each download, `integrity_alert` when a download or the
+        integrity sweep found the stored file altered or missing. Each event
+        names who (actor), when, and the file hash at that moment, and is
+        written in the same transaction as an entry of the organization's
+        audit trail. The log is append-only.
+
+        Every event is re-verified when read: `integrity` is `intact` when the
+        row matches its own hash and the hash sealed into its audit entry,
+        `altered` when either differs, `audit_entry_missing` when its audit
+        entry is gone. `verified` is true only when every event is intact. At
+        most 1000 events are returned; `truncated` says there were more.
+      operationId: getEvidenceCustody
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: evidenceId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: The custody of the artefact, oldest first
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EvidenceCustody' }
+        '400':
+          description: The id is not a UUID
+        '401':
+          description: No tenant or user in the session
+        '403':
+          description: Missing `compliance:evidences:read`
+        '404':
+          description: Not found in the caller's organization (also for another tenant's id)
   /evidence/{evidenceId}/restore:
     post:
       tags: [Compliance]
@@ -7318,6 +7357,46 @@ components:
         signature_algorithm: { type: string, maxLength: 32, description: Required with a signature }
         collector_kind: { type: string, readOnly: true, description: Server-set (user); a posted value is ignored }
         collector_ref: { type: string, readOnly: true, description: Server-set (the authenticated user id); a posted value is ignored }
+    EvidenceCustodyEvent:
+      type: object
+      description: One custody event of an evidence (#1450).
+      required: [id, evidence_id, event_type, actor_type, occurred_at, audit_event_id, record_hash, integrity]
+      properties:
+        id: { type: string, format: uuid }
+        evidence_id: { type: string, format: uuid }
+        event_type:
+          type: string
+          enum: [ingested, re_collected, transferred, accessed, integrity_alert]
+          description: '`transferred` is reserved and not written yet.'
+        actor_type:
+          type: string
+          enum: [user, service_token, operator, job, unattributed]
+        actor_id: { type: [string, 'null'], format: uuid, description: The user for a user actor }
+        actor_label: { type: string, description: 'Name of the job, for a job actor' }
+        occurred_at: { type: string, format: date-time }
+        content_hash:
+          type: string
+          description: |
+            Hash of the file at that moment: the recorded hash on ingest,
+            re-collection and access, the observed one on an integrity alert
+            (empty when the file is missing). Empty for a link or a statement.
+        hash_algorithm: { type: string, example: sha256 }
+        note: { type: string, description: Written by the server only }
+        audit_event_id: { type: string, format: uuid, description: 'The audit trail entry written with this event' }
+        record_hash: { type: string, description: "SHA-256 of the event's canonical payload, sealed into its audit entry" }
+        integrity:
+          type: string
+          enum: [intact, altered, audit_entry_missing]
+    EvidenceCustody:
+      type: object
+      required: [evidence_id, items, verified, truncated]
+      properties:
+        evidence_id: { type: string, format: uuid }
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/EvidenceCustodyEvent' }
+        verified: { type: boolean, description: True when every event is intact }
+        truncated: { type: boolean, description: True when more than 1000 events exist }
     EvidenceRecord:
       type: object
       description: |
