@@ -6,16 +6,38 @@
 
   # OpenDefender Risk
 
-  **Plateforme open source de gestion des risques et de la conformité, auto-hébergée ou hébergée.**
+  **Le registre de risques open source où chaque score montre son calcul.**
+
+  Gestion des risques et de la conformité pour les banques, microfinances et PME, auto-hébergée ou hébergée.
+
+  [Site](https://opendefender.app/?utm_source=github&utm_medium=readme_fr) ·
+  [L'installer soi-même](#démarrage-rapide-auto-hébergement) ·
+  [Bêta hébergée, ouverture le 18 janvier 2027](https://risk.opendefender.app/?utm_source=github&utm_medium=readme_fr) ·
+  [Discussions](https://github.com/opendefender/Risk/discussions)
 
   Fait partie de l'écosystème [OpenDefender](https://github.com/opendefender). Anciennement OpenRisk.
 
   [![Licence : AGPL v3 + commerciale](https://img.shields.io/badge/license-AGPL%20v3%20%2B%20Commercial-blue.svg)](LICENSING.md)
-  [![Dernière version](https://img.shields.io/github/v/release/opendefender/OpenRisk?include_prereleases)](https://github.com/opendefender/OpenRisk/releases)
-  [![CI](https://github.com/opendefender/OpenRisk/workflows/CI%20Pipeline/badge.svg)](https://github.com/opendefender/OpenRisk/actions/workflows/ci.yml)
+  [![Dernière version](https://img.shields.io/github/v/release/opendefender/Risk?include_prereleases)](https://github.com/opendefender/Risk/releases)
+  [![CI](https://github.com/opendefender/Risk/workflows/CI%20Pipeline/badge.svg)](https://github.com/opendefender/Risk/actions/workflows/ci.yml)
+  [![Étoiles GitHub](https://img.shields.io/github/stars/opendefender/Risk?style=flat)](https://github.com/opendefender/Risk/stargazers)
 
   [English](README.md) · **Français**
 </div>
+
+---
+
+## Pourquoi OpenDefender Risk
+
+La plupart des outils de gestion des risques vous donnent un nombre et vous demandent de lui faire confiance. OpenDefender Risk vous donne le calcul.
+
+- **Un score vérifiable.** `0.85 × 9.5 × 3.0 = 24.2 → Critical` : probabilité × impact × criticité de l'actif, la même formule pour chaque risque.
+- **Le risque en argent.** Une perte annuelle attendue par risque, de type FAIR, calculée en XAF et affichée en huit devises (Beta).
+- **Les référentiels régionaux à côté des référentiels mondiaux.** COBAC, BCEAO et ANTIC Cameroun sont livrés avec ISO 27001, NIST CSF, SOC 2, DORA et NIS2, reformulés et en attente de revue professionnelle.
+- **À vous de le faire tourner.** Cœur sous AGPL-3.0, un script d'installation, aucune limite d'utilisateurs, de risques ou d'actifs en auto-hébergement (Beta).
+- **Des affirmations prouvées.** Chaque fonction de cette page porte un niveau de maturité et le test ou la ligne de la claim matrix qui la fonde. Les manques connus sont listés aussi.
+
+> Si OpenDefender Risk vous est utile, une étoile aide d'autres équipes risques à le trouver.
 
 ---
 
@@ -254,8 +276,8 @@ Prérequis : Docker avec Docker Compose, et Git. Le dimensionnement est décrit 
 [docs/SELF_HOSTING.md](docs/SELF_HOSTING.md).
 
 ```bash
-git clone https://github.com/opendefender/OpenRisk.git
-cd OpenRisk
+git clone https://github.com/opendefender/Risk.git
+cd Risk
 ./install.sh
 ```
 
