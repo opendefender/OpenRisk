@@ -33,6 +33,47 @@ let a tenant paste text from its own licensed copy into its own controls.
 
 ## Resolved
 
+### D-157 — Self-hosted is free; paid modules come later, on the hosted offer (#781) · decided 2026-12-19
+**Decided (owner, 2026-12-19)** — asked during #781.
+
+**Question** — D-075 says self-hosted is "free, complete and fully AGPL, no commercial
+module", and the site repeats it. Yet 88 backend files carry
+`SPDX-License-Identifier: LicenseRef-OpenRisk-Commercial`, `LICENSING.md` lists them as
+Enterprise Edition, and `LICENSE.commercial` §2(a) forbids their production use without a
+paid agreement. Which statement is true?
+
+**Choice** — The owner's words: start with a beta, the paid modules come later; self-hosted
+is free, since the person clones it and runs it at home. So the site's "free and complete
+self-hosted" promise stands, and paid modules are a later, hosted-side matter. One
+exception, added by the owner: features that run on a third-party service paid for on the
+hosted offer, such as the AI, do not come with that service. A self-hoster uses them only
+with their own provider and their own API key. The site must say so next to each such
+feature (C-008 already says "the AI advisor on the operator's own API key").
+
+**Consequence** — The licence files contradict the owner's call: that is a product defect,
+not a site defect. It needs its own issue to align `LICENSE.commercial`, `LICENSING.md` and
+the 88 headers with free self-hosting: #1716. The mechanism (relicense to AGPL-3.0-only,
+or keep the EE licence with a free self-hosted grant) is the owner's to pick on that issue: either one is
+a public legal text. Until it lands, matrix row C-008 stays `PARTIAL` and names the conflict.
+
+### D-156 — Site pricing: free hosted beta until a legal entity exists (#781) · decided 2026-12-19
+**Decided (owner, 2026-12-19)** — asked during #781.
+
+**Question** — `docs/PRICING.md` and the site's pricing data sold Pro at 49 €, Business at
+149 €, a 14-day trial, 99.5 % / 99.9 % SLAs and Stripe/Notchpay/CinetPay payment, while the
+15 December plan makes 18 January a free hosted beta with no legal entity before revenue.
+
+**Options** — free beta, prices and SLAs off the site · keep prices as "planned", drop SLAs
+and payment · leave the page as is.
+
+**Choice** — Free beta. In the Claim Matrix the plans and prices are `PLANNED` (C-057) and
+the trial, SLAs and payment providers are `ABSENT` (C-056, C-058, C-095). The site states
+"free hosted beta + free self-hosted" until the entity exists. The plan gates in
+`backend/pkg/entitlements/entitlements.go` stay as coded.
+
+**Reason** — A published SLA or a paid trial is a commitment nobody can sign without an
+entity. `docs/PRICING.md` still lists them: #1717.
+
 ### D-155 — golang-migrate is the only schema writer; the boot migrates before it serves (#1668) · decided 2026-12-18
 **Decided (agent, 2026-12-18)** — #1668, [ADR 0017](adr/0017-schema-authority-and-boot-order.md).
 Schema authority under D-089, so the owner can overturn it. Nothing changes until #1669,
