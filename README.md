@@ -248,8 +248,8 @@ Prerequisites: Docker with Docker Compose, and Git. Sizing guidance is in
 [docs/SELF_HOSTING.md](docs/SELF_HOSTING.md).
 
 ```bash
-git clone https://github.com/opendefender/OpenRisk.git
-cd OpenRisk
+git clone https://github.com/opendefender/Risk.git
+cd Risk
 ./install.sh
 ```
 

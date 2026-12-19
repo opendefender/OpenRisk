@@ -20,14 +20,14 @@ that will keep it working, not as evidence that it already did.
 ## Install (one command)
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/opendefender/OpenRisk/master/scripts/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/opendefender/Risk/master/scripts/install.sh | bash
 ```
 
 Or from a clone:
 
 ```bash
-git clone https://github.com/opendefender/OpenRisk.git
-cd OpenRisk
+git clone https://github.com/opendefender/Risk.git
+cd Risk
 ./install.sh
 ```
 
@@ -251,7 +251,7 @@ whatever they ask for. A customer leaves a plan with `POST /api/v1/billing/cance
 ## Upgrade
 
 ```bash
-cd OpenRisk
+cd Risk                             # your clone; ~/openrisk if installed with curl, OpenRisk for an older clone
 git pull
 ./scripts/backup.sh                 # 1. always back up first
 ./scripts/migrate-uploads.sh        # 2. BEFORE the backend container is recreated

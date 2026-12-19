@@ -176,8 +176,8 @@ File one bug per issue. Do not enumerate multiple bugs in a single issue.
 ### Getting Started
 
 1. **Fork the repository** - Click the "Fork" button on GitHub
-2. **Clone your fork** - `git clone https://github.com/YOUR_USERNAME/OpenRisk.git`
-3. **Add upstream remote** - `git remote add upstream https://github.com/opendefender/OpenRisk.git`
+2. **Clone your fork** - `git clone https://github.com/YOUR_USERNAME/Risk.git`
+3. **Add upstream remote** - `git remote add upstream https://github.com/opendefender/Risk.git`
 4. **Create a branch** - `git checkout -b fix/issue-123` or `git checkout -b feat/new-feature`
 
 ### Development Setup

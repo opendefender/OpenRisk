@@ -7,7 +7,7 @@ guide (installation, configuration, Helm, dépannage) n'existe qu'en anglais.
 ## Mise à jour
 
 ```bash
-cd OpenRisk
+cd Risk                             # votre clone ; ~/openrisk si installé via curl, OpenRisk pour un ancien clone
 git pull
 ./scripts/backup.sh                 # 1. toujours sauvegarder d'abord
 ./scripts/migrate-uploads.sh        # 2. AVANT que le conteneur backend soit recréé

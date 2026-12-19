@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # OpenRisk — installation en une seule commande.
 #
-#   git clone https://github.com/opendefender/OpenRisk.git
-#   cd OpenRisk
+#   git clone https://github.com/opendefender/Risk.git
+#   cd Risk
 #   ./install.sh
 #
 # Ce fichier est volontairement à la racine : c'est la première chose que voit
