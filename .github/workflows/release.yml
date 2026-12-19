@@ -23,6 +23,10 @@ env:
   NPM_VERSION: 11.21.3
   TRIVY_VERSION: v0.74.0
   GOVULNCHECK_VERSION: v1.7.0
+  # Fixed, not derived from GITHUB_REPOSITORY: since the rename to opendefender/Risk
+  # the derived name was ghcr.io/opendefender/risk and the push was denied (#1708).
+  # Every release since rc.1 is ghcr.io/opendefender/openrisk.
+  RELEASE_IMAGE: ghcr.io/opendefender/openrisk
 
 jobs:
   # --------------------------------------------------------------------------
@@ -352,7 +356,7 @@ jobs:
       - name: Push the gated image
         run: |
           set -euo pipefail
-          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}:${VERSION}"
+          IMAGE="${RELEASE_IMAGE}:${VERSION}"
           docker load -i image-artifacts/image.tar
           docker tag "openrisk:${VERSION}" "${IMAGE}"
           docker push "${IMAGE}"

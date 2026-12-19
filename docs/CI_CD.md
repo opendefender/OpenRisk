@@ -325,7 +325,8 @@ Runs on `ubuntu-latest`
 
 ### Registry
 - GitHub Container Registry (GHCR)
-- URL: `ghcr.io/alex-dembele/openrisk`
+- Release image: `ghcr.io/opendefender/openrisk:X.Y.Z` (`release.yml`)
+- Per-commit images: `ghcr.io/opendefender/openrisk-backend` and `ghcr.io/opendefender/openrisk-frontend`, tags `sha-<full sha>`, `develop`, `staging`, `master` (`images.yml`)
 
 ### Image Size
 - ~150MB (optimized Alpine base)

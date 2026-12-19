@@ -12,9 +12,12 @@ backend:
   deployment: self_hosted
   replicaCount: 5
   image:
-    repository: ghcr.io/alex-dembele/openrisk-backend
-    tag: "1.0.0"
-    pullPolicy: IfNotPresent
+    # `master` moves with every promotion. Pin the build at install or upgrade
+    # with --set backend.image.tag=..., as docs/runbooks/staged-rollout.md stage 7
+    # does; digest pinning in the chart is tracked separately.
+    repository: ghcr.io/opendefender/openrisk-backend
+    tag: "master"
+    pullPolicy: Always
   
   resources:
     requests:
@@ -34,9 +37,9 @@ backend:
 frontend:
   replicaCount: 3
   image:
-    repository: ghcr.io/alex-dembele/openrisk-frontend
-    tag: "1.0.0"
-    pullPolicy: IfNotPresent
+    repository: ghcr.io/opendefender/openrisk-frontend
+    tag: "master"
+    pullPolicy: Always
   
   resources:
     requests:

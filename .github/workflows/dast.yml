@@ -78,6 +78,11 @@ jobs:
       MIGRATIONS_DIR: ../migrations
       CTI_SYNC_ENABLED: 'false'
       PASSWORD_HIBP_DISABLED: 'true'
+      # Two ZAP scans from one IP run past the 300 requests a minute of the API
+      # quota, and every response after that is a 429 the passive rules cannot
+      # judge (#1704). Off here as in e2e.yml; the auth limiters stay on.
+      RATE_LIMIT_IP_PER_MINUTE: '0'
+      RATE_LIMIT_TENANT_PER_MINUTE: '0'
       ZAP_IMAGE: ghcr.io/zaproxy/zaproxy:2.17.0
 
     steps:
@@ -160,8 +165,12 @@ jobs:
           ZAP_AUTH_HEADER_VALUE="Bearer $token" \
             .zap/scan.sh report-auth openapi-get.yaml http://localhost:8080/api/v1/users/me http://localhost:8080/api/v1
           # Still live at the end, or most of the scan saw 401s and proved nothing.
-          curl -fsS -o /dev/null -H "Authorization: Bearer $token" http://localhost:8080/api/v1/users/me \
-            || { echo "❌ the token was revoked during the scan"; exit 1; }
+          code="$(curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $token" http://localhost:8080/api/v1/users/me || true)"
+          case "$code" in
+            2??) ;;
+            429) echo "❌ rate limited at the end of the scan: the API quota cut it short"; exit 1 ;;
+            *) echo "❌ the token was refused at the end of the scan ($code)"; exit 1 ;;
+          esac
 
       # ZAP rates a missing Cache-Control as informational (10049), which no
       # rule can fail on. Signed-in responses are tenant data, so the job
