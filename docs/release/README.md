@@ -37,6 +37,7 @@ been run on a real `staging` candidate, and no tool sets the `staging-verified` 
 Steps 1 to 7 of `rollback.md` are rehearsed by
 [`.github/workflows/rollback-rehearsal.yml`](../../.github/workflows/rollback-rehearsal.yml) on a
 throwaway kind cluster. Step 8, the autoscaled case of step 6, path C (restoring the
-pre-upgrade dump) and the Compose install are written but not rehearsed: `rollback.md` states
-each boundary where it applies. The runbooks' paths, `make` targets and step structure are
-checked in CI by `scripts/release/check-runbooks.mjs`.
+pre-upgrade dump) and the Compose install are written but not rehearsed: `rollback.md` claims
+only steps 1 to 7 and states the other limits where they apply. The runbooks' paths, `make`
+targets and step structure are checked in CI (`ci.yml` › Runbook references) by
+`scripts/release/check-runbooks.mjs`.
