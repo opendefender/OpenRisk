@@ -32,8 +32,8 @@ To check a release yourself, with the Go version the release used (printed by
 `go version -m openrisk-linux-amd64`):
 
 ```sh
-git clone --branch vX.Y.Z https://github.com/opendefender/OpenRisk.git
-cd OpenRisk
+git clone --branch vX.Y.Z https://github.com/opendefender/Risk.git
+cd Risk
 make build
 sha256sum backend/openrisk            # compare with the line in SHA256SUMS
 go version -m backend/openrisk        # go1.25.x, -trimpath=true, vcs.modified=false

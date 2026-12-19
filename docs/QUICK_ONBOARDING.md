@@ -15,8 +15,8 @@ Bienvenue! Ce guide vous permet de **démarrer en 5 minutes** et d'explorer Open
 
 ```bash
 # 1. Cloner le repo
-git clone https://github.com/alex-dembele/OpenRisk.git
-cd OpenRisk
+git clone https://github.com/opendefender/Risk.git
+cd Risk
 
 # 2. Démarrer tous les services
 docker compose up -d

@@ -15,8 +15,8 @@ Welcome! This guide gets you up and running in **5 minutes** with realistic samp
 
 ```bash
 # 1. Clone the repository
-git clone https://github.com/alex-dembele/OpenRisk.git
-cd OpenRisk
+git clone https://github.com/opendefender/Risk.git
+cd Risk
 
 # 2. Start all services
 docker compose up -d

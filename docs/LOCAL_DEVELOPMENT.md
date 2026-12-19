@@ -15,8 +15,8 @@ This guide will help you set up OpenRisk for local development using Docker Comp
 ### 1. Clone the Repository
 
 ```bash
-git clone https://github.com/opendefender/openrisk.git
-cd openrisk
+git clone https://github.com/opendefender/Risk.git
+cd Risk
 ```
 
 ### 2. Configure Environment
